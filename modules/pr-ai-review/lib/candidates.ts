@@ -51,12 +51,14 @@ export function matchesAuthor(authorLogin: string | undefined, authorLogins: str
 }
 
 function headKey(prUrl: string, headSha: string): string {
-  return `${prUrl.toLowerCase()}@${headSha}`;
+  return `${prUrl.toLowerCase().replace(/\/+$/, "")}@${headSha.toLowerCase()}`;
 }
 
 /**
- * Queue PRs the cycle reviews: still owed a review (pending or dismissed), not draft,
- * inside the author/repo filter, and without a finished AI attempt on the current head.
+ * Queue PRs the cycle reviews: pending/dismissed always, plus reviewed when the head moved
+ * (GitHub may keep APPROVED without dismissing while branch protection still needs a fresh
+ * review on the latest push). Not draft, inside the author/repo filter, and without a
+ * finished AI attempt on the current head.
  */
 export function selectAiReviewCandidates(
   queue: ReviewerQueuePr[],
@@ -65,7 +67,8 @@ export function selectAiReviewCandidates(
 ): ReviewerQueuePr[] {
   const reviewed = new Set(reviewedHeads.map((head) => headKey(head.prUrl, head.headSha)));
   return queue.filter((pr) => {
-    if (pr.myReviewStatus !== "pending" && pr.myReviewStatus !== "dismissed") {
+    // Reviewed with unknown head cannot detect movement — avoid re-reviewing every cycle.
+    if (pr.myReviewStatus === "reviewed" && !pr.headSha) {
       return false;
     }
     if (pr.isDraft) {

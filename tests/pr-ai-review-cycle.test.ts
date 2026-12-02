@@ -319,7 +319,8 @@ describe("AI review cycle", () => {
 
   it("manual cycle without candidates", async () => {
     await withAiReviewTestDb(async () => {
-      const h = harness([queuePr(1, { myReviewStatus: "reviewed" }), queuePr(2, { isDraft: true })]);
+      // Reviewed without a head fingerprint cannot revalidate; draft is skipped.
+      const h = harness([queuePr(1, { myReviewStatus: "reviewed", headSha: "" }), queuePr(2, { isDraft: true })]);
       await enable();
       const started = await startManualAiReviewCycle(h.deps);
       expect(started).toMatchObject({ ok: true, prUrls: [] });

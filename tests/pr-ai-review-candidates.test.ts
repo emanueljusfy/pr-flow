@@ -77,8 +77,28 @@ describe("selectAiReviewCandidates", () => {
     expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([1]);
   });
 
-  it("skips reviewed status", () => {
-    const queue = [pr({ number: 1, myReviewStatus: "reviewed" }), pr({ number: 2, myReviewStatus: "pending" })];
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, []))).toEqual([2]);
+  it("skips reviewed status when current head was already attempted", () => {
+    const queue = [
+      pr({ number: 1, myReviewStatus: "reviewed", headSha: "abc" }),
+      pr({ number: 2, myReviewStatus: "pending", headSha: "def" })
+    ];
+    const attempted = [{ prUrl: queue[0].url, headSha: "abc" }];
+    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([2]);
+  });
+
+  it("re-queues reviewed when head moved past the last AI attempt", () => {
+    const queue = [
+      pr({ number: 1, myReviewStatus: "reviewed", headSha: "new-sha" }),
+      pr({ number: 2, myReviewStatus: "reviewed", headSha: "same" }),
+      pr({ number: 3, myReviewStatus: "reviewed", headSha: "" })
+    ];
+    const attempted = [
+      { prUrl: queue[0].url, headSha: "old-sha" },
+      { prUrl: queue[1].url, headSha: "same" }
+    ];
+    // PR 1: approval still "reviewed" but head advanced → revalidate.
+    // PR 2: same head already attempted → skip.
+    // PR 3: reviewed without head fingerprint → skip (would loop every cycle).
+    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([1]);
   });
 });
