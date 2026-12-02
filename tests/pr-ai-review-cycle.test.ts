@@ -388,6 +388,26 @@ describe("AI review cycle", () => {
     });
   });
 
+  it("skips head with prior failed run", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(1, { headSha: "fail-sha" });
+      const h = harness([pr]);
+      h.run.mockImplementation(async () => {
+        h.clock.now = new Date(h.clock.now.getTime() + 60_000);
+        return { stdout: "", stderr: "boom", code: 1 };
+      });
+      await enable();
+      await runAiReviewCronTick(h.deps);
+      expect((await listAiReviewRuns({}))[0]).toMatchObject({ status: "failed", headSha: "fail-sha" });
+
+      await updateAiReviewConfig({ nextRunAt: h.clock.now });
+      const second = await runAiReviewCronTick(h.deps);
+      expect(second).toMatchObject({ status: "ran", reviewed: 0 });
+      expect(await listAiReviewRuns({})).toHaveLength(1);
+      expect(h.run).toHaveBeenCalledTimes(1);
+    });
+  });
+
   it("manual single PR ignores prior head attempt", async () => {
     await withAiReviewTestDb(async () => {
       const pr = queuePr(5, { headSha: "same-sha" });
@@ -423,6 +443,15 @@ describe("AI review cycle", () => {
       const afterSkip = await getAiReviewConfig();
       expect(afterSkip.nextRunAt).toBe(new Date(h.clock.now.getTime() + 15 * 60_000).toISOString());
       expect(afterSkip.activeCycle).toBeNull();
+
+      // "Rodar agora" with the same attempted head also advances the schedule.
+      h.clock.now = new Date(Date.parse(afterSkip.nextRunAt));
+      const manual = await startManualAiReviewCycle(h.deps);
+      expect(manual).toMatchObject({ ok: true, prUrls: [] });
+      expect((await getAiReviewConfig()).nextRunAt).toBe(
+        new Date(h.clock.now.getTime() + 15 * 60_000).toISOString()
+      );
+      expect(await listAiReviewRuns({})).toHaveLength(1);
     });
   });
 

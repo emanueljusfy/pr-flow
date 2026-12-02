@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { AiReviewPanel } from "@/modules/pr-ai-review/components/ai-review-panel";
+import { formatAiReviewCountdown } from "@/modules/pr-ai-review/lib/ai-review-ui";
 import { AI_REVIEW_LOGS_POLL_MS } from "@/modules/pr-ai-review/lib/domain";
 import { aiConfig, aiRun, stubFetch } from "./pr-ai-review-fixtures";
 
@@ -234,9 +235,11 @@ describe("AiReviewPanel", () => {
 
   it("clears running block when cycle ends", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-11-23T10:30:00.000Z"));
+    const nextRunAt = "2026-11-23T11:00:00.000Z";
     let configBody = aiConfig({
       enabled: true,
-      nextRunAt: "2026-11-23T11:00:00.000Z",
+      nextRunAt,
       activeCycle: {
         id: "c-end",
         startedAt: "2026-11-23T10:00:00.000Z",
@@ -262,7 +265,7 @@ describe("AiReviewPanel", () => {
     );
     expect(await screen.findByTestId("ai-review-cycle-progress")).toBeInTheDocument();
 
-    configBody = aiConfig({ enabled: true, nextRunAt: "2026-11-23T11:00:00.000Z", activeCycle: null });
+    configBody = aiConfig({ enabled: true, nextRunAt, activeCycle: null });
     await act(async () => {
       rerender(
         <AiReviewPanel
@@ -274,8 +277,12 @@ describe("AiReviewPanel", () => {
     });
     await waitFor(() => {
       expect(screen.queryByTestId("ai-review-cycle-progress")).not.toBeInTheDocument();
-      expect(screen.getByTestId("ai-review-countdown")).toBeInTheDocument();
+      expect(screen.getByTestId("ai-review-countdown")).toHaveTextContent(
+        formatAiReviewCountdown(nextRunAt, new Date())
+      );
     });
+    // Still bound to the post-cycle nextRunAt (≈30 min from 10:30), not a stale schedule.
+    expect(screen.getByTestId("ai-review-countdown").textContent).toMatch(/^Próxima em 29 min/);
     vi.useRealTimers();
   });
 

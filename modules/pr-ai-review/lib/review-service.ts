@@ -316,6 +316,11 @@ export async function startManualAiReviewCycle(deps: AiReviewDeps = {}): Promise
     return prepared;
   }
   if (prepared.prs.length === 0) {
+    // Same schedule advance as an empty cron cycle (all heads already attempted).
+    const finished = (deps.now ?? (() => new Date()))();
+    await updateAiReviewConfig({
+      nextRunAt: new Date(finished.getTime() + prepared.config.intervalMinutes * 60_000)
+    });
     jobInProgress = false;
     return { ok: true, prUrls: [], done: Promise.resolve([]) };
   }
