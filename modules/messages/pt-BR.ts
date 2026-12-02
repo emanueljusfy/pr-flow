@@ -359,7 +359,22 @@ export const ptBR = {
     tabAlerts: "Alertas",
     tabCrons: "Crons",
     tabRepositories: "Repositórios",
-    tabLocalDocker: "Ambiente local"
+    tabLocalDocker: "Ambiente local",
+    repositories: {
+      help:
+        "Mostra os 10 repositórios com seus commits mais recentes no GitHub, mais os que você já monitora. Use a busca para achar outros repos acessíveis e ligue o monitoramento.",
+      searchPlaceholder: "Buscar repositório (owner/nome)",
+      searchAriaLabel: "Buscar repositórios acessíveis",
+      loading: "Carregando repositórios…",
+      empty: "Nenhum repositório acessível ou monitorado no momento.",
+      searchEmpty: "Nenhum repositório encontrado para esta busca.",
+      loadError: "Não foi possível carregar os repositórios.",
+      toggleAriaLabel: (repository: string) => `Monitorar ${repository}`,
+      enabledToast: (repository: string) => `${repository} monitorado.`,
+      disabledToast: (repository: string) => `${repository} removido do monitoramento.`,
+      toggleError: "Não foi possível atualizar o monitoramento.",
+      branchLabel: (branch: string) => `Branch principal: ${branch}`
+    }
   },
   notifications: {
     prefsSaved: "Preferências de alertas salvas.",

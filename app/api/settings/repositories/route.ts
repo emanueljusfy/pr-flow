@@ -1,29 +1,26 @@
 import { NextResponse } from "next/server";
 import {
-  formatMonitoredRepositoryZodError,
-  monitoredRepositoryCreateSchema
-} from "@/modules/prs/lib/monitored-repository-validation";
+  getRepositoryCatalog,
+  setRepositoryMonitoringEnabled
+} from "@/modules/settings/lib/repository-discovery-service";
 import {
-  getMonitoredRepositoryBySlug,
-  insertMonitoredRepository,
-  listMonitoredRepositories
-} from "@/modules/prs/lib/monitored-repository-repository";
-import { ensureMonitoredRepositoriesReady } from "@/modules/prs/lib/monitored-repositories-service";
+  formatRepositoryMonitoringZodError,
+  repositoryMonitoringToggleSchema
+} from "@/modules/settings/lib/repository-monitoring-validation";
 
-export async function GET() {
-  try {
-    await ensureMonitoredRepositoriesReady();
-    const repositories = await listMonitoredRepositories();
-    return NextResponse.json({ repositories });
-  } catch {
-    return NextResponse.json(
-      { error: "Não foi possível carregar os repositórios." },
-      { status: 503 }
-    );
+export async function GET(request: Request) {
+  const url = new URL(request.url);
+  const q = url.searchParams.get("q") ?? undefined;
+
+  const result = await getRepositoryCatalog({ q });
+  if (result.status === "unavailable") {
+    return NextResponse.json({ error: result.message }, { status: 503 });
   }
+
+  return NextResponse.json({ repositories: result.repositories });
 }
 
-export async function POST(request: Request) {
+export async function PUT(request: Request) {
   let json: unknown;
   try {
     json = await request.json();
@@ -31,30 +28,24 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
   }
 
-  const parsed = monitoredRepositoryCreateSchema.safeParse(json);
+  const parsed = repositoryMonitoringToggleSchema.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json(
-      { errors: formatMonitoredRepositoryZodError(parsed.error) },
+      { errors: formatRepositoryMonitoringZodError(parsed.error) },
       { status: 400 }
     );
   }
 
-  try {
-    await ensureMonitoredRepositoriesReady();
-    const existing = await getMonitoredRepositoryBySlug(parsed.data.repository);
-    if (existing) {
-      return NextResponse.json({ error: "Repositório já cadastrado." }, { status: 409 });
-    }
-
-    const rows = await listMonitoredRepositories();
-    const repository = await insertMonitoredRepository({
-      repository: parsed.data.repository,
-      defaultBranch: parsed.data.defaultBranch,
-      sortOrder: parsed.data.sortOrder ?? rows.length
-    });
-
-    return NextResponse.json({ repository }, { status: 201 });
-  } catch {
-    return NextResponse.json({ error: "Não foi possível cadastrar o repositório." }, { status: 500 });
+  const result = await setRepositoryMonitoringEnabled(parsed.data);
+  if (result.status === "invalid") {
+    return NextResponse.json({ error: result.message }, { status: 400 });
   }
+  if (result.status === "not_found") {
+    return NextResponse.json({ error: result.message }, { status: 404 });
+  }
+  if (result.status === "unavailable") {
+    return NextResponse.json({ error: result.message }, { status: 503 });
+  }
+
+  return NextResponse.json({ repository: result.repository });
 }

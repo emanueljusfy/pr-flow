@@ -1,287 +1,150 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Pencil, Plus, Trash2 } from "lucide-react";
+import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { Button } from "@/components/ui/button";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogFooter,
-  DialogHeader,
-  DialogTitle
-} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
-import { DEFAULT_MONITORED_REPOSITORY_BRANCH } from "@/modules/prs/lib/monitored-repository-defaults";
+import { Switch } from "@/components/ui/switch";
+import { ptBR } from "@/modules/messages/pt-BR";
 
-type RepositoryRecord = {
-  id: string;
+type CatalogRepository = {
   repository: string;
   defaultBranch: string;
-  sortOrder: number;
+  enabled: boolean;
+  lastAuthoredCommitAt: string | null;
 };
 
-type FormMode = "create" | "edit";
-
-const EMPTY_FORM = {
-  repository: "",
-  defaultBranch: DEFAULT_MONITORED_REPOSITORY_BRANCH,
-  sortOrder: "0"
-};
+const copy = ptBR.settings.repositories;
 
 export function RepositoriesPage() {
-  const [repositories, setRepositories] = useState<RepositoryRecord[]>([]);
+  const [repositories, setRepositories] = useState<CatalogRepository[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [formMode, setFormMode] = useState<FormMode>("create");
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [form, setForm] = useState(EMPTY_FORM);
-  const [saving, setSaving] = useState(false);
-  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
+  const [debouncedSearch, setDebouncedSearch] = useState("");
+  const [toggling, setToggling] = useState<string | null>(null);
 
-  const loadRepositories = useCallback(async () => {
+  useEffect(() => {
+    const handle = window.setTimeout(() => {
+      setDebouncedSearch(search.trim());
+    }, 250);
+    return () => window.clearTimeout(handle);
+  }, [search]);
+
+  const loadCatalog = useCallback(async (query: string) => {
     setLoading(true);
     setLoadError(null);
 
     try {
-      const response = await fetch("/api/settings/repositories");
+      const params = new URLSearchParams();
+      if (query) {
+        params.set("q", query);
+      }
+      const suffix = params.toString() ? `?${params.toString()}` : "";
+      const response = await fetch(`/api/settings/repositories${suffix}`);
       const payload = (await response.json()) as {
-        repositories?: RepositoryRecord[];
+        repositories?: CatalogRepository[];
         error?: string;
       };
 
       if (!response.ok) {
-        throw new Error(payload.error ?? "Falha ao carregar repositórios.");
+        throw new Error(payload.error ?? copy.loadError);
       }
 
       setRepositories(payload.repositories ?? []);
     } catch (error) {
-      const message = error instanceof Error ? error.message : "Falha ao carregar repositórios.";
+      const message = error instanceof Error ? error.message : copy.loadError;
       setLoadError(message);
+      setRepositories([]);
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void loadRepositories();
-  }, [loadRepositories]);
+    void loadCatalog(debouncedSearch);
+  }, [debouncedSearch, loadCatalog]);
 
-  function openCreateDialog() {
-    setFormMode("create");
-    setEditingId(null);
-    setForm({
-      ...EMPTY_FORM,
-      sortOrder: String(repositories.length)
-    });
-    setDialogOpen(true);
-  }
-
-  function openEditDialog(record: RepositoryRecord) {
-    setFormMode("edit");
-    setEditingId(record.id);
-    setForm({
-      repository: record.repository,
-      defaultBranch: record.defaultBranch,
-      sortOrder: String(record.sortOrder)
-    });
-    setDialogOpen(true);
-  }
-
-  async function handleSave() {
-    setSaving(true);
+  async function handleToggle(item: CatalogRepository, enabled: boolean) {
+    setToggling(item.repository);
 
     try {
-      const body = {
-        repository: form.repository.trim(),
-        defaultBranch: form.defaultBranch.trim(),
-        sortOrder: Number.parseInt(form.sortOrder, 10)
-      };
-
-      const response = await fetch(
-        formMode === "create"
-          ? "/api/settings/repositories"
-          : `/api/settings/repositories/${editingId}`,
-        {
-          method: formMode === "create" ? "POST" : "PATCH",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body)
-        }
-      );
-
+      const response = await fetch("/api/settings/repositories", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ repository: item.repository, enabled })
+      });
       const payload = (await response.json()) as {
+        repository?: CatalogRepository;
         error?: string;
-        errors?: Record<string, string>;
       };
 
       if (!response.ok) {
-        if (payload.errors) {
-          const first = Object.values(payload.errors)[0];
-          toast.error(first ?? "Dados inválidos.");
-          return;
-        }
-        toast.error(payload.error ?? "Não foi possível salvar.");
+        toast.error(payload.error ?? copy.toggleError);
         return;
       }
 
-      toast.success(formMode === "create" ? "Repositório cadastrado." : "Repositório atualizado.");
-      setDialogOpen(false);
-      await loadRepositories();
+      toast.success(
+        enabled ? copy.enabledToast(item.repository) : copy.disabledToast(item.repository)
+      );
+      await loadCatalog(debouncedSearch);
     } catch {
-      toast.error("Não foi possível salvar o repositório.");
+      toast.error(copy.toggleError);
     } finally {
-      setSaving(false);
+      setToggling(null);
     }
   }
 
-  async function handleDelete(id: string) {
-    setDeletingId(id);
-
-    try {
-      const response = await fetch(`/api/settings/repositories/${id}`, { method: "DELETE" });
-      if (!response.ok) {
-        const payload = (await response.json()) as { error?: string };
-        toast.error(payload.error ?? "Não foi possível remover.");
-        return;
-      }
-
-      toast.success("Repositório removido.");
-      await loadRepositories();
-    } catch {
-      toast.error("Não foi possível remover o repositório.");
-    } finally {
-      setDeletingId(null);
-    }
-  }
+  const searching = debouncedSearch.length > 0;
 
   return (
     <div className="space-y-4">
       <Surface className="p-4">
-        <p className="text-sm text-[var(--app-text-soft)]">
-          Repositórios usados no sync de PRs e no assistente de abrir PR. Na primeira execução, a
-          lista de <code className="text-xs">MONITORED_REPOSITORIES</code> do{" "}
-          <code className="text-xs">.env</code> é importada automaticamente se o banco estiver
-          vazio.
-        </p>
+        <p className="text-sm text-[var(--app-text-soft)]">{copy.help}</p>
       </Surface>
 
-      <div className="flex justify-end">
-        <Button type="button" onClick={openCreateDialog}>
-          <Plus className="size-4" />
-          Cadastrar repositório
-        </Button>
-      </div>
+      <Input
+        value={search}
+        onChange={(event) => setSearch(event.target.value)}
+        placeholder={copy.searchPlaceholder}
+        aria-label={copy.searchAriaLabel}
+        autoComplete="off"
+      />
 
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-[var(--app-text-soft)]">
           <Loader2 className="size-4 animate-spin" />
-          Carregando repositórios…
+          {copy.loading}
         </div>
       ) : loadError ? (
         <Surface className="border-destructive/40 p-4 text-sm text-destructive">{loadError}</Surface>
       ) : repositories.length === 0 ? (
         <Surface className="p-4 text-sm text-[var(--app-text-soft)]">
-          Nenhum repositório cadastrado. Adicione um no formato{" "}
-          <span className="font-mono">owner/repo</span>.
+          {searching ? copy.searchEmpty : copy.empty}
         </Surface>
       ) : (
         <div className="space-y-2">
           {repositories.map((record) => (
-            <Surface key={record.id} className="flex items-center gap-3 p-4">
+            <Surface key={record.repository} className="flex items-center gap-3 p-4">
               <div className="min-w-0 flex-1">
                 <p className="font-mono text-sm text-[var(--app-text)]">{record.repository}</p>
                 <p className="text-xs text-[var(--app-text-soft)]">
-                  Branch principal:{" "}
-                  <span className="font-mono text-[var(--app-text)]">{record.defaultBranch}</span>
-                  {" · "}
-                  Ordem: {record.sortOrder}
+                  {copy.branchLabel(record.defaultBranch)}
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                aria-label={`Editar ${record.repository}`}
-                onClick={() => openEditDialog(record)}
-              >
-                <Pencil className="size-4" />
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="icon-sm"
-                aria-label={`Remover ${record.repository}`}
-                disabled={deletingId === record.id}
-                onClick={() => void handleDelete(record.id)}
-              >
-                {deletingId === record.id ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <Trash2 className="size-4" />
-                )}
-              </Button>
+              <Switch
+                checked={record.enabled}
+                disabled={toggling === record.repository}
+                aria-label={copy.toggleAriaLabel(record.repository)}
+                onCheckedChange={(checked) => {
+                  void handleToggle(record, Boolean(checked));
+                }}
+              />
             </Surface>
           ))}
         </div>
       )}
-
-      <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-        <DialogContent>
-          <DialogHeader>
-            <DialogTitle>
-              {formMode === "create" ? "Cadastrar repositório" : "Editar repositório"}
-            </DialogTitle>
-            <DialogDescription>
-              Informe o slug GitHub e a branch principal usada como base ao abrir PRs.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-3">
-            <label className="block space-y-1 text-sm">
-              <span className="text-[var(--app-text-soft)]">Repositório (owner/repo)</span>
-              <Input
-                value={form.repository}
-                onChange={(event) => setForm((current) => ({ ...current, repository: event.target.value }))}
-                placeholder="acme/minha-app"
-                autoComplete="off"
-              />
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span className="text-[var(--app-text-soft)]">Branch principal</span>
-              <Input
-                value={form.defaultBranch}
-                onChange={(event) =>
-                  setForm((current) => ({ ...current, defaultBranch: event.target.value }))
-                }
-                placeholder={DEFAULT_MONITORED_REPOSITORY_BRANCH}
-                autoComplete="off"
-              />
-            </label>
-            <label className="block space-y-1 text-sm">
-              <span className="text-[var(--app-text-soft)]">Ordem na lista</span>
-              <Input
-                type="number"
-                min={0}
-                value={form.sortOrder}
-                onChange={(event) => setForm((current) => ({ ...current, sortOrder: event.target.value }))}
-              />
-            </label>
-          </div>
-
-          <DialogFooter>
-            <Button type="button" variant="outline" onClick={() => setDialogOpen(false)} disabled={saving}>
-              Cancelar
-            </Button>
-            <Button type="button" onClick={() => void handleSave()} disabled={saving}>
-              {saving ? <Loader2 className="size-4 animate-spin" /> : null}
-              Salvar
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

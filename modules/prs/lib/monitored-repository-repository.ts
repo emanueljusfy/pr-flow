@@ -123,6 +123,16 @@ export async function deleteMonitoredRepository(id: string): Promise<boolean> {
   return rows.length > 0;
 }
 
+export async function deleteMonitoredRepositoryBySlug(repository: string): Promise<boolean> {
+  const db = getDb();
+  const rows = await db
+    .delete(monitoredRepositories)
+    .where(eq(monitoredRepositories.repository, repository))
+    .returning({ id: monitoredRepositories.id });
+
+  return rows.length > 0;
+}
+
 export async function insertMonitoredRepositoriesBatch(
   items: Array<Pick<MonitoredRepositoryInsert, "repository" | "defaultBranch" | "sortOrder">>
 ): Promise<void> {
