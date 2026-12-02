@@ -51,19 +51,30 @@ describe("selectAiReviewCandidates", () => {
     expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, []))).toEqual([2]);
   });
 
-  it("skips head sha already reviewed", () => {
+  it("skips head sha already attempted", () => {
     const queue = [
       pr({ number: 1, headSha: "abc" }),
       pr({ number: 2, headSha: "def" }),
       pr({ number: 3, headSha: "abc" })
     ];
-    const reviewed = [
+    const attempted = [
       { prUrl: queue[0].url, headSha: "abc" },
-      // PR 2 got a verdict on its previous head; the new head is reviewed again.
+      // PR 2 was attempted on its previous head; the new head is reviewed again.
+      { prUrl: queue[1].url, headSha: "abc" },
+      // PR 3 finished on "abc" without a verdict — same head still skips.
+      { prUrl: queue[2].url, headSha: "abc" }
+    ];
+    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([2]);
+  });
+
+  it("keeps empty headSha as candidate", () => {
+    const queue = [pr({ number: 1, headSha: "" }), pr({ number: 2, headSha: "abc" })];
+    const attempted = [
+      { prUrl: queue[0].url, headSha: "" },
       { prUrl: queue[1].url, headSha: "abc" }
     ];
-    // PR 3 had a run on "abc" without a verdict: listReviewedHeads does not return it, so it is a candidate.
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, reviewed))).toEqual([2, 3]);
+    // Empty SHA cannot fingerprint — still a candidate even if a finished row exists.
+    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([1]);
   });
 
   it("skips reviewed status", () => {

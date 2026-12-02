@@ -1,7 +1,11 @@
 import os from "node:os";
 import { describe, expect, it } from "vitest";
 import { GET as getConfig, PUT as putConfig } from "@/app/api/prs/ai-review/config/route";
-import { getAiReviewConfig, updateAiReviewConfig } from "@/modules/pr-ai-review/lib/repository";
+import {
+  getAiReviewConfig,
+  setActiveAiReviewCycle,
+  updateAiReviewConfig
+} from "@/modules/pr-ai-review/lib/repository";
 import { withAiReviewTestDb } from "./pr-ai-review-test-db";
 
 function put(body: unknown) {
@@ -38,6 +42,42 @@ describe("ai review config api", () => {
         intervalMinutes: 60,
         repoPattern: "justracker-*",
         enabled: true
+      });
+    });
+  });
+
+  it("returns activeCycle on config", async () => {
+    await withAiReviewTestDb(async () => {
+      const empty = (await (await getConfig()).json()) as { activeCycle: unknown };
+      expect(empty.activeCycle).toBeNull();
+
+      const startedAt = new Date("2026-11-23T10:00:00.000Z");
+      await setActiveAiReviewCycle({
+        cycleId: "cycle-live",
+        startedAt,
+        prs: [
+          {
+            url: "https://github.com/jusfy/justracker-thanos/pull/1",
+            repository: "jusfy/justracker-thanos",
+            number: 1,
+            title: "feat: a"
+          }
+        ]
+      });
+      const body = (await (await getConfig()).json()) as {
+        activeCycle: { id: string; startedAt: string; prs: Array<{ number: number; title: string }> };
+      };
+      expect(body.activeCycle).toEqual({
+        id: "cycle-live",
+        startedAt: startedAt.toISOString(),
+        prs: [
+          {
+            url: "https://github.com/jusfy/justracker-thanos/pull/1",
+            repository: "jusfy/justracker-thanos",
+            number: 1,
+            title: "feat: a"
+          }
+        ]
       });
     });
   });

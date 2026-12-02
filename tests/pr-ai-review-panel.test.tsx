@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen, waitFor } from "@testing-library/react"
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { toast } from "sonner";
 import { AiReviewPanel } from "@/modules/pr-ai-review/components/ai-review-panel";
+import { AI_REVIEW_LOGS_POLL_MS } from "@/modules/pr-ai-review/lib/domain";
 import { aiConfig, aiRun, stubFetch } from "./pr-ai-review-fixtures";
 
 vi.mock("sonner", () => ({
@@ -153,5 +154,139 @@ describe("AiReviewPanel", () => {
     await screen.findByRole("checkbox", { name: "Ligado" });
     fireEvent.click(screen.getByRole("button", { name: /Rodar agora/ }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("GraphQL caiu"));
+  });
+
+  it("shows countdown while idle and enabled", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    vi.setSystemTime(new Date("2026-11-23T10:00:00.000Z"));
+    setup({
+      "GET /api/prs/ai-review/config": {
+        body: aiConfig({ enabled: true, nextRunAt: "2026-11-23T10:05:30.000Z" })
+      }
+    });
+    render(<AiReviewPanel runs={[]} onRunStarted={vi.fn()} />);
+    expect(await screen.findByTestId("ai-review-countdown")).toHaveTextContent("Próxima em 5 min 30 s");
+    await act(async () => {
+      vi.advanceTimersByTime(1_000);
+    });
+    expect(screen.getByTestId("ai-review-countdown")).toHaveTextContent("Próxima em 5 min 29 s");
+    vi.useRealTimers();
+  });
+
+  it("shows active cycle progress", async () => {
+    setup({
+      "GET /api/prs/ai-review/config": {
+        body: aiConfig({
+          enabled: true,
+          activeCycle: {
+            id: "c-live",
+            startedAt: "2026-11-23T10:00:00.000Z",
+            prs: [
+              {
+                url: "https://github.com/jusfy/justracker-thanos/pull/1",
+                repository: "jusfy/justracker-thanos",
+                number: 1,
+                title: "feat: one"
+              },
+              {
+                url: "https://github.com/jusfy/justracker-thanos/pull/2",
+                repository: "jusfy/justracker-thanos",
+                number: 2,
+                title: "feat: two"
+              },
+              {
+                url: "https://github.com/jusfy/justracker-thanos/pull/3",
+                repository: "jusfy/justracker-thanos",
+                number: 3,
+                title: "feat: three"
+              }
+            ]
+          }
+        })
+      }
+    });
+    const runs = [
+      aiRun({
+        id: "done",
+        cycleId: "c-live",
+        prNumber: 1,
+        prTitle: "feat: one",
+        status: "succeeded",
+        finishedAt: "2026-11-23T10:02:00.000Z"
+      }),
+      aiRun({
+        id: "now",
+        cycleId: "c-live",
+        prNumber: 2,
+        prTitle: "feat: two",
+        status: "running",
+        verdict: null,
+        finishedAt: null
+      })
+    ];
+    render(<AiReviewPanel runs={runs} onRunStarted={vi.fn()} />);
+    const block = await screen.findByTestId("ai-review-cycle-progress");
+    expect(block).toHaveTextContent("Revisando agora: justracker-thanos#2 · feat: two");
+    expect(block).toHaveTextContent("1/3");
+    expect(block).toHaveTextContent("1 restante");
+    expect(screen.queryByTestId("ai-review-countdown")).not.toBeInTheDocument();
+  });
+
+  it("clears running block when cycle ends", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    let configBody = aiConfig({
+      enabled: true,
+      nextRunAt: "2026-11-23T11:00:00.000Z",
+      activeCycle: {
+        id: "c-end",
+        startedAt: "2026-11-23T10:00:00.000Z",
+        prs: [
+          {
+            url: "https://github.com/jusfy/justracker-thanos/pull/1",
+            repository: "jusfy/justracker-thanos",
+            number: 1,
+            title: "feat: one"
+          }
+        ]
+      }
+    });
+    setup({
+      "GET /api/prs/ai-review/config": () => ({ body: configBody }),
+      "GET /api/prs/ai-review/agents": { body: AGENTS }
+    });
+    const { rerender } = render(
+      <AiReviewPanel
+        runs={[aiRun({ cycleId: "c-end", status: "running", verdict: null, finishedAt: null })]}
+        onRunStarted={vi.fn()}
+      />
+    );
+    expect(await screen.findByTestId("ai-review-cycle-progress")).toBeInTheDocument();
+
+    configBody = aiConfig({ enabled: true, nextRunAt: "2026-11-23T11:00:00.000Z", activeCycle: null });
+    await act(async () => {
+      rerender(
+        <AiReviewPanel
+          runs={[aiRun({ cycleId: "c-end", status: "succeeded", finishedAt: "2026-11-23T10:05:00.000Z" })]}
+          onRunStarted={vi.fn()}
+        />
+      );
+      await vi.advanceTimersByTimeAsync(AI_REVIEW_LOGS_POLL_MS);
+    });
+    await waitFor(() => {
+      expect(screen.queryByTestId("ai-review-cycle-progress")).not.toBeInTheDocument();
+      expect(screen.getByTestId("ai-review-countdown")).toBeInTheDocument();
+    });
+    vi.useRealTimers();
+  });
+
+  it("hides countdown when disabled", async () => {
+    setup({
+      "GET /api/prs/ai-review/config": {
+        body: aiConfig({ enabled: false, nextRunAt: "2026-11-23T10:15:00.000Z" })
+      }
+    });
+    render(<AiReviewPanel runs={[]} onRunStarted={vi.fn()} />);
+    await screen.findByRole("checkbox", { name: "Ligado" });
+    expect(screen.queryByTestId("ai-review-countdown")).not.toBeInTheDocument();
   });
 });

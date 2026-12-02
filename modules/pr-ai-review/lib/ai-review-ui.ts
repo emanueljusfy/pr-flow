@@ -1,5 +1,10 @@
 import { ptBR } from "@/modules/messages/pt-BR";
-import type { AiReviewRunStatus, PrAiReviewRunDto } from "@/modules/pr-ai-review/lib/domain";
+import type {
+  AiReviewActiveCycle,
+  AiReviewActiveCyclePr,
+  AiReviewRunStatus,
+  PrAiReviewRunDto
+} from "@/modules/pr-ai-review/lib/domain";
 
 const copy = ptBR.aiReview;
 
@@ -133,6 +138,83 @@ export function lastCycleSummary(runs: PrAiReviewRunDto[]): { startedAt: string;
     latest.startedAt
   );
   return { startedAt, count: cycleRuns.length };
+}
+
+/** Live countdown label until nextRunAt; "agora" when due or overdue. */
+export function formatAiReviewCountdown(nextRunAt: string, now: Date = new Date()): string {
+  const remainingMs = Date.parse(nextRunAt) - now.getTime();
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+    return copy.countdownNow;
+  }
+  const totalSeconds = Math.ceil(remainingMs / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  if (hours > 0) {
+    return minutes > 0 ? copy.countdownIn(`${hours} h ${minutes} min`) : copy.countdownIn(`${hours} h`);
+  }
+  if (minutes > 0) {
+    return seconds > 0 ? copy.countdownIn(`${minutes} min ${seconds} s`) : copy.countdownIn(`${minutes} min`);
+  }
+  return copy.countdownIn(`${seconds} s`);
+}
+
+export type AiReviewCycleProgress = {
+  total: number;
+  completed: number;
+  remaining: number;
+  current: { repository: string; number: number; title: string } | null;
+};
+
+function shortRepo(repository: string): string {
+  const slash = repository.lastIndexOf("/");
+  return slash === -1 ? repository : repository.slice(slash + 1);
+}
+
+/** Label for the PR currently under review in the live panel. */
+export function aiReviewCurrentPrLabel(pr: { repository: string; number: number; title: string }): string {
+  const title = pr.title.trim();
+  const head = `${shortRepo(pr.repository)}#${pr.number}`;
+  return title ? `${head} · ${title}` : head;
+}
+
+/**
+ * Progress of the active cycle from its snapshot and the runs that share its id.
+ * Without a snapshot, falls back to a lone running run (single-PR force).
+ */
+export function aiReviewCycleProgress(
+  activeCycle: AiReviewActiveCycle | null,
+  runs: PrAiReviewRunDto[]
+): AiReviewCycleProgress | null {
+  const running = runs.find((run) => run.status === "running");
+  if (activeCycle) {
+    const cycleRuns = runs.filter((run) => run.cycleId === activeCycle.id);
+    const completed = cycleRuns.filter((run) => run.status === "succeeded" || run.status === "failed").length;
+    const total = activeCycle.prs.length;
+    const currentFromRun = running
+      ? { repository: running.repository, number: running.prNumber, title: running.prTitle }
+      : null;
+    const nextQueued: AiReviewActiveCyclePr | undefined =
+      !currentFromRun && completed < total ? activeCycle.prs[completed] : undefined;
+    const current = currentFromRun ?? (nextQueued
+      ? { repository: nextQueued.repository, number: nextQueued.number, title: nextQueued.title }
+      : null);
+    return {
+      total,
+      completed,
+      remaining: Math.max(0, total - completed - (running ? 1 : 0)),
+      current
+    };
+  }
+  if (running) {
+    return {
+      total: 1,
+      completed: 0,
+      remaining: 0,
+      current: { repository: running.repository, number: running.prNumber, title: running.prTitle }
+    };
+  }
+  return null;
 }
 
 const startNotifiedRunIds = new Set<string>();

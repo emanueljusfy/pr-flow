@@ -17,12 +17,14 @@ import type {
 } from "@/modules/pr-ai-review/lib/domain";
 import { renderAiReviewPrompt } from "@/modules/pr-ai-review/lib/prompt-template";
 import {
+  clearActiveAiReviewCycle,
   failStaleAiReviewRuns,
   finalizeAiReview,
   getAiReviewConfig,
   hasRunningAiReview,
   insertRunningAiReview,
-  listReviewedHeads,
+  listAttemptedHeads,
+  setActiveAiReviewCycle,
   updateAiReviewConfig
 } from "@/modules/pr-ai-review/lib/repository";
 import { reactToAiReviewVerdict } from "@/modules/pr-ai-review/lib/slack-reaction";
@@ -194,9 +196,23 @@ async function runSequentially(input: {
   trigger: AiReviewTrigger;
   deps: AiReviewDeps;
   advanceSchedule: boolean;
+  trackActiveCycle: boolean;
 }): Promise<string[]> {
   const runIds: string[] = [];
+  const now = input.deps.now ?? (() => new Date());
   try {
+    if (input.trackActiveCycle && input.cycleId && input.prs.length > 0) {
+      await setActiveAiReviewCycle({
+        cycleId: input.cycleId,
+        prs: input.prs.map((pr) => ({
+          url: pr.url,
+          repository: pr.repository,
+          number: pr.number,
+          title: pr.title
+        })),
+        startedAt: now()
+      });
+    }
     for (const pr of input.prs) {
       runIds.push(
         await reviewOnePr({
@@ -210,8 +226,11 @@ async function runSequentially(input: {
       );
     }
   } finally {
+    if (input.trackActiveCycle) {
+      await clearActiveAiReviewCycle();
+    }
     if (input.advanceSchedule) {
-      const finished = (input.deps.now ?? (() => new Date()))();
+      const finished = now();
       await updateAiReviewConfig({
         nextRunAt: new Date(finished.getTime() + input.config.intervalMinutes * 60_000)
       });
@@ -237,8 +256,8 @@ async function prepareCycle(deps: AiReviewDeps): Promise<PreparedCycle> {
       jobInProgress = false;
       return { ok: false, status: 502, error: read.error };
     }
-    const reviewedHeads = await listReviewedHeads(read.queue.map((pr) => pr.url));
-    const prs = selectAiReviewCandidates(read.queue, resolveAiReviewSettings(config), reviewedHeads);
+    const attemptedHeads = await listAttemptedHeads(read.queue.map((pr) => pr.url));
+    const prs = selectAiReviewCandidates(read.queue, resolveAiReviewSettings(config), attemptedHeads);
     return { ok: true, prs, config, githubLogin: read.githubLogin };
   } catch (error) {
     jobInProgress = false;
@@ -280,7 +299,8 @@ export async function runAiReviewCronTick(deps: AiReviewDeps = {}): Promise<AiRe
     cycleId: crypto.randomUUID(),
     trigger: "cron",
     deps,
-    advanceSchedule: true
+    advanceSchedule: true,
+    trackActiveCycle: true
   });
   return { status: "ran", reviewed: runIds.length, runIds };
 }
@@ -306,7 +326,8 @@ export async function startManualAiReviewCycle(deps: AiReviewDeps = {}): Promise
     cycleId: crypto.randomUUID(),
     trigger: "manual",
     deps,
-    advanceSchedule: true
+    advanceSchedule: true,
+    trackActiveCycle: true
   });
   return { ok: true, prUrls: prepared.prs.map((pr) => pr.url), done };
 }
@@ -339,7 +360,8 @@ export async function startManualAiReviewForPr(prUrl: string, deps: AiReviewDeps
       cycleId: null,
       trigger: "manual",
       deps,
-      advanceSchedule: false
+      advanceSchedule: false,
+      trackActiveCycle: false
     });
     return { ok: true, prUrls: [pr.url], done };
   } catch (error) {

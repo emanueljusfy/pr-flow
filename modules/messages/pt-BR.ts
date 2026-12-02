@@ -435,6 +435,13 @@ export const ptBR = {
       `Última execução: ${when} · ${count === 1 ? "1 PR revisada" : `${count} PRs revisadas`}`,
     noRunsYet: "Nenhuma execução ainda",
     nextRun: (when: string) => `Próxima: ${when}`,
+    countdownIn: (remaining: string) => `Próxima em ${remaining}`,
+    countdownNow: "Próxima agora",
+    cycleProgress: (completed: number, total: number) => `${completed}/${total}`,
+    cycleRemaining: (count: number) =>
+      count === 0 ? "nenhuma restante" : count === 1 ? "1 restante" : `${count} restantes`,
+    cycleCurrentLabel: "Revisando agora",
+    cycleIdleLabel: "Ciclo em andamento",
     configSaved: "Revisor IA atualizado",
     configFailed: "Não foi possível salvar o Revisor IA.",
     loadFailed: "Não foi possível carregar o Revisor IA.",
