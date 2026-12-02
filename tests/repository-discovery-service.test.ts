@@ -5,20 +5,26 @@ import type {
 } from "@/modules/settings/lib/repository-discovery-types";
 
 const listMonitoredRepositories = vi.fn();
+const getMonitoredRepositoryBySlug = vi.fn();
+const insertMonitoredRepository = vi.fn();
+const deleteMonitoredRepositoryBySlug = vi.fn();
 const ensureMonitoredRepositoriesReady = vi.fn();
 
 vi.mock("@/modules/prs/lib/monitored-repository-repository", () => ({
   listMonitoredRepositories: (...args: unknown[]) => listMonitoredRepositories(...args),
-  getMonitoredRepositoryBySlug: vi.fn(),
-  insertMonitoredRepository: vi.fn(),
-  deleteMonitoredRepositoryBySlug: vi.fn()
+  getMonitoredRepositoryBySlug: (...args: unknown[]) => getMonitoredRepositoryBySlug(...args),
+  insertMonitoredRepository: (...args: unknown[]) => insertMonitoredRepository(...args),
+  deleteMonitoredRepositoryBySlug: (...args: unknown[]) => deleteMonitoredRepositoryBySlug(...args)
 }));
 
 vi.mock("@/modules/prs/lib/monitored-repositories-service", () => ({
   ensureMonitoredRepositoriesReady: (...args: unknown[]) => ensureMonitoredRepositoriesReady(...args)
 }));
 
-import { getRepositoryCatalog } from "@/modules/settings/lib/repository-discovery-service";
+import {
+  getRepositoryCatalog,
+  setRepositoryMonitoringEnabled
+} from "@/modules/settings/lib/repository-discovery-service";
 
 function repo(
   repository: string,
@@ -147,5 +153,57 @@ describe("getRepositoryCatalog", () => {
     expect(result.repositories).toEqual([
       expect.objectContaining({ repository: "acme/app-0", enabled: false })
     ]);
+  });
+});
+
+describe("setRepositoryMonitoringEnabled", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ensureMonitoredRepositoriesReady.mockResolvedValue(undefined);
+    listMonitoredRepositories.mockResolvedValue([]);
+    getMonitoredRepositoryBySlug.mockResolvedValue(null);
+  });
+
+  it("PUT enable rejects inaccessible slug", async () => {
+    const getDefaultBranch = vi.fn().mockResolvedValue("main");
+    const catalog: RepositoryCatalogPort = {
+      listAccessibleRepositories: vi.fn().mockResolvedValue([repo("acme/app", "2026-01-01T00:00:00Z")]),
+      getRepositoryDefaultBranch: getDefaultBranch
+    };
+
+    for (const repository of ["nope/missing", "other/private"]) {
+      const rejected = await setRepositoryMonitoringEnabled({
+        repository,
+        enabled: true,
+        catalog
+      });
+      expect(rejected).toEqual({
+        status: "not_found",
+        message: "Repositório inacessível ou inexistente no GitHub."
+      });
+      expect(insertMonitoredRepository).not.toHaveBeenCalled();
+      expect(getDefaultBranch).not.toHaveBeenCalled();
+    }
+
+    insertMonitoredRepository.mockResolvedValue({
+      id: "1",
+      repository: "acme/app",
+      defaultBranch: "main",
+      sortOrder: 0,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    });
+
+    const accepted = await setRepositoryMonitoringEnabled({
+      repository: "acme/app",
+      enabled: true,
+      catalog
+    });
+    expect(accepted.status).toBe("ok");
+    expect(insertMonitoredRepository).toHaveBeenCalledWith({
+      repository: "acme/app",
+      defaultBranch: "main",
+      sortOrder: 0
+    });
   });
 });

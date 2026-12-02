@@ -134,7 +134,11 @@ export async function setRepositoryMonitoringEnabled(options: {
       };
     }
 
-    let accessibleMatch: { repository: string; defaultBranch: string; lastAuthoredCommitAt: string | null } | undefined;
+    let accessibleMatch: {
+      repository: string;
+      defaultBranch: string;
+      lastAuthoredCommitAt: string | null;
+    } | undefined;
     try {
       const accessible = await catalog.listAccessibleRepositories();
       accessibleMatch = accessible.find(
@@ -144,16 +148,7 @@ export async function setRepositoryMonitoringEnabled(options: {
       return { status: "unavailable", message: unavailableMessage(error) };
     }
 
-    let defaultBranch = accessibleMatch?.defaultBranch ?? null;
-    if (!defaultBranch) {
-      try {
-        defaultBranch = await catalog.getRepositoryDefaultBranch(slug);
-      } catch (error) {
-        return { status: "unavailable", message: unavailableMessage(error) };
-      }
-    }
-
-    if (!defaultBranch) {
+    if (!accessibleMatch?.defaultBranch) {
       return {
         status: "not_found",
         message: "Repositório inacessível ou inexistente no GitHub."
@@ -162,8 +157,8 @@ export async function setRepositoryMonitoringEnabled(options: {
 
     const monitored = await listMonitoredRepositories();
     const inserted = await insertMonitoredRepository({
-      repository: accessibleMatch?.repository ?? slug,
-      defaultBranch,
+      repository: accessibleMatch.repository,
+      defaultBranch: accessibleMatch.defaultBranch,
       sortOrder: monitored.length
     });
 
@@ -173,7 +168,7 @@ export async function setRepositoryMonitoringEnabled(options: {
         repository: inserted.repository,
         defaultBranch: inserted.defaultBranch,
         enabled: true,
-        lastAuthoredCommitAt: accessibleMatch?.lastAuthoredCommitAt ?? null
+        lastAuthoredCommitAt: accessibleMatch.lastAuthoredCommitAt
       }
     };
   } catch (error) {
