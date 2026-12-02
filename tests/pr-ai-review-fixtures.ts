@@ -50,6 +50,7 @@ export function aiConfig(overrides: Partial<PrAiReviewConfigDto> = {}): PrAiRevi
     promptTemplate: "revise {{pr_url}}",
     promptIsDefault: false,
     nextRunAt: "2026-11-23T10:15:00.000Z",
+    activeCycle: null,
     updatedAt: "2026-11-23T10:00:00.000Z",
     ...overrides
   };

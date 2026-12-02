@@ -56,7 +56,7 @@ function headKey(prUrl: string, headSha: string): string {
 
 /**
  * Queue PRs the cycle reviews: still owed a review (pending or dismissed), not draft,
- * inside the author/repo filter, and without an AI verdict on the current head.
+ * inside the author/repo filter, and without a finished AI attempt on the current head.
  */
 export function selectAiReviewCandidates(
   queue: ReviewerQueuePr[],

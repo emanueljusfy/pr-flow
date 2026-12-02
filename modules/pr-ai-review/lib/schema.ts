@@ -13,6 +13,11 @@ export const prAiReviewConfig = sqliteTable("pr_ai_review_config", {
   /** Null means the built-in default template. */
   promptTemplate: text("prompt_template"),
   nextRunAt: integer("next_run_at", { mode: "timestamp_ms" }).notNull(),
+  /** Active cycle snapshot for the live panel; null when idle. */
+  activeCycleId: text("active_cycle_id"),
+  /** JSON array of `{ url, repository, number, title }` planned for the active cycle. */
+  activeCyclePrs: text("active_cycle_prs"),
+  activeCycleStartedAt: integer("active_cycle_started_at", { mode: "timestamp_ms" }),
   updatedAt: integer("updated_at", { mode: "timestamp_ms" }).notNull()
 });
 

@@ -369,7 +369,124 @@ describe("AI review cycle", () => {
     });
   });
 
-  it("cron skips heads with a verdict and retries failed or moved heads", async () => {
+  it("skips head with prior finished run without verdict", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(1, { headSha: "sha-1" });
+      const h = harness([pr]);
+      // First pass succeeds but posts no review → no verdict.
+      await enable();
+      await runAiReviewCronTick(h.deps);
+      expect(await listAiReviewRuns({})).toHaveLength(1);
+      expect((await listAiReviewRuns({}))[0]).toMatchObject({ status: "succeeded", verdict: null, headSha: "sha-1" });
+
+      // Same head must not be attempted again.
+      await updateAiReviewConfig({ nextRunAt: h.clock.now });
+      const second = await runAiReviewCronTick(h.deps);
+      expect(second).toMatchObject({ status: "ran", reviewed: 0 });
+      expect(await listAiReviewRuns({})).toHaveLength(1);
+      expect(h.run).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("skips head with prior failed run", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(1, { headSha: "fail-sha" });
+      const h = harness([pr]);
+      h.run.mockImplementation(async () => {
+        h.clock.now = new Date(h.clock.now.getTime() + 60_000);
+        return { stdout: "", stderr: "boom", code: 1 };
+      });
+      await enable();
+      await runAiReviewCronTick(h.deps);
+      expect((await listAiReviewRuns({}))[0]).toMatchObject({ status: "failed", headSha: "fail-sha" });
+
+      await updateAiReviewConfig({ nextRunAt: h.clock.now });
+      const second = await runAiReviewCronTick(h.deps);
+      expect(second).toMatchObject({ status: "ran", reviewed: 0 });
+      expect(await listAiReviewRuns({})).toHaveLength(1);
+      expect(h.run).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("manual single PR ignores prior head attempt", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(5, { headSha: "same-sha" });
+      const h = harness([pr]);
+      await enable();
+      await runAiReviewCronTick(h.deps);
+      expect(await listAiReviewRuns({})).toHaveLength(1);
+
+      const started = await startManualAiReviewForPr(pr.url, h.deps);
+      expect(started).toMatchObject({ ok: true, prUrls: [pr.url] });
+      if (started.ok) {
+        await started.done;
+      }
+      expect(await listAiReviewRuns({ prUrl: pr.url })).toHaveLength(2);
+      expect(h.run).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  it("advances schedule when all heads already attempted", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(1, { headSha: "done-sha" });
+      const h = harness([pr]);
+      await enable();
+      await runAiReviewCronTick(h.deps);
+      const afterFirst = await getAiReviewConfig();
+      expect(afterFirst.activeCycle).toBeNull();
+
+      h.clock.now = new Date(Date.parse(afterFirst.nextRunAt));
+      await updateAiReviewConfig({ nextRunAt: h.clock.now });
+      const result = await runAiReviewCronTick(h.deps);
+      expect(result).toMatchObject({ status: "ran", reviewed: 0 });
+      expect(await listAiReviewRuns({})).toHaveLength(1);
+      const afterSkip = await getAiReviewConfig();
+      expect(afterSkip.nextRunAt).toBe(new Date(h.clock.now.getTime() + 15 * 60_000).toISOString());
+      expect(afterSkip.activeCycle).toBeNull();
+
+      // "Rodar agora" with the same attempted head also advances the schedule.
+      h.clock.now = new Date(Date.parse(afterSkip.nextRunAt));
+      const manual = await startManualAiReviewCycle(h.deps);
+      expect(manual).toMatchObject({ ok: true, prUrls: [] });
+      expect((await getAiReviewConfig()).nextRunAt).toBe(
+        new Date(h.clock.now.getTime() + 15 * 60_000).toISOString()
+      );
+      expect(await listAiReviewRuns({})).toHaveLength(1);
+    });
+  });
+
+  it("persists and clears active cycle snapshot", async () => {
+    await withAiReviewTestDb(async () => {
+      let releaseFirst: () => void = () => {};
+      const firstGate = new Promise<void>((resolve) => {
+        releaseFirst = resolve;
+      });
+      const h = harness([queuePr(1), queuePr(2)]);
+      let calls = 0;
+      h.run.mockImplementation(async () => {
+        calls += 1;
+        if (calls === 1) {
+          await firstGate;
+        }
+        h.clock.now = new Date(h.clock.now.getTime() + 60_000);
+        return { stdout: "ok", stderr: "", code: 0 };
+      });
+      await enable();
+      const tick = runAiReviewCronTick(h.deps);
+      await vi.waitFor(async () => {
+        const mid = await getAiReviewConfig();
+        expect(mid.activeCycle).not.toBeNull();
+      });
+      const mid = await getAiReviewConfig();
+      expect(mid.activeCycle?.prs.map((item) => item.number)).toEqual([1, 2]);
+      expect(mid.activeCycle?.id).toBeTruthy();
+      releaseFirst();
+      await tick;
+      expect((await getAiReviewConfig()).activeCycle).toBeNull();
+    });
+  });
+
+  it("cron skips finished heads and re-reviews only when the head moves", async () => {
     await withAiReviewTestDb(async () => {
       let queue = [queuePr(1, { headSha: "sha-1" }), queuePr(2, { headSha: "sha-2" })];
       const h = harness([], { readQueue: async () => okQueue(queue)() });
@@ -377,7 +494,6 @@ describe("AI review cycle", () => {
         number === 1 ? [approvedAt(new Date(h.clock.now.getTime() - 30_000))] : [];
       h.run.mockImplementation(async (_binary: string, args: string[]) => {
         h.clock.now = new Date(h.clock.now.getTime() + 60_000);
-        // PR 2's agent fails on the first tick only.
         if (args[1].includes("/pull/2") && h.run.mock.calls.length <= 2) {
           return { stdout: "", stderr: "boom", code: 1 };
         }
@@ -386,24 +502,26 @@ describe("AI review cycle", () => {
       await enable();
       await updateAiReviewConfig({ promptTemplate: "rev {{pr_url}}" });
 
-      // Tick 1: PR 1 gets APPROVE on sha-1, PR 2 fails on sha-2.
+      // Tick 1: PR 1 APPROVE on sha-1, PR 2 fails on sha-2.
       await runAiReviewCronTick(h.deps);
-      const reviewedOn = async () => (await listAiReviewRuns({})).map((run) => `${run.prNumber}@${run.headSha}:${run.status}`);
-      expect((await reviewedOn()).sort()).toEqual(["1@sha-1:succeeded", "2@sha-2:failed"]);
+      expect((await listAiReviewRuns({})).map((run) => `${run.prNumber}@${run.headSha}:${run.status}`).sort()).toEqual([
+        "1@sha-1:succeeded",
+        "2@sha-2:failed"
+      ]);
 
-      // Tick 2, same heads: only the failed PR 2 is retried.
+      // Tick 2, same heads: both finished attempts skip — no new runs.
       await updateAiReviewConfig({ nextRunAt: h.clock.now });
-      await runAiReviewCronTick(h.deps);
-      const tick2 = await listAiReviewRuns({ limit: 1 });
-      expect(await listAiReviewRuns({ prUrl: queuePr(1).url })).toHaveLength(1);
-      expect(tick2[0]).toMatchObject({ prNumber: 2, headSha: "sha-2" });
+      const tick2 = await runAiReviewCronTick(h.deps);
+      expect(tick2).toMatchObject({ status: "ran", reviewed: 0 });
+      expect(await listAiReviewRuns({})).toHaveLength(2);
 
-      // Tick 3: PR 1 moved to sha-3 and is reviewed again; PR 2 (no verdict on sha-2) is retried again.
+      // Tick 3: PR 1 moved to sha-3 is reviewed again; sha-2 stays skipped.
       queue = [queuePr(1, { headSha: "sha-3" }), queuePr(2, { headSha: "sha-2" })];
       await updateAiReviewConfig({ nextRunAt: h.clock.now });
       await runAiReviewCronTick(h.deps);
       const pr1 = await listAiReviewRuns({ prUrl: queuePr(1).url });
       expect(pr1.map((run) => run.headSha)).toEqual(["sha-3", "sha-1"]);
+      expect(await listAiReviewRuns({ prUrl: queuePr(2).url })).toHaveLength(1);
     });
   });
 });

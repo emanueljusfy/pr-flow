@@ -20,9 +20,19 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Surface } from "@/components/ui/surface";
 import { Textarea } from "@/components/ui/textarea";
 import { ptBR } from "@/modules/messages/pt-BR";
-import { hasRunningAiReviewRun, lastCycleSummary } from "@/modules/pr-ai-review/lib/ai-review-ui";
+import {
+  AI_REVIEW_IDLE_POLL_MS
+} from "@/modules/pr-ai-review/hooks/use-ai-review-runs";
+import {
+  aiReviewCurrentPrLabel,
+  aiReviewCycleProgress,
+  formatAiReviewCountdown,
+  hasRunningAiReviewRun,
+  lastCycleSummary
+} from "@/modules/pr-ai-review/lib/ai-review-ui";
 import {
   AI_REVIEW_INTERVAL_PRESETS,
+  AI_REVIEW_LOGS_POLL_MS,
   type AiReviewAgentInfo,
   type PrAiReviewConfigDto,
   type PrAiReviewRunDto
@@ -75,6 +85,7 @@ export function AiReviewPanel({ runs, onRunStarted }: AiReviewPanelProps) {
   const [promptDraft, setPromptDraft] = useState("");
   const [promptError, setPromptError] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [now, setNow] = useState(() => new Date());
 
   const applyConfig = useCallback((next: PrAiReviewConfigDto) => {
     setConfig(next);
@@ -82,6 +93,19 @@ export function AiReviewPanel({ runs, onRunStarted }: AiReviewPanelProps) {
     setRepoPattern(next.repoPattern);
     setCwd(next.cwd ?? "");
   }, []);
+
+  const refreshConfig = useCallback(async (): Promise<boolean> => {
+    try {
+      const configRes = await fetch("/api/prs/ai-review/config", { cache: "no-store" });
+      if (!configRes.ok) {
+        return false;
+      }
+      applyConfig((await configRes.json()) as PrAiReviewConfigDto);
+      return true;
+    } catch {
+      return false;
+    }
+  }, [applyConfig]);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,6 +136,26 @@ export function AiReviewPanel({ runs, onRunStarted }: AiReviewPanelProps) {
     };
   }, [applyConfig]);
 
+  const running = hasRunningAiReviewRun(runs);
+  const cycleProgress = aiReviewCycleProgress(config?.activeCycle ?? null, runs);
+  const liveBusy = running || Boolean(config?.activeCycle);
+
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(new Date()), 1_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    if (!config) {
+      return;
+    }
+    const intervalMs = liveBusy ? AI_REVIEW_LOGS_POLL_MS : AI_REVIEW_IDLE_POLL_MS;
+    const timer = window.setInterval(() => {
+      void refreshConfig();
+    }, intervalMs);
+    return () => window.clearInterval(timer);
+  }, [config, liveBusy, refreshConfig]);
+
   /** Saves a patch; returns the pt-BR error when the server refuses it. */
   const save = useCallback(
     async (patch: ConfigPatch): Promise<string | null> => {
@@ -138,7 +182,6 @@ export function AiReviewPanel({ runs, onRunStarted }: AiReviewPanelProps) {
     [applyConfig]
   );
 
-  const running = hasRunningAiReviewRun(runs);
   const lastCycle = lastCycleSummary(runs);
 
   async function runNow() {
@@ -191,8 +234,31 @@ export function AiReviewPanel({ runs, onRunStarted }: AiReviewPanelProps) {
           <p className="text-xs text-[var(--app-text-muted)]">{copy.panelDescription}</p>
           <p className="text-xs text-[var(--app-text-muted)]" data-testid="ai-review-last-run">
             {lastCycle ? copy.lastRun(formatWhen(lastCycle.startedAt), lastCycle.count) : copy.noRunsYet}
-            {config?.enabled ? ` · ${copy.nextRun(formatWhen(config.nextRunAt))}` : ""}
+            {config?.enabled && !liveBusy ? ` · ${copy.nextRun(formatWhen(config.nextRunAt))}` : ""}
           </p>
+          {config?.enabled && !liveBusy ? (
+            <p className="text-xs font-medium text-[var(--app-text)]" data-testid="ai-review-countdown">
+              {formatAiReviewCountdown(config.nextRunAt, now)}
+            </p>
+          ) : null}
+          {cycleProgress ? (
+            <div
+              className="mt-1 space-y-0.5 rounded-md border border-[var(--app-border)] bg-[var(--app-surface-inset)] px-3 py-2"
+              data-testid="ai-review-cycle-progress"
+            >
+              <p className="flex items-center gap-2 text-xs font-medium text-[var(--app-text)]">
+                <Loader2 className="size-3.5 shrink-0 animate-spin text-[var(--brand)]" aria-hidden />
+                {cycleProgress.current
+                  ? `${copy.cycleCurrentLabel}: ${aiReviewCurrentPrLabel(cycleProgress.current)}`
+                  : copy.cycleIdleLabel}
+              </p>
+              <p className="text-xs text-[var(--app-text-muted)]">
+                {copy.cycleProgress(cycleProgress.completed, cycleProgress.total)}
+                {" · "}
+                {copy.cycleRemaining(cycleProgress.remaining)}
+              </p>
+            </div>
+          ) : null}
         </div>
         <div className="flex shrink-0 items-center gap-2">
           <Button

@@ -1,9 +1,11 @@
-import { and, desc, eq, inArray, isNotNull, isNull, lt, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, ne } from "drizzle-orm";
 import { getDb } from "@/modules/db/lib/db";
 import {
   AI_REVIEW_CONFIG_ID,
   AI_REVIEW_STALE_RUN_MS,
   AI_REVIEW_STALE_RUN_REASON,
+  type AiReviewActiveCycle,
+  type AiReviewActiveCyclePr,
   type AiReviewRunStatus,
   type AiReviewSlackReaction,
   type AiReviewTrigger,
@@ -29,6 +31,43 @@ function parseAuthorLogins(raw: string): string[] {
   }
 }
 
+function parseActiveCyclePrs(raw: string | null): AiReviewActiveCyclePr[] {
+  if (!raw) {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (!Array.isArray(parsed)) {
+      return [];
+    }
+    return parsed.filter((item): item is AiReviewActiveCyclePr => {
+      if (!item || typeof item !== "object") {
+        return false;
+      }
+      const row = item as Record<string, unknown>;
+      return (
+        typeof row.url === "string" &&
+        typeof row.repository === "string" &&
+        typeof row.number === "number" &&
+        typeof row.title === "string"
+      );
+    });
+  } catch {
+    return [];
+  }
+}
+
+function toActiveCycle(row: PrAiReviewConfigRow): AiReviewActiveCycle | null {
+  if (!row.activeCycleId || !row.activeCycleStartedAt) {
+    return null;
+  }
+  return {
+    id: row.activeCycleId,
+    prs: parseActiveCyclePrs(row.activeCyclePrs),
+    startedAt: row.activeCycleStartedAt.toISOString()
+  };
+}
+
 function toConfigDto(row: PrAiReviewConfigRow): PrAiReviewConfigDto {
   return {
     enabled: row.enabled,
@@ -41,6 +80,7 @@ function toConfigDto(row: PrAiReviewConfigRow): PrAiReviewConfigDto {
     promptTemplate: row.promptTemplate ?? DEFAULT_AI_REVIEW_PROMPT_TEMPLATE,
     promptIsDefault: row.promptTemplate === null,
     nextRunAt: row.nextRunAt.toISOString(),
+    activeCycle: toActiveCycle(row),
     updatedAt: row.updatedAt.toISOString()
   };
 }
@@ -98,22 +138,50 @@ export type AiReviewConfigPatch = Partial<{
   /** Null resets to the default template. */
   promptTemplate: string | null;
   nextRunAt: Date;
+  activeCycleId: string | null;
+  activeCyclePrs: AiReviewActiveCyclePr[] | null;
+  activeCycleStartedAt: Date | null;
 }>;
 
 export async function updateAiReviewConfig(patch: AiReviewConfigPatch): Promise<PrAiReviewConfigDto> {
   await getAiReviewConfig();
-  const { authorLogins, ...rest } = patch;
+  const { authorLogins, activeCyclePrs, ...rest } = patch;
   const db = getDb();
   const rows = await db
     .update(prAiReviewConfig)
     .set({
       ...rest,
       ...(authorLogins !== undefined ? { authorLogins: JSON.stringify(authorLogins) } : {}),
+      ...(activeCyclePrs !== undefined
+        ? { activeCyclePrs: activeCyclePrs === null ? null : JSON.stringify(activeCyclePrs) }
+        : {}),
       updatedAt: new Date()
     })
     .where(eq(prAiReviewConfig.id, AI_REVIEW_CONFIG_ID))
     .returning();
   return toConfigDto(rows[0]);
+}
+
+/** Persists the ordered PR list for the live panel while a cycle runs. */
+export async function setActiveAiReviewCycle(input: {
+  cycleId: string;
+  prs: AiReviewActiveCyclePr[];
+  startedAt: Date;
+}): Promise<PrAiReviewConfigDto> {
+  return updateAiReviewConfig({
+    activeCycleId: input.cycleId,
+    activeCyclePrs: input.prs,
+    activeCycleStartedAt: input.startedAt
+  });
+}
+
+/** Clears the active cycle snapshot when the cycle finishes (or never starts). */
+export async function clearActiveAiReviewCycle(): Promise<PrAiReviewConfigDto> {
+  return updateAiReviewConfig({
+    activeCycleId: null,
+    activeCyclePrs: null,
+    activeCycleStartedAt: null
+  });
 }
 
 export async function hasRunningAiReview(): Promise<boolean> {
@@ -205,16 +273,22 @@ export async function finalizeAiReview(input: {
   return rows[0] ? toRunDto(rows[0]) : null;
 }
 
-/** Heads that already carry an AI verdict; the cycle does not review them again. */
-export async function listReviewedHeads(prUrls: string[]): Promise<Array<{ prUrl: string; headSha: string }>> {
+/**
+ * Heads that already had a finished AI attempt (succeeded or failed, with or without verdict).
+ * Empty headSha rows are ignored — they cannot fingerprint a commit.
+ */
+export async function listAttemptedHeads(prUrls: string[]): Promise<Array<{ prUrl: string; headSha: string }>> {
   if (prUrls.length === 0) {
     return [];
   }
   const db = getDb();
-  return db
-    .select({ prUrl: prAiReviewRuns.prUrl, headSha: prAiReviewRuns.headSha })
+  const rows = await db
+    .select({ prUrl: prAiReviewRuns.prUrl, headSha: prAiReviewRuns.headSha, status: prAiReviewRuns.status })
     .from(prAiReviewRuns)
-    .where(and(inArray(prAiReviewRuns.prUrl, prUrls), isNotNull(prAiReviewRuns.verdict)));
+    .where(and(inArray(prAiReviewRuns.prUrl, prUrls), inArray(prAiReviewRuns.status, ["succeeded", "failed"])));
+  return rows
+    .filter((row) => row.headSha.length > 0)
+    .map((row) => ({ prUrl: row.prUrl, headSha: row.headSha }));
 }
 
 export async function listAiReviewRuns(input: {

@@ -23,6 +23,20 @@ export type AiReviewFieldDefaults = {
   cwd: string | null;
 };
 
+/** One PR entry in the active cycle snapshot shown by the live panel. */
+export type AiReviewActiveCyclePr = {
+  url: string;
+  repository: string;
+  number: number;
+  title: string;
+};
+
+export type AiReviewActiveCycle = {
+  id: string;
+  prs: AiReviewActiveCyclePr[];
+  startedAt: string;
+};
+
 export type PrAiReviewConfigDto = {
   enabled: boolean;
   intervalMinutes: number;
@@ -36,6 +50,8 @@ export type PrAiReviewConfigDto = {
   /** True when `promptTemplate` is the built-in default (nothing stored). */
   promptIsDefault: boolean;
   nextRunAt: string;
+  /** Null when no cycle is in progress. */
+  activeCycle: AiReviewActiveCycle | null;
   updatedAt: string;
 };
 
