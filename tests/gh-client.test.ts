@@ -1,5 +1,12 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { collectOpenAuthorPrs, GhUnauthenticatedError, defaultRunner } from "@/modules/prs/lib/gh-client";
+import {
+  collectOpenAuthorPrs,
+  GhCommandError,
+  GhUnauthenticatedError,
+  defaultRunner,
+  listPullRequestChangedFiles,
+  submitPullRequestReview
+} from "@/modules/prs/lib/gh-client";
 import { GhLogger } from "@/modules/prs/lib/gh-logger";
 import * as ghClientModule from "@/modules/prs/lib/gh-client";
 
@@ -115,5 +122,55 @@ describe("defaultRunner", () => {
       stderr: "",
       exitCode: 0
     });
+  });
+});
+
+describe("pull request files and review", () => {
+  it("lists changed paths from gh pr view", async () => {
+    const run = vi.fn().mockResolvedValueOnce({
+      stdout: JSON.stringify({
+        files: [{ path: ".context/kanban/EP-082.md", additions: 36, deletions: 0 }]
+      }),
+      stderr: "",
+      exitCode: 0
+    });
+
+    await expect(listPullRequestChangedFiles({ repository: "jusfy/jusfy-lawsuit", number: 425 }, run)).resolves.toEqual([
+      ".context/kanban/EP-082.md"
+    ]);
+    expect(run).toHaveBeenCalledWith([
+      "pr",
+      "view",
+      "425",
+      "--repo",
+      "jusfy/jusfy-lawsuit",
+      "--json",
+      "files"
+    ]);
+  });
+
+  it("rejects an invalid files payload", async () => {
+    const run = vi.fn().mockResolvedValueOnce({ stdout: "{}", stderr: "", exitCode: 0 });
+    await expect(listPullRequestChangedFiles({ repository: "jusfy/jusfy-lawsuit", number: 425 }, run)).rejects.toBeInstanceOf(
+      GhCommandError
+    );
+  });
+
+  it("approves with the given body", async () => {
+    const run = vi.fn().mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 });
+    await submitPullRequestReview(
+      { repository: "jusfy/jusfy-lawsuit", number: 425, body: "Aprovado." },
+      run
+    );
+    expect(run).toHaveBeenCalledWith([
+      "pr",
+      "review",
+      "425",
+      "--repo",
+      "jusfy/jusfy-lawsuit",
+      "--approve",
+      "--body",
+      "Aprovado."
+    ]);
   });
 });

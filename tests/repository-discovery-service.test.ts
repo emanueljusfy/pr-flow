@@ -34,10 +34,19 @@ function repo(
   return { repository, defaultBranch, lastAuthoredCommitAt };
 }
 
-function fakeCatalog(accessible: GithubAccessibleRepository[]): RepositoryCatalogPort {
+function fakeCatalog(
+  accessible: GithubAccessibleRepository[],
+  overrides: Partial<RepositoryCatalogPort> = {}
+): RepositoryCatalogPort {
   return {
     listAccessibleRepositories: vi.fn().mockResolvedValue(accessible),
-    getRepositoryDefaultBranch: vi.fn().mockResolvedValue(null)
+    searchRepositories: vi.fn().mockImplementation(async (query: string) => {
+      const needle = query.trim().toLowerCase();
+      return accessible.filter((row) => row.repository.toLowerCase().includes(needle));
+    }),
+    getRepositoryDefaultBranch: vi.fn().mockResolvedValue(null),
+    resolveRepository: vi.fn().mockResolvedValue(null),
+    ...overrides
   };
 }
 
@@ -154,6 +163,29 @@ describe("getRepositoryCatalog", () => {
       expect.objectContaining({ repository: "acme/app-0", enabled: false })
     ]);
   });
+
+  it("search includes GitHub hits missing from viewer.repositories", async () => {
+    listMonitoredRepositories.mockResolvedValue([]);
+    const searchRepositories = vi
+      .fn()
+      .mockResolvedValue([repo("jusfy/lilsuit", null)]);
+
+    const result = await getRepositoryCatalog({
+      q: "lilsuit",
+      catalog: fakeCatalog([repo("jusfy/other", "2026-01-01T00:00:00Z")], {
+        searchRepositories
+      })
+    });
+
+    expect(searchRepositories).toHaveBeenCalledWith("lilsuit");
+    expect(result.status).toBe("ok");
+    if (result.status !== "ok") {
+      return;
+    }
+    expect(result.repositories).toEqual([
+      expect.objectContaining({ repository: "jusfy/lilsuit", enabled: false })
+    ]);
+  });
 });
 
 describe("setRepositoryMonitoringEnabled", () => {
@@ -164,12 +196,15 @@ describe("setRepositoryMonitoringEnabled", () => {
     getMonitoredRepositoryBySlug.mockResolvedValue(null);
   });
 
-  it("PUT enable rejects inaccessible slug", async () => {
-    const getDefaultBranch = vi.fn().mockResolvedValue("main");
-    const catalog: RepositoryCatalogPort = {
-      listAccessibleRepositories: vi.fn().mockResolvedValue([repo("acme/app", "2026-01-01T00:00:00Z")]),
-      getRepositoryDefaultBranch: getDefaultBranch
-    };
+  it("PUT enable rejects inaccessible slug and resolves org repos missing from affiliation list", async () => {
+    const resolveRepository = vi.fn(async (repository: string) =>
+      repository.toLowerCase() === "jusfy/lilsuit"
+        ? repo("jusfy/lilsuit", null)
+        : null
+    );
+    const catalog = fakeCatalog([repo("acme/app", "2026-01-01T00:00:00Z")], {
+      resolveRepository
+    });
 
     for (const repository of ["nope/missing", "other/private"]) {
       const rejected = await setRepositoryMonitoringEnabled({
@@ -182,7 +217,7 @@ describe("setRepositoryMonitoringEnabled", () => {
         message: "Repositório inacessível ou inexistente no GitHub."
       });
       expect(insertMonitoredRepository).not.toHaveBeenCalled();
-      expect(getDefaultBranch).not.toHaveBeenCalled();
+      expect(resolveRepository).toHaveBeenCalledWith(repository);
     }
 
     insertMonitoredRepository.mockResolvedValue({
@@ -204,6 +239,37 @@ describe("setRepositoryMonitoringEnabled", () => {
       repository: "acme/app",
       defaultBranch: "main",
       sortOrder: 0
+    });
+
+    insertMonitoredRepository.mockResolvedValue({
+      id: "2",
+      repository: "jusfy/lilsuit",
+      defaultBranch: "main",
+      sortOrder: 1,
+      createdAt: new Date(),
+      updatedAt: new Date()
+    });
+    listMonitoredRepositories.mockResolvedValue([
+      {
+        id: "1",
+        repository: "acme/app",
+        defaultBranch: "main",
+        sortOrder: 0,
+        createdAt: new Date(),
+        updatedAt: new Date()
+      }
+    ]);
+
+    const viaResolve = await setRepositoryMonitoringEnabled({
+      repository: "jusfy/lilsuit",
+      enabled: true,
+      catalog
+    });
+    expect(viaResolve.status).toBe("ok");
+    expect(insertMonitoredRepository).toHaveBeenCalledWith({
+      repository: "jusfy/lilsuit",
+      defaultBranch: "main",
+      sortOrder: 1
     });
   });
 });

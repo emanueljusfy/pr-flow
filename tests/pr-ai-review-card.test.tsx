@@ -85,13 +85,25 @@ describe("PrReviewerQueueItem AI actions", () => {
     }
   });
 
-  it("failed and absent badges", () => {
+  it("failed skipped and absent badges", () => {
     const { unmount } = renderCard([
       aiRun({ id: "old", verdict: "APPROVE", startedAt: "2026-11-22T10:00:00.000Z" }),
       aiRun({ id: "new", status: "failed", verdict: null, reason: "timeout" })
     ]);
     expect(screen.getByTestId("ai-review-badge")).toHaveTextContent("IA: Falhou");
     unmount();
+
+    const { unmount: unmountSkipped } = renderCard([
+      aiRun({
+        status: "succeeded",
+        verdict: null,
+        reason: "no_verdict",
+        stdout: "Pulada: o GitHub reescreveu o commit da review antiga."
+      })
+    ]);
+    expect(screen.getByTestId("ai-review-badge")).toHaveTextContent("IA: sem review");
+    expect(screen.getByText("Pulada: o GitHub reescreveu o commit da review antiga.")).toBeInTheDocument();
+    unmountSkipped();
 
     // Runs of another PR do not count.
     renderCard([aiRun({ prUrl: "https://github.com/jusfy/justracker-thanos/pull/700" })]);
@@ -109,11 +121,12 @@ describe("PrReviewerQueueItem AI actions", () => {
     const onRunStarted = vi.fn();
     renderCard([], "head-1", onRunStarted);
     fireEvent.click(await openMenu());
+    expect(await screen.findByTestId("ai-review-badge")).toHaveTextContent("IA revisando…");
     await waitFor(() =>
       expect(toast).toHaveBeenCalledWith("IA revisando justracker-thanos#699", { description: "Revisão em andamento." })
     );
     expect(stub.calls[0]).toEqual({ url: "/api/prs/ai-review/run", method: "POST", body: { prUrl: PR_URL } });
-    expect(onRunStarted).toHaveBeenCalledTimes(1);
+    expect(onRunStarted).toHaveBeenCalled();
   });
 
   it("shows conflict from review with ai", async () => {
@@ -122,10 +135,21 @@ describe("PrReviewerQueueItem AI actions", () => {
     });
     vi.stubGlobal("fetch", vi.fn(stub.fetchMock));
     const onRunStarted = vi.fn();
-    renderCard([], "head-1", onRunStarted);
+    const onRunStartFailed = vi.fn();
+    render(
+      <ul>
+        <PrReviewerQueueItem
+          pr={{ ...queuePr, headSha: "head-1" }}
+          aiRuns={[]}
+          onAiRunStarted={onRunStarted}
+          onAiRunStartFailed={onRunStartFailed}
+        />
+      </ul>
+    );
     fireEvent.click(await openMenu());
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("Já existe uma revisão da IA em andamento."));
-    expect(onRunStarted).not.toHaveBeenCalled();
+    expect(onRunStarted).toHaveBeenCalled();
+    expect(onRunStartFailed).toHaveBeenCalledTimes(1);
   });
 
   it("disables action while another pr is being reviewed", async () => {
@@ -139,5 +163,18 @@ describe("PrReviewerQueueItem AI actions", () => {
     expect(screen.getByRole("link", { name: "Abrir PR #699: fix: S3" })).toHaveAttribute("href", PR_URL);
     expect(screen.getByTestId("ai-review-badge")).toHaveTextContent("IA: Aprovado");
     expect(await openMenu()).toBeInTheDocument();
+  });
+
+  it("compact variant does not show the AI justification", () => {
+    renderCard(
+      [aiRun({ stdout: "APPROVE publicado no GitHub e o diff não mudou." })],
+      "head-2",
+      vi.fn(),
+      false,
+      "compact"
+    );
+    expect(screen.getByTestId("ai-review-badge")).toHaveTextContent("IA: desatualizada");
+    expect(screen.queryByText(/APPROVE publicado/)).not.toBeInTheDocument();
+    expect(document.querySelector(".review-queue-card__ai-detail")).toBeNull();
   });
 });

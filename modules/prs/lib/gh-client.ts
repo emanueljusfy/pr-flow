@@ -3,6 +3,7 @@ import { promisify } from "node:util";
 import type { MonitoredPrRaw, PrHistoryEvent, PrReview } from "@/modules/prs/lib/domain";
 import { mapPullRequestHistory } from "@/modules/prs/lib/core/pr-history-map";
 import { ghLogger } from "@/modules/prs/lib/gh-logger";
+import { pullRequestFilesResponseSchema } from "@/modules/prs/lib/pr-files-validation";
 import { prHistoryGraphqlResponseSchema } from "@/modules/prs/lib/pr-history-validation";
 
 const execFileAsync = promisify(execFile);
@@ -587,4 +588,69 @@ export async function listPullRequestReviews(
       submittedAt: node.submittedAt!,
       url: node.url ?? null
     }));
+}
+
+/** Paths changed by the pull request, repo-root relative. */
+export async function listPullRequestChangedFiles(
+  input: { repository: string; number: number },
+  run: CommandRunner = defaultRunner
+): Promise<string[]> {
+  const output = await run([
+    "pr",
+    "view",
+    String(input.number),
+    "--repo",
+    input.repository,
+    "--json",
+    "files"
+  ]);
+
+  if (output.exitCode !== 0) {
+    if (isGhUnauthenticated(output.stderr)) {
+      throw new GhUnauthenticatedError(
+        "GitHub CLI sem autenticacao. Defina GH_TOKEN no .env ou execute `gh auth login`."
+      );
+    }
+    throw new GhCommandError(output.stderr || "Falha ao listar arquivos da pull request");
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(output.stdout);
+  } catch (error) {
+    const parseError = error instanceof Error ? error.message : String(error);
+    throw new GhCommandError(`Falha ao parsear arquivos da pull request: ${parseError}`);
+  }
+
+  const parsed = pullRequestFilesResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new GhCommandError("Resposta de arquivos da pull request inválida.");
+  }
+  return parsed.data.files.map((file) => file.path);
+}
+
+/** Posts one review event. `body` is the summary shown on GitHub. */
+export async function submitPullRequestReview(
+  input: { repository: string; number: number; body: string },
+  run: CommandRunner = defaultRunner
+): Promise<void> {
+  const output = await run([
+    "pr",
+    "review",
+    String(input.number),
+    "--repo",
+    input.repository,
+    "--approve",
+    "--body",
+    input.body
+  ]);
+
+  if (output.exitCode !== 0) {
+    if (isGhUnauthenticated(output.stderr)) {
+      throw new GhUnauthenticatedError(
+        "GitHub CLI sem autenticacao. Defina GH_TOKEN no .env ou execute `gh auth login`."
+      );
+    }
+    throw new GhCommandError(output.stderr || "Falha ao publicar review da pull request");
+  }
 }

@@ -58,11 +58,34 @@ export async function getRepositoryCatalog(options?: {
     }));
 
     const query = options?.q?.trim() ?? "";
-    const repositories = query
-      ? composeSearchCatalog(accessible, monitoredRows, query)
-      : composeMainCatalog(accessible, monitoredRows);
+    if (!query) {
+      return {
+        status: "ok",
+        repositories: composeMainCatalog(accessible, monitoredRows)
+      };
+    }
 
-    return { status: "ok", repositories };
+    // Private org repos are often missing from viewer.repositories; search fills that gap.
+    const searched = await catalog.searchRepositories(query);
+    const bySlug = new Map(
+      accessible.map((row) => [row.repository.toLowerCase(), row] as const)
+    );
+    for (const row of searched) {
+      const key = row.repository.toLowerCase();
+      const existing = bySlug.get(key);
+      if (!existing) {
+        bySlug.set(key, row);
+        continue;
+      }
+      if (!existing.lastAuthoredCommitAt && row.lastAuthoredCommitAt) {
+        bySlug.set(key, { ...existing, lastAuthoredCommitAt: row.lastAuthoredCommitAt });
+      }
+    }
+
+    return {
+      status: "ok",
+      repositories: composeSearchCatalog([...bySlug.values()], monitoredRows, query)
+    };
   } catch (error) {
     return { status: "unavailable", message: unavailableMessage(error) };
   }
@@ -134,21 +157,24 @@ export async function setRepositoryMonitoringEnabled(options: {
       };
     }
 
-    let accessibleMatch: {
+    let match: {
       repository: string;
       defaultBranch: string;
       lastAuthoredCommitAt: string | null;
-    } | undefined;
+    } | null = null;
     try {
       const accessible = await catalog.listAccessibleRepositories();
-      accessibleMatch = accessible.find(
-        (row) => row.repository.toLowerCase() === slug.toLowerCase()
-      );
+      match =
+        accessible.find((row) => row.repository.toLowerCase() === slug.toLowerCase()) ?? null;
+      // Affiliation list is incomplete for many private org repos — fall back to direct lookup.
+      if (!match) {
+        match = await catalog.resolveRepository(slug);
+      }
     } catch (error) {
       return { status: "unavailable", message: unavailableMessage(error) };
     }
 
-    if (!accessibleMatch?.defaultBranch) {
+    if (!match?.defaultBranch) {
       return {
         status: "not_found",
         message: "Repositório inacessível ou inexistente no GitHub."
@@ -157,8 +183,8 @@ export async function setRepositoryMonitoringEnabled(options: {
 
     const monitored = await listMonitoredRepositories();
     const inserted = await insertMonitoredRepository({
-      repository: accessibleMatch.repository,
-      defaultBranch: accessibleMatch.defaultBranch,
+      repository: match.repository,
+      defaultBranch: match.defaultBranch,
       sortOrder: monitored.length
     });
 
@@ -168,7 +194,7 @@ export async function setRepositoryMonitoringEnabled(options: {
         repository: inserted.repository,
         defaultBranch: inserted.defaultBranch,
         enabled: true,
-        lastAuthoredCommitAt: accessibleMatch.lastAuthoredCommitAt
+        lastAuthoredCommitAt: match.lastAuthoredCommitAt
       }
     };
   } catch (error) {

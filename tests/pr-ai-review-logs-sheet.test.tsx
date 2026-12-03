@@ -139,6 +139,6 @@ describe("logs sheet helpers", () => {
     expect(aiReviewRunBadgeKind({ status: "succeeded", verdict: "APPROVE" })).toBe("approve");
     expect(aiReviewRunBadgeKind({ status: "succeeded", verdict: "COMMENT" })).toBe("comment");
     expect(aiReviewRunBadgeKind({ status: "succeeded", verdict: "REQUEST_CHANGES" })).toBe("request_changes");
-    expect(aiReviewRunBadgeKind({ status: "succeeded", verdict: null })).toBe("none");
+    expect(aiReviewRunBadgeKind({ status: "succeeded", verdict: null })).toBe("skipped");
   });
 });

@@ -11,8 +11,12 @@ export const AI_REVIEW_RUNS_LIMIT = 200;
 /** Recent AI review runs for the queue page; polls faster while something is running. */
 export function useAiReviewRuns(): {
   runs: PrAiReviewRunDto[];
+  /** True while a run is in the DB or the UI just kicked one off. */
+  busy: boolean;
   refresh: () => Promise<void>;
   markRunning: () => void;
+  /** Drop the optimistic busy flag when start failed or returned nothing to review. */
+  clearExpectRunning: () => void;
 } {
   const [runs, setRuns] = useState<PrAiReviewRunDto[]>([]);
   const [expectRunning, setExpectRunning] = useState(false);
@@ -33,15 +37,16 @@ export function useAiReviewRuns(): {
     }
   }, []);
 
-  const running = hasRunningAiReviewRun(runs) || expectRunning;
+  const busy = hasRunningAiReviewRun(runs) || expectRunning;
 
   useEffect(() => {
     void refresh();
-    const timer = window.setInterval(() => void refresh(), running ? AI_REVIEW_LOGS_POLL_MS : AI_REVIEW_IDLE_POLL_MS);
+    const timer = window.setInterval(() => void refresh(), busy ? AI_REVIEW_LOGS_POLL_MS : AI_REVIEW_IDLE_POLL_MS);
     return () => window.clearInterval(timer);
-  }, [refresh, running]);
+  }, [refresh, busy]);
 
   const markRunning = useCallback(() => setExpectRunning(true), []);
+  const clearExpectRunning = useCallback(() => setExpectRunning(false), []);
 
-  return { runs, refresh, markRunning };
+  return { runs, busy, refresh, markRunning, clearExpectRunning };
 }

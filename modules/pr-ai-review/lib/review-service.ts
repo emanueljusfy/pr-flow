@@ -1,25 +1,29 @@
 import { appendQuickNoteToToday } from "@/modules/journal/lib/note-service";
 import { ptBR } from "@/modules/messages/pt-BR";
 import type { ReviewerQueueApiResponse, ReviewerQueuePr } from "@/modules/prs/lib/domain";
-import { listPullRequestReviews } from "@/modules/prs/lib/gh-client";
-import { getReviewerQueueData } from "@/modules/prs/lib/reviewer-queue-service";
+import { listPullRequestChangedFiles, listPullRequestReviews, submitPullRequestReview } from "@/modules/prs/lib/gh-client";
+import { PrCacheNotReadyError } from "@/modules/prs/lib/pr-cache-errors";
+import { getReviewerQueueFromCache } from "@/modules/prs/lib/pr-read-service";
 import type { BinaryProbe } from "@/modules/pr-ai-review/lib/agent-registry";
 import { runReviewAgent, truncateOutput } from "@/modules/pr-ai-review/lib/agent-runner";
 import { selectAiReviewCandidates } from "@/modules/pr-ai-review/lib/candidates";
+import { isDocsOnlyChange } from "@/modules/pr-ai-review/lib/docs-only";
 import { resolveAiReviewSettings } from "@/modules/pr-ai-review/lib/env-defaults";
 import type { CommandRunner } from "@/modules/pr-ai-review/lib/command-runner";
-import type {
-  AiReviewPr,
-  AiReviewSlackReaction,
-  AiReviewTrigger,
-  AiReviewVerdict,
-  PrAiReviewConfigDto
+import {
+  AI_REVIEW_NO_VERDICT_REASON,
+  type AiReviewPr,
+  type AiReviewSlackReaction,
+  type AiReviewTrigger,
+  type AiReviewVerdict,
+  type PrAiReviewConfigDto
 } from "@/modules/pr-ai-review/lib/domain";
 import { renderAiReviewPrompt } from "@/modules/pr-ai-review/lib/prompt-template";
 import {
   clearActiveAiReviewCycle,
   failStaleAiReviewRuns,
   finalizeAiReview,
+  findLatestVerdictRun,
   getAiReviewConfig,
   hasRunningAiReview,
   insertRunningAiReview,
@@ -33,6 +37,8 @@ import { pickAiReviewVerdict } from "@/modules/pr-ai-review/lib/verdict";
 export type AiReviewDeps = {
   readQueue?: () => Promise<ReviewerQueueApiResponse>;
   listReviews?: typeof listPullRequestReviews;
+  listChangedFiles?: typeof listPullRequestChangedFiles;
+  submitReview?: typeof submitPullRequestReview;
   react?: (input: { prUrl: string; verdict: AiReviewVerdict }) => Promise<AiReviewSlackReaction>;
   appendJournal?: (text: string) => Promise<unknown>;
   run?: CommandRunner;
@@ -47,6 +53,21 @@ let jobInProgress = false;
 
 export function resetAiReviewLockForTests(): void {
   jobInProgress = false;
+}
+
+/**
+ * Same source as `/api/prs/reviewer-queue`: SQLite sync cache.
+ * Manual starts must not wait on a live GitHub refetch of every monitored repo.
+ */
+async function defaultReadQueue(): Promise<ReviewerQueueApiResponse> {
+  try {
+    return await getReviewerQueueFromCache();
+  } catch (error) {
+    if (error instanceof PrCacheNotReadyError) {
+      return { status: "error", message: error.message };
+    }
+    throw error;
+  }
 }
 
 /**
@@ -72,7 +93,7 @@ async function acquireLock(deps: AiReviewDeps): Promise<boolean> {
 }
 
 async function readQueue(deps: AiReviewDeps): Promise<QueueRead> {
-  const response = await (deps.readQueue ?? (() => getReviewerQueueData()))();
+  const response = await (deps.readQueue ?? defaultReadQueue)();
   if (response.status === "ok" || response.status === "stale") {
     return { ok: true, queue: response.data, githubLogin: response.githubLogin };
   }
@@ -99,32 +120,91 @@ export function buildAiReviewJournalNote(pr: AiReviewPr, verdict: AiReviewVerdic
   return reviewUrl ? `${head}\n${reviewUrl}` : head;
 }
 
-async function reviewOnePr(input: {
+/** Docs-only diffs never reach the agent: the-judge refuses prose, so the app posts APPROVE. */
+async function approveDocsOnlyReview(input: {
+  runId: string;
+  pr: AiReviewPr;
+  githubLogin: string;
+  startedAt: Date;
+  deps: AiReviewDeps;
+}): Promise<void> {
+  const { pr, deps } = input;
+  const body = ptBR.aiReview.docsOnlyApproveBody;
+  await (deps.submitReview ?? submitPullRequestReview)({
+    repository: pr.repository,
+    number: pr.number,
+    body
+  });
+
+  let reviewUrl: string | null = null;
+  let stderr = "";
+  try {
+    const reviews = await (deps.listReviews ?? listPullRequestReviews)({
+      repository: pr.repository,
+      number: pr.number
+    });
+    reviewUrl = pickAiReviewVerdict(reviews, input.githubLogin, input.startedAt)?.reviewUrl ?? null;
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    stderr = truncateOutput(`[pr-flow] Falha ao ler as reviews da PR: ${message}`);
+  }
+
+  const verdict: AiReviewVerdict = "APPROVE";
+  let slackReaction: AiReviewSlackReaction | null = null;
+  try {
+    slackReaction = await (deps.react ?? reactToAiReviewVerdict)({ prUrl: pr.url, verdict });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    stderr = truncateOutput(`${stderr}\n[pr-flow] Falha ao reagir no Slack: ${message}`.trim());
+  }
+
+  try {
+    await (deps.appendJournal ?? ((text: string) => appendQuickNoteToToday({ text })))(
+      buildAiReviewJournalNote(pr, verdict, reviewUrl)
+    );
+  } catch {
+    // Journal failure must not fail the review.
+  }
+
+  await finalizeAiReview({
+    runId: input.runId,
+    status: "succeeded",
+    verdict,
+    reviewUrl,
+    slackReaction,
+    stdout: body,
+    stderr
+  });
+}
+
+async function executeRunningReview(input: {
+  runId: string;
   pr: AiReviewPr;
   config: PrAiReviewConfigDto;
   githubLogin: string;
-  cycleId: string | null;
-  trigger: AiReviewTrigger;
+  startedAt: Date;
   deps: AiReviewDeps;
-}): Promise<string> {
+}): Promise<void> {
   const { pr, config, deps } = input;
-  const now = deps.now ?? (() => new Date());
-  const startedAt = now();
-  const row = await insertRunningAiReview({
-    cycleId: input.cycleId,
-    prUrl: pr.url,
-    repository: pr.repository,
-    prNumber: pr.number,
-    prTitle: pr.title,
-    headSha: pr.headSha,
-    trigger: input.trigger,
-    startedAt
-  });
-
   try {
+    const changedFiles = await (deps.listChangedFiles ?? listPullRequestChangedFiles)({
+      repository: pr.repository,
+      number: pr.number
+    });
+    if (isDocsOnlyChange(changedFiles)) {
+      await approveDocsOnlyReview(input);
+      return;
+    }
+
+    const previous = await findLatestVerdictRun(pr.url);
+    const promptPr: AiReviewPr = {
+      ...pr,
+      lastReviewedSha: previous?.headSha ?? "",
+      lastReviewedAt: previous?.finishedAt ?? previous?.startedAt ?? ""
+    };
     const agent = await runReviewAgent({
       agentId: config.agentId,
-      prompt: renderAiReviewPrompt(config.promptTemplate, pr),
+      prompt: renderAiReviewPrompt(config.promptTemplate, promptPr),
       cwd: resolveAiReviewSettings(config).cwd,
       run: deps.run,
       probe: deps.probe
@@ -132,22 +212,25 @@ async function reviewOnePr(input: {
 
     if (agent.status === "failed") {
       await finalizeAiReview({
-        runId: row.id,
+        runId: input.runId,
         status: "failed",
         reason: agent.reason,
         stdout: agent.stdout,
         stderr: agent.stderr,
         costUsd: agent.costUsd
       });
-      return row.id;
+      return;
     }
 
     let verdict: AiReviewVerdict | null = null;
     let reviewUrl: string | null = null;
     let stderr = agent.stderr;
     try {
-      const reviews = await (deps.listReviews ?? listPullRequestReviews)({ repository: pr.repository, number: pr.number });
-      const picked = pickAiReviewVerdict(reviews, input.githubLogin, startedAt);
+      const reviews = await (deps.listReviews ?? listPullRequestReviews)({
+        repository: pr.repository,
+        number: pr.number
+      });
+      const picked = pickAiReviewVerdict(reviews, input.githubLogin, input.startedAt);
       verdict = picked?.verdict ?? null;
       reviewUrl = picked?.reviewUrl ?? null;
     } catch (error) {
@@ -168,8 +251,9 @@ async function reviewOnePr(input: {
     }
 
     await finalizeAiReview({
-      runId: row.id,
+      runId: input.runId,
       status: "succeeded",
+      reason: verdict ? null : AI_REVIEW_NO_VERDICT_REASON,
       verdict,
       reviewUrl,
       slackReaction,
@@ -179,12 +263,42 @@ async function reviewOnePr(input: {
     });
   } catch (error) {
     await finalizeAiReview({
-      runId: row.id,
+      runId: input.runId,
       status: "failed",
       reason: "exec_error",
       stderr: truncateOutput(error instanceof Error ? error.message : String(error))
     });
   }
+}
+
+async function reviewOnePr(input: {
+  pr: AiReviewPr;
+  config: PrAiReviewConfigDto;
+  githubLogin: string;
+  cycleId: string | null;
+  trigger: AiReviewTrigger;
+  deps: AiReviewDeps;
+}): Promise<string> {
+  const { pr, config, deps } = input;
+  const startedAt = (deps.now ?? (() => new Date()))();
+  const row = await insertRunningAiReview({
+    cycleId: input.cycleId,
+    prUrl: pr.url,
+    repository: pr.repository,
+    prNumber: pr.number,
+    prTitle: pr.title,
+    headSha: pr.headSha,
+    trigger: input.trigger,
+    startedAt
+  });
+  await executeRunningReview({
+    runId: row.id,
+    pr,
+    config,
+    githubLogin: input.githubLogin,
+    startedAt,
+    deps
+  });
   return row.id;
 }
 
@@ -358,16 +472,34 @@ export async function startManualAiReviewForPr(prUrl: string, deps: AiReviewDeps
       return { ok: false, status: 404, error: ptBR.aiReview.prNotInQueue };
     }
     const config = await getAiReviewConfig();
-    const done = runSequentially({
-      prs: [pr],
-      config,
-      githubLogin: read.githubLogin,
+    const aiPr = toAiReviewPr(pr);
+    const startedAt = (deps.now ?? (() => new Date()))();
+    // Persist `running` before 202 so the first UI poll already shows the badge.
+    const row = await insertRunningAiReview({
       cycleId: null,
+      prUrl: aiPr.url,
+      repository: aiPr.repository,
+      prNumber: aiPr.number,
+      prTitle: aiPr.title,
+      headSha: aiPr.headSha,
       trigger: "manual",
-      deps,
-      advanceSchedule: false,
-      trackActiveCycle: false
+      startedAt
     });
+    const done = (async () => {
+      try {
+        await executeRunningReview({
+          runId: row.id,
+          pr: aiPr,
+          config,
+          githubLogin: read.githubLogin,
+          startedAt,
+          deps
+        });
+        return [row.id];
+      } finally {
+        jobInProgress = false;
+      }
+    })();
     return { ok: true, prUrls: [pr.url], done };
   } catch (error) {
     jobInProgress = false;

@@ -3,7 +3,9 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ReviewerQueueApiResponse, ReviewerQueuePr } from "@/modules/prs/lib/domain";
 import type { PullRequestReviewRecord } from "@/modules/prs/lib/gh-client";
 import { AI_REVIEW_STALE_RUN_MS } from "@/modules/pr-ai-review/lib/domain";
+import { ptBR } from "@/modules/messages/pt-BR";
 import {
+  finalizeAiReview,
   getAiReviewConfig,
   insertRunningAiReview,
   listAiReviewRuns,
@@ -66,6 +68,8 @@ function harness(prs: ReviewerQueuePr[], overrides: Partial<AiReviewDeps> = {}):
     run,
     probe: async () => true,
     now: () => clock.now,
+    listChangedFiles: async () => ["src/app.ts"],
+    submitReview: vi.fn(async () => undefined),
     ...overrides
   };
   return { deps, run, react, appendJournal, reviewsByNumber, clock };
@@ -197,9 +201,11 @@ describe("AI review cycle", () => {
       const [binary, args, options] = h.run.mock.calls[0] as unknown as [string, string[], { cwd: string }];
       expect(binary).toBe("claude");
       expect(args[0]).toBe("-p");
-      expect(args[1]).toBe(
+      expect(args[1]).toContain(
         "rev https://github.com/jusfy/justracker-thanos/pull/7 jusfy/justracker-thanos 7 feat: x felipegmotta abc123"
       );
+      expect(args[1]).toContain("Head desta rodada: abc123");
+      expect(args[1]).toContain("Última review publicada por este app: nenhuma");
       expect(options.cwd).toBe(os.tmpdir());
     });
   });
@@ -370,6 +376,92 @@ describe("AI review cycle", () => {
     });
   });
 
+  it("approves a docs-only diff without calling the agent", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(425, {
+        repository: "jusfy/jusfy-lawsuit",
+        url: "https://github.com/jusfy/jusfy-lawsuit/pull/425",
+        title: "FT-5014: espelha no kanban",
+        headSha: "cc5dc2d"
+      });
+      const h = harness([pr], {
+        listChangedFiles: async () => [
+          ".context/kanban/1-backlog/EP-082.md",
+          ".context/docs/06-board.md",
+          "docs/readme.md"
+        ]
+      });
+      h.deps.listReviews = async () => [approvedAt(new Date(h.clock.now.getTime() - 1_000))];
+      await enable();
+      const result = await runAiReviewCronTick(h.deps);
+      expect(result).toMatchObject({ status: "ran", reviewed: 1 });
+      expect(h.run).not.toHaveBeenCalled();
+      expect(h.deps.submitReview).toHaveBeenCalledWith({
+        repository: pr.repository,
+        number: pr.number,
+        body: ptBR.aiReview.docsOnlyApproveBody
+      });
+      expect(h.react).toHaveBeenCalledWith({ prUrl: pr.url, verdict: "APPROVE" });
+      expect((await listAiReviewRuns({}))[0]).toMatchObject({
+        status: "succeeded",
+        verdict: "APPROVE",
+        headSha: "cc5dc2d",
+        reviewUrl: "https://review/1"
+      });
+    });
+  });
+
+  it("reviews again a head the agent skipped as docs-only", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(425, {
+        repository: "jusfy/jusfy-lawsuit",
+        url: "https://github.com/jusfy/jusfy-lawsuit/pull/425",
+        headSha: "cc5dc2d"
+      });
+      const h = harness([pr], {
+        listChangedFiles: async () => [".context/kanban/4-review/TK-931.md"]
+      });
+      h.deps.listReviews = async () => [approvedAt(new Date(h.clock.now.getTime() - 1_000))];
+      await enable();
+      const skipped = await insertRunningAiReview({
+        cycleId: null,
+        prUrl: pr.url,
+        repository: pr.repository,
+        prNumber: pr.number,
+        prTitle: pr.title,
+        headSha: pr.headSha ?? "",
+        trigger: "cron",
+        startedAt: new Date(T0.getTime() - 60_000)
+      });
+      await finalizeAiReview({
+        runId: skipped.id,
+        status: "succeeded",
+        reason: "no_verdict",
+        stdout: "Pulada: só docs — a PR #425 mexe apenas em arquivos `.context/`, sem código de app.",
+        finishedAt: new Date(T0.getTime() - 30_000)
+      });
+
+      const result = await runAiReviewCronTick(h.deps);
+      expect(result).toMatchObject({ status: "ran", reviewed: 1 });
+      expect(h.run).not.toHaveBeenCalled();
+      const runs = await listAiReviewRuns({ prUrl: pr.url });
+      expect(runs.some((run) => run.verdict === "APPROVE" && run.headSha === "cc5dc2d")).toBe(true);
+    });
+  });
+
+  it("still sends a diff that touches app code to the agent", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(7);
+      const h = harness([pr], {
+        listChangedFiles: async () => ["README.md", "src/app.ts"]
+      });
+      await enable();
+      await runAiReviewCronTick(h.deps);
+      expect(h.run).toHaveBeenCalledTimes(1);
+      expect(h.deps.submitReview).not.toHaveBeenCalled();
+    });
+  });
+
   it("skips head with prior finished run without verdict", async () => {
     await withAiReviewTestDb(async () => {
       const pr = queuePr(1, { headSha: "sha-1" });
@@ -385,6 +477,65 @@ describe("AI review cycle", () => {
       const second = await runAiReviewCronTick(h.deps);
       expect(second).toMatchObject({ status: "ran", reviewed: 0 });
       expect(await listAiReviewRuns({})).toHaveLength(1);
+      expect(h.run).toHaveBeenCalledTimes(1);
+    });
+  });
+
+  it("reviews again when a silent skip follows a verdict on an older head", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = queuePr(413, {
+        repository: "jusfy/jusfy-lawsuit",
+        url: "https://github.com/jusfy/jusfy-lawsuit/pull/413",
+        headSha: "0cd2c83"
+      });
+      const h = harness([pr]);
+      await enable();
+      const approved = await insertRunningAiReview({
+        cycleId: null,
+        prUrl: pr.url,
+        repository: pr.repository,
+        prNumber: pr.number,
+        prTitle: pr.title,
+        headSha: "a015b79",
+        trigger: "manual",
+        startedAt: new Date(T0.getTime() - 120_000)
+      });
+      await finalizeAiReview({
+        runId: approved.id,
+        status: "succeeded",
+        verdict: "APPROVE",
+        reviewUrl: "https://review/old",
+        finishedAt: new Date(T0.getTime() - 60_000)
+      });
+      const skipped = await insertRunningAiReview({
+        cycleId: null,
+        prUrl: pr.url,
+        repository: pr.repository,
+        prNumber: pr.number,
+        prTitle: pr.title,
+        headSha: "0cd2c83",
+        trigger: "cron",
+        startedAt: new Date(T0.getTime() - 30_000)
+      });
+      await finalizeAiReview({
+        runId: skipped.id,
+        status: "succeeded",
+        reason: "no_verdict",
+        stdout: "Pulada: já existe APPROVE nesse sha.",
+        finishedAt: new Date(T0.getTime() - 10_000)
+      });
+
+      const result = await runAiReviewCronTick(h.deps);
+      expect(result).toMatchObject({ status: "ran", reviewed: 1 });
+      expect(h.run).toHaveBeenCalledTimes(1);
+      const [, args] = h.run.mock.calls[0] as unknown as [string, string[]];
+      expect(args[1]).toContain("Head desta rodada: 0cd2c83");
+      expect(args[1]).toContain("head a015b79");
+
+      // The retry also posted nothing. A second silent skip closes the head.
+      await updateAiReviewConfig({ nextRunAt: h.clock.now });
+      const second = await runAiReviewCronTick(h.deps);
+      expect(second).toMatchObject({ status: "ran", reviewed: 0 });
       expect(h.run).toHaveBeenCalledTimes(1);
     });
   });

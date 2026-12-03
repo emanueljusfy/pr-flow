@@ -27,6 +27,7 @@ interface Props {
   aiRuns?: PrAiReviewRunDto[];
   aiBusy?: boolean;
   onAiRunStarted?: () => void;
+  onAiRunStartFailed?: () => void;
   /** `compact` renders a single dense row (list view). */
   variant?: "card" | "compact";
 }
@@ -44,6 +45,7 @@ export function PrReviewerQueueItem({
   aiRuns = [],
   aiBusy = false,
   onAiRunStarted = () => {},
+  onAiRunStartFailed = () => {},
   variant = "card"
 }: Props) {
   const [logsOpen, setLogsOpen] = useState(false);
@@ -55,7 +57,8 @@ export function PrReviewerQueueItem({
     headSha: pr.headSha,
     runs: aiRuns,
     busy: aiBusy,
-    onRunStarted: onAiRunStarted
+    onRunStarted: onAiRunStarted,
+    onRunStartFailed: onAiRunStartFailed
   });
   const compact = variant === "compact";
 
@@ -72,6 +75,9 @@ export function PrReviewerQueueItem({
     </span>
   );
   const badge = <AiReviewBadgeButton badge={ai.badge} label={label} onOpenLogs={() => setLogsOpen(true)} />;
+  const justification = ai.badge.detail ? (
+    <p className="review-queue-card__ai-detail">{ai.badge.detail}</p>
+  ) : null;
   const linkProps = {
     href: pr.url,
     rel: "noreferrer",
@@ -111,7 +117,12 @@ export function PrReviewerQueueItem({
                 </header>
                 <h3 className="review-queue-card__title">{pr.title}</h3>
               </a>
-              {ai.badge.kind !== "none" ? <div className="review-queue-card__ai">{badge}</div> : null}
+              {ai.badge.kind !== "none" || ai.starting ? (
+                <div className="review-queue-card__ai">
+                  {badge}
+                  {justification}
+                </div>
+              ) : null}
             </>
           )}
         </ContextMenuTrigger>

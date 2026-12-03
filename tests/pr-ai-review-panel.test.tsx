@@ -48,7 +48,7 @@ describe("AiReviewPanel", () => {
 
     expect(screen.getByRole("region", { name: "Revisor IA" })).toBeInTheDocument();
     expect(await screen.findByRole("checkbox", { name: "Ligado" })).toBeInTheDocument();
-    expect(screen.getByLabelText("A cada")).toHaveTextContent("15 min");
+    expect(screen.getByLabelText("Entre execuções")).toHaveTextContent("15 min");
     expect(screen.getByLabelText("Agente")).toHaveTextContent("Claude Code");
     expect(screen.getByLabelText("Autores")).toHaveValue("cavanus");
     expect(screen.getByLabelText("Repositórios")).toHaveValue("justracker-*");
@@ -128,7 +128,7 @@ describe("AiReviewPanel", () => {
     await screen.findByRole("checkbox", { name: "Ligado" });
     fireEvent.click(screen.getByRole("button", { name: /Rodar agora/ }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("IA revisando 2 PRs"));
-    expect(onRunStarted).toHaveBeenCalledTimes(1);
+    expect(onRunStarted).toHaveBeenCalled();
     const post = stub.calls.find((call) => call.method === "POST");
     expect(post?.url).toBe("/api/prs/ai-review/run");
     expect(post?.body).toBeUndefined();
@@ -142,19 +142,23 @@ describe("AiReviewPanel", () => {
   it("toasts when nothing to review", async () => {
     setup({ "POST /api/prs/ai-review/run": { status: 200, body: { prUrls: [] } } });
     const onRunStarted = vi.fn();
-    render(<AiReviewPanel runs={[]} onRunStarted={onRunStarted} />);
+    const onRunStartFailed = vi.fn();
+    render(<AiReviewPanel runs={[]} onRunStarted={onRunStarted} onRunStartFailed={onRunStartFailed} />);
     await screen.findByRole("checkbox", { name: "Ligado" });
     fireEvent.click(screen.getByRole("button", { name: /Rodar agora/ }));
     await waitFor(() => expect(toast).toHaveBeenCalledWith("Nenhuma PR para a IA revisar agora."));
-    expect(onRunStarted).not.toHaveBeenCalled();
+    expect(onRunStarted).toHaveBeenCalled();
+    expect(onRunStartFailed).toHaveBeenCalledTimes(1);
   });
 
   it("shows queue error from run now", async () => {
     setup({ "POST /api/prs/ai-review/run": { status: 502, body: { error: "GraphQL caiu" } } });
-    render(<AiReviewPanel runs={[]} onRunStarted={vi.fn()} />);
+    const onRunStartFailed = vi.fn();
+    render(<AiReviewPanel runs={[]} onRunStarted={vi.fn()} onRunStartFailed={onRunStartFailed} />);
     await screen.findByRole("checkbox", { name: "Ligado" });
     fireEvent.click(screen.getByRole("button", { name: /Rodar agora/ }));
     await waitFor(() => expect(toast.error).toHaveBeenCalledWith("GraphQL caiu"));
+    expect(onRunStartFailed).toHaveBeenCalledTimes(1);
   });
 
   it("shows countdown while idle and enabled", async () => {
@@ -228,7 +232,8 @@ describe("AiReviewPanel", () => {
     render(<AiReviewPanel runs={runs} onRunStarted={vi.fn()} />);
     const block = await screen.findByTestId("ai-review-cycle-progress");
     expect(block).toHaveTextContent("Revisando agora: justracker-thanos#2 · feat: two");
-    expect(block).toHaveTextContent("1/3");
+    // A lone running run paints 0/1 before the config snapshot arrives.
+    await waitFor(() => expect(block).toHaveTextContent("1/3"));
     expect(block).toHaveTextContent("1 restante");
     expect(screen.queryByTestId("ai-review-countdown")).not.toBeInTheDocument();
   });

@@ -72,9 +72,10 @@ function parseLogins(text: string): string[] {
 type AiReviewPanelProps = {
   runs: PrAiReviewRunDto[];
   onRunStarted: () => void;
+  onRunStartFailed?: () => void;
 };
 
-export function AiReviewPanel({ runs, onRunStarted }: AiReviewPanelProps) {
+export function AiReviewPanel({ runs, onRunStarted, onRunStartFailed }: AiReviewPanelProps) {
   const [config, setConfig] = useState<PrAiReviewConfigDto | null>(null);
   const [agents, setAgents] = useState<AiReviewAgentInfo[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -186,21 +187,25 @@ export function AiReviewPanel({ runs, onRunStarted }: AiReviewPanelProps) {
 
   async function runNow() {
     setStarting(true);
+    onRunStarted();
     try {
       const response = await fetch("/api/prs/ai-review/run", { method: "POST" });
       const body = (await response.json()) as { prUrls?: string[]; error?: string };
       if (!response.ok) {
+        onRunStartFailed?.();
         toast.error(body.error ?? copy.runFailed);
         return;
       }
       const count = body.prUrls?.length ?? 0;
       if (count === 0) {
+        onRunStartFailed?.();
         toast(copy.nothingToReview);
         return;
       }
       toast(copy.cycleStarted(count));
       onRunStarted();
     } catch {
+      onRunStartFailed?.();
       toast.error(copy.runFailed);
     } finally {
       setStarting(false);

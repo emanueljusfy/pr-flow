@@ -13,6 +13,7 @@ import {
   type PrAiReviewConfigDto,
   type PrAiReviewRunDto
 } from "@/modules/pr-ai-review/lib/domain";
+import { headsClosedByRuns } from "@/modules/pr-ai-review/lib/attempted-heads";
 import { readAiReviewEnvDefaults } from "@/modules/pr-ai-review/lib/env-defaults";
 import { DEFAULT_AI_REVIEW_PROMPT_TEMPLATE } from "@/modules/pr-ai-review/lib/prompt-template";
 import {
@@ -274,8 +275,9 @@ export async function finalizeAiReview(input: {
 }
 
 /**
- * Heads that already had a finished AI attempt (succeeded or failed, with or without verdict).
- * Empty headSha rows are ignored — they cannot fingerprint a commit.
+ * Heads that already had a finished AI attempt and must not be picked again.
+ * A docs-only skip stays open. A silent skip on a head that moved past the last
+ * posted review stays open for one more cycle.
  */
 export async function listAttemptedHeads(prUrls: string[]): Promise<Array<{ prUrl: string; headSha: string }>> {
   if (prUrls.length === 0) {
@@ -283,12 +285,25 @@ export async function listAttemptedHeads(prUrls: string[]): Promise<Array<{ prUr
   }
   const db = getDb();
   const rows = await db
-    .select({ prUrl: prAiReviewRuns.prUrl, headSha: prAiReviewRuns.headSha, status: prAiReviewRuns.status })
+    .select({
+      prUrl: prAiReviewRuns.prUrl,
+      headSha: prAiReviewRuns.headSha,
+      status: prAiReviewRuns.status,
+      verdict: prAiReviewRuns.verdict,
+      stdout: prAiReviewRuns.stdout
+    })
     .from(prAiReviewRuns)
     .where(and(inArray(prAiReviewRuns.prUrl, prUrls), inArray(prAiReviewRuns.status, ["succeeded", "failed"])));
-  return rows
-    .filter((row) => row.headSha.length > 0)
-    .map((row) => ({ prUrl: row.prUrl, headSha: row.headSha }));
+  return headsClosedByRuns(rows);
+}
+
+/** Latest run that posted a GitHub review, or null. Used so the next prompt knows the real head. */
+export async function findLatestVerdictRun(
+  prUrl: string
+): Promise<Pick<PrAiReviewRunDto, "headSha" | "finishedAt" | "startedAt"> | null> {
+  const runs = await listAiReviewRuns({ prUrl, limit: 50 });
+  const posted = runs.find((run) => run.verdict && run.headSha.length > 0);
+  return posted ? { headSha: posted.headSha, finishedAt: posted.finishedAt, startedAt: posted.startedAt } : null;
 }
 
 export async function listAiReviewRuns(input: {

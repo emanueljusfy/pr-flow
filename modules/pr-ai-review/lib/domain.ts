@@ -9,6 +9,8 @@ export const AI_REVIEW_RUN_TIMEOUT_MS = 12 * 60 * 1000;
 export const AI_REVIEW_STALE_RUN_GRACE_MS = 2 * 60 * 1000;
 export const AI_REVIEW_STALE_RUN_MS = AI_REVIEW_RUN_TIMEOUT_MS + AI_REVIEW_STALE_RUN_GRACE_MS;
 export const AI_REVIEW_STALE_RUN_REASON = "stale";
+/** Agent finished without posting a GitHub review (e.g. unchanged-SHA skip). */
+export const AI_REVIEW_NO_VERDICT_REASON = "no_verdict";
 export const AI_REVIEW_LOGS_POLL_MS = 3_000;
 
 export type AiReviewVerdict = "APPROVE" | "COMMENT" | "REQUEST_CHANGES";
@@ -92,4 +94,8 @@ export type AiReviewPr = {
   title: string;
   authorLogin: string;
   headSha: string;
+  /** Head of the last review this app actually posted. Empty when there is none. */
+  lastReviewedSha?: string;
+  /** ISO time of that review. Empty when there is none. */
+  lastReviewedAt?: string;
 };

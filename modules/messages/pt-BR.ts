@@ -362,8 +362,8 @@ export const ptBR = {
     tabLocalDocker: "Ambiente local",
     repositories: {
       help:
-        "Mostra os 10 repositórios com seus commits mais recentes no GitHub, mais os que você já monitora. Use a busca para achar outros repos acessíveis e ligue o monitoramento.",
-      searchPlaceholder: "Buscar repositório (owner/nome)",
+        "Mostra os 10 repositórios com seus commits mais recentes no GitHub, mais os que você já monitora. A busca consulta o GitHub (inclui repos privados da org que não aparecem na lista inicial).",
+      searchPlaceholder: "Buscar repositório (ex.: lilsuit ou jusfy/lilsuit)",
       searchAriaLabel: "Buscar repositórios acessíveis",
       loading: "Carregando repositórios…",
       empty: "Nenhum repositório acessível ou monitorado no momento.",
@@ -410,9 +410,9 @@ export const ptBR = {
   aiReview: {
     panelTitle: "Revisor IA",
     panelDescription:
-      "Revisa com um agente local as PRs da sua fila que ainda faltam avaliar, uma por vez, e reage no anúncio da PR no canal.",
+      "Em cada execução, revisa todas as PRs elegíveis da fila (em sequência) com um agente local e reage no anúncio de cada uma no canal. O intervalo é entre execuções, não entre PRs.",
     enabledLabel: "Ligado",
-    intervalLabel: "A cada",
+    intervalLabel: "Entre execuções",
     intervalOption: (minutes: number) =>
       minutes >= 60 ? `${minutes / 60} h` : `${minutes} min`,
     agentLabel: "Agente",
@@ -448,6 +448,8 @@ export const ptBR = {
     cycleStarted: (count: number) =>
       count === 1 ? "IA revisando 1 PR" : `IA revisando ${count} PRs`,
     nothingToReview: "Nenhuma PR para a IA revisar agora.",
+    docsOnlyApproveBody:
+      "PR só de documentação (markdown, docs ou .context), sem código de app. Aprovado.",
     runFailed: "Não foi possível iniciar a revisão da IA.",
     conflict: "Já existe uma revisão da IA em andamento.",
     prNotInQueue: "A PR não está na sua fila de revisão.",
@@ -458,6 +460,7 @@ export const ptBR = {
     openOnGitHub: "Abrir no GitHub",
     badgeRunning: "IA revisando…",
     badgeFailed: "IA: Falhou",
+    badgeSkipped: "IA: sem review",
     badgeStale: "IA: desatualizada",
     badgeVerdict: {
       APPROVE: "IA: Aprovado",

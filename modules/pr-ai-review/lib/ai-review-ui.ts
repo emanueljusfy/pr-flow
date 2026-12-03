@@ -8,9 +8,28 @@ import type {
 
 const copy = ptBR.aiReview;
 
-export type AiReviewBadgeKind = "running" | "approve" | "comment" | "request_changes" | "failed" | "stale" | "none";
+export type AiReviewBadgeKind =
+  | "running"
+  | "approve"
+  | "comment"
+  | "request_changes"
+  | "failed"
+  | "stale"
+  | "skipped"
+  | "none";
 
-export type AiReviewBadge = { kind: AiReviewBadgeKind; label: string | null };
+export type AiReviewBadge = { kind: AiReviewBadgeKind; label: string | null; detail: string | null };
+
+const JUSTIFICATION_KINDS = new Set<AiReviewBadgeKind>(["skipped", "comment", "request_changes", "stale"]);
+
+/** First line of the agent output, shown on the card when the outcome is not a plain approval. */
+export function aiReviewJustification(stdout: string | null | undefined): string | null {
+  const line = stdout?.split("\n").map((part) => part.trim()).find(Boolean) ?? "";
+  if (!line) {
+    return null;
+  }
+  return line.length > 180 ? `${line.slice(0, 179)}…` : line;
+}
 
 /** Pill modifier classes (globals.css), shared by the card badge and the logs sheet. */
 export const AI_REVIEW_BADGE_CLASS: Record<Exclude<AiReviewBadgeKind, "none">, string> = {
@@ -19,7 +38,8 @@ export const AI_REVIEW_BADGE_CLASS: Record<Exclude<AiReviewBadgeKind, "none">, s
   comment: "review-queue-card__ai--comment",
   request_changes: "review-queue-card__ai--changes",
   failed: "review-queue-card__ai--failed",
-  stale: "review-queue-card__ai--stale"
+  stale: "review-queue-card__ai--stale",
+  skipped: "review-queue-card__ai--skipped"
 };
 
 function sameUrl(left: string, right: string): boolean {
@@ -39,23 +59,25 @@ export function runsForPr(runs: PrAiReviewRunDto[], prUrl: string): PrAiReviewRu
 export function aiReviewBadgeFor(runs: PrAiReviewRunDto[], prUrl: string, headSha: string | undefined): AiReviewBadge {
   const mine = runsForPr(runs, prUrl);
   if (mine.some((run) => run.status === "running")) {
-    return { kind: "running", label: copy.badgeRunning };
+    return { kind: "running", label: copy.badgeRunning, detail: null };
   }
   const latest = mine[0];
   if (!latest) {
-    return { kind: "none", label: null };
+    return { kind: "none", label: null, detail: null };
   }
   if (latest.status === "failed") {
-    return { kind: "failed", label: copy.badgeFailed };
+    return { kind: "failed", label: copy.badgeFailed, detail: null };
   }
   if (!latest.verdict) {
-    return { kind: "none", label: null };
+    // Succeeded without posting a GitHub review (unchanged-SHA skip, etc.).
+    return { kind: "skipped", label: copy.badgeSkipped, detail: aiReviewJustification(latest.stdout) };
   }
   if (headSha && latest.headSha && latest.headSha !== headSha) {
-    return { kind: "stale", label: copy.badgeStale };
+    return { kind: "stale", label: copy.badgeStale, detail: aiReviewJustification(latest.stdout) };
   }
   const kind = latest.verdict === "APPROVE" ? "approve" : latest.verdict === "COMMENT" ? "comment" : "request_changes";
-  return { kind, label: copy.badgeVerdict[latest.verdict] };
+  const detail = JUSTIFICATION_KINDS.has(kind) ? aiReviewJustification(latest.stdout) : null;
+  return { kind, label: copy.badgeVerdict[latest.verdict], detail };
 }
 
 export function hasRunningAiReviewRun(runs: PrAiReviewRunDto[]): boolean {
@@ -100,7 +122,10 @@ export function aiReviewRunBadgeKind(run: Pick<PrAiReviewRunDto, "status" | "ver
   if (run.verdict === "COMMENT") {
     return "comment";
   }
-  return run.verdict === "REQUEST_CHANGES" ? "request_changes" : "none";
+  if (run.verdict === "REQUEST_CHANGES") {
+    return "request_changes";
+  }
+  return run.status === "succeeded" ? "skipped" : "none";
 }
 
 /** "38 s", "4 min 12 s", "1 h 3 min"; null while the run has no end. */

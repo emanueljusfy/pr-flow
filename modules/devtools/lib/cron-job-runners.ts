@@ -5,7 +5,6 @@ import { writeSystemLogFireAndForget } from "@/modules/observability/lib/system-
 import { processDuePrReviewReminderSchedules } from "@/modules/prs/lib/pr-review-reminder-schedule-service";
 import { syncPrCache } from "@/modules/prs/lib/pr-sync-service";
 import { generateAndPersistDashboardBriefing } from "@/modules/dashboard/lib/dashboard-briefing-service";
-import { runAiReviewCronTick } from "@/modules/pr-ai-review/lib/review-service";
 export type { CronJobId } from "@/modules/devtools/lib/cron-job-definitions";
 
 export type CronRunResult = {
@@ -165,6 +164,8 @@ export async function runPrAiReviewCron(ctx: RunContext): Promise<CronRunResult>
   logStart(source, `Iniciando verificação ${prefix} do Revisor IA.`);
 
   try {
+    // Dynamic import so a long-lived Next process picks up review-service changes after HMR.
+    const { runAiReviewCronTick } = await import("@/modules/pr-ai-review/lib/review-service");
     const result = await runAiReviewCronTick();
     if (result.status === "queue_error") {
       const message = `Revisor IA: falha ao ler a fila de revisão (${result.error}).`;

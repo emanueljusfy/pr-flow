@@ -10,6 +10,15 @@ vi.mock("@/modules/settings/lib/gh-repository-catalog", () => ({
         lastAuthoredCommitAt: "2026-01-15T00:00:00Z"
       }
     ],
+    searchRepositories: async () => [],
+    resolveRepository: async (repository: string) =>
+      repository === "acme/watched"
+        ? {
+            repository: "acme/watched",
+            defaultBranch: "main",
+            lastAuthoredCommitAt: "2026-01-15T00:00:00Z"
+          }
+        : null,
     getRepositoryDefaultBranch: async (repository: string) =>
       repository === "acme/watched" ? "main" : null
   }),

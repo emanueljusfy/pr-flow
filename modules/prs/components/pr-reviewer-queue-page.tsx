@@ -19,7 +19,6 @@ import { Surface } from "@/components/ui/surface";
 import { isReviewerQueueWithData } from "@/modules/app/lib/sync-data-helpers";
 import { AiReviewPanel } from "@/modules/pr-ai-review/components/ai-review-panel";
 import { useAiReviewRuns } from "@/modules/pr-ai-review/hooks/use-ai-review-runs";
-import { hasRunningAiReviewRun } from "@/modules/pr-ai-review/lib/ai-review-ui";
 import { PrReviewerQueueItem } from "@/modules/prs/components/pr-reviewer-queue-item";
 import { PrViewModeToggle } from "@/modules/prs/components/pr-view-mode-toggle";
 import { usePrReviewerQueueSync } from "@/modules/prs/hooks/use-pr-reviewer-queue-sync";
@@ -89,10 +88,12 @@ export function PrReviewerQueuePage() {
     savePrViewMode(mode, REVIEW_QUEUE_VIEW_MODE_STORAGE_KEY);
   };
   const aiReview = useAiReviewRuns();
-  const aiBusy = hasRunningAiReviewRun(aiReview.runs);
   const onAiRunStarted = () => {
     aiReview.markRunning();
     void aiReview.refresh();
+  };
+  const onAiRunStartFailed = () => {
+    aiReview.clearExpectRunning();
   };
 
   const hasData = isReviewerQueueWithData(response);
@@ -137,7 +138,11 @@ export function PrReviewerQueuePage() {
       aria-label="Fila de revisão"
       aria-busy={isFetching}
     >
-      <AiReviewPanel runs={aiReview.runs} onRunStarted={onAiRunStarted} />
+      <AiReviewPanel
+        runs={aiReview.runs}
+        onRunStarted={onAiRunStarted}
+        onRunStartFailed={onAiRunStartFailed}
+      />
       {response?.status === "stale" ? (
         <StaleDataBanner
           message={response.message}
@@ -351,8 +356,9 @@ export function PrReviewerQueuePage() {
                 pr={pr}
                 variant={viewMode === "compact" ? "compact" : "card"}
                 aiRuns={aiReview.runs}
-                aiBusy={aiBusy}
+                aiBusy={aiReview.busy}
                 onAiRunStarted={onAiRunStarted}
+                onAiRunStartFailed={onAiRunStartFailed}
               />
             ))}
           </ul>

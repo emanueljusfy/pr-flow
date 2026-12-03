@@ -4,12 +4,13 @@ export const AI_REVIEW_REQUIRED_PLACEHOLDER = "{{pr_url}}";
 
 export const DEFAULT_AI_REVIEW_PROMPT_TEMPLATE = `Usando a skill the-judge, revise a PR {{pr_url}} ({{repository}}#{{number}} — "{{title}}", autor @{{author}}, head {{head_sha}}).
 
-- Se a PR só altera markdown/docs/.context sem código de app, não poste review: responda "Pulada: só docs".
+- Se a PR só altera markdown/docs/.context sem código de app: poste APPROVE via post_review.py (sem achados). Não pule.
 - Fluxo the-judge completo, mas enxuto: TL;DR curto, no máximo 3 achados, sem research externo salvo se for necessário para um 🔴/🟠.
 - Publique com post_review.py (não só relate no chat).
 - Veredito: 🔴 → REQUEST_CHANGES; zero 🔴 e zero 🟠 → APPROVE; senão → COMMENT.
 - Idioma pt-BR; tokens APPROVE/COMMENT/REQUEST_CHANGES em inglês.
-- Resposta final: uma linha com o evento postado e a URL da review (ou o motivo do pulo). Sem ensaio longo.`;
+- Se o head {{head_sha}} for diferente da última review publicada ({{last_reviewed_sha}}), publique de novo. O GitHub reescreve o commit_id da review antiga para o head novo: isso não é "nada foi commitado". APPROVE se o diff de código não mudou; senão COMMENT ou REQUEST_CHANGES, com a justificativa no corpo. Não pule.
+- Resposta final: uma linha com o veredito, uma frase de justificativa e a URL da review. Sem ensaio longo.`;
 
 export function hasRequiredPlaceholder(template: string): boolean {
   return template.includes(AI_REVIEW_REQUIRED_PLACEHOLDER);
@@ -23,9 +24,33 @@ export function renderAiReviewPrompt(template: string, pr: AiReviewPr): string {
     number: String(pr.number),
     title: pr.title,
     author: pr.authorLogin,
-    head_sha: pr.headSha
+    head_sha: pr.headSha,
+    last_reviewed_sha: pr.lastReviewedSha?.trim() || "nenhuma",
+    last_reviewed_at: pr.lastReviewedAt?.trim() || "nenhuma"
   };
-  return template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) =>
+  const rendered = template.replace(/\{\{\s*([a-z_]+)\s*\}\}/g, (match, key: string) =>
     Object.prototype.hasOwnProperty.call(values, key) ? values[key] : match
   );
+  return `${rendered}\n\n${headMoveInstruction(pr)}`;
+}
+
+/**
+ * Appended to every prompt, including a custom template. States the SHAs the
+ * app recorded so the agent does not trust GitHub's rewritten review commit id.
+ */
+export function headMoveInstruction(pr: Pick<AiReviewPr, "headSha" | "lastReviewedSha" | "lastReviewedAt">): string {
+  const lastSha = pr.lastReviewedSha?.trim() ?? "";
+  const last = lastSha
+    ? `head ${lastSha}${pr.lastReviewedAt?.trim() ? ` em ${pr.lastReviewedAt.trim()}` : ""}`
+    : "nenhuma";
+  const head = pr.headSha.trim() || "desconhecido";
+  return [
+    "Regra do app, obrigatória:",
+    `- Última review publicada por este app: ${last}.`,
+    `- Head desta rodada: ${head}.`,
+    "- Pode não publicar de novo só quando esses dois commits são o mesmo.",
+    "- Se o head mudou, publique com post_review.py. O GitHub reescreve o commit_id de uma aprovação antiga para o head novo quando entra merge da base; isso não significa que nada foi commitado.",
+    "- Nesse caso: APPROVE se o diff de código da PR não mudou; senão COMMENT ou REQUEST_CHANGES, com a justificativa no corpo da review.",
+    "- Terminar sem publicar quando o head mudou é erro."
+  ].join("\n");
 }

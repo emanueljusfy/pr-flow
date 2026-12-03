@@ -22,18 +22,33 @@ type UseAiReviewActionsArgs = {
   /** True when any AI review is running (one at a time, app-wide). */
   busy: boolean;
   onRunStarted: () => void;
+  onRunStartFailed?: () => void;
 };
 
-export function useAiReviewActions({ prUrl, label, headSha, runs, busy, onRunStarted }: UseAiReviewActionsArgs) {
+export function useAiReviewActions({
+  prUrl,
+  label,
+  headSha,
+  runs,
+  busy,
+  onRunStarted,
+  onRunStartFailed
+}: UseAiReviewActionsArgs) {
   const [starting, setStarting] = useState(false);
-  const badge = aiReviewBadgeFor(runs, prUrl, headSha);
-  const canStart = badge.kind !== "running" && !busy && !starting;
+  const liveBadge = aiReviewBadgeFor(runs, prUrl, headSha);
+  // Context menu closes on click — keep a running pill on the card while the POST is in flight.
+  const badge: AiReviewBadge =
+    starting && liveBadge.kind !== "running"
+      ? { kind: "running", label: copy.badgeRunning, detail: null }
+      : liveBadge;
+  const canStart = liveBadge.kind !== "running" && !busy && !starting;
 
   async function start() {
     if (!canStart) {
       return;
     }
     setStarting(true);
+    onRunStarted();
     try {
       const response = await fetch("/api/prs/ai-review/run", {
         method: "POST",
@@ -42,12 +57,14 @@ export function useAiReviewActions({ prUrl, label, headSha, runs, busy, onRunSta
       });
       const body = (await response.json()) as { prUrls?: string[]; error?: string };
       if (!response.ok) {
+        onRunStartFailed?.();
         toast.error(body.error ?? copy.runFailed);
         return;
       }
       toast(copy.alertStarted(label), { description: copy.alertStartedBody });
       onRunStarted();
     } catch {
+      onRunStartFailed?.();
       toast.error(copy.runFailed);
     } finally {
       setStarting(false);
@@ -74,7 +91,7 @@ export function AiReviewBadgeButton({ badge, label, onOpenLogs }: AiReviewBadgeB
       className={cn("review-queue-card__ai-badge", AI_REVIEW_BADGE_CLASS[badge.kind])}
       data-testid="ai-review-badge"
       aria-label={copy.badgeLogsAria(badge.label, label)}
-      title={copy.logsAria(label)}
+      title={badge.detail ?? copy.logsAria(label)}
       onClick={(event) => {
         event.stopPropagation();
         onOpenLogs();
