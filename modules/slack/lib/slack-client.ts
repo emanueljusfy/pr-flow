@@ -1,5 +1,7 @@
 import { getSlackBotTokenOrThrow } from "@/modules/slack/lib/slack-config";
 import {
+  slackConversationsOpenResponseSchema,
+  slackPermalinkResponseSchema,
   slackPostMessageResponseSchema,
   type SlackPostMessageResponse
 } from "@/modules/slack/lib/slack-api-validation";
@@ -13,6 +15,53 @@ export class SlackApiError extends Error {
   ) {
     super(message);
     this.name = "SlackApiError";
+  }
+}
+
+/** Opens (or reuses) a DM channel with the given Slack user id. Requires bot scope `im:write`. */
+export async function openSlackDm(userId: string): Promise<string> {
+  const token = getSlackBotTokenOrThrow();
+  const response = await fetch(`${SLACK_API_BASE}/conversations.open`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json; charset=utf-8"
+    },
+    body: JSON.stringify({ users: userId })
+  });
+
+  if (!response.ok) {
+    throw new SlackApiError(`Slack API retornou HTTP ${response.status}.`);
+  }
+
+  const parsed = slackConversationsOpenResponseSchema.safeParse(await response.json());
+  if (!parsed.success) {
+    throw new SlackApiError("Resposta inválida da API do Slack.");
+  }
+  if (!parsed.data.ok || !parsed.data.channel?.id) {
+    throw new SlackApiError(formatSlackApiError(parsed.data.error), parsed.data.error);
+  }
+  return parsed.data.channel.id;
+}
+
+/** Best-effort permalink; returns null when the API fails (same soft-fail as channel history). */
+export async function getSlackPermalink(channel: string, messageTs: string): Promise<string | null> {
+  try {
+    const token = getSlackBotTokenOrThrow();
+    const params = new URLSearchParams({ channel, message_ts: messageTs });
+    const response = await fetch(`${SLACK_API_BASE}/chat.getPermalink?${params}`, {
+      headers: { Authorization: `Bearer ${token}` }
+    });
+    if (!response.ok) {
+      return null;
+    }
+    const parsed = slackPermalinkResponseSchema.safeParse(await response.json());
+    if (!parsed.success || !parsed.data.ok) {
+      return null;
+    }
+    return parsed.data.permalink ?? null;
+  } catch {
+    return null;
   }
 }
 
@@ -121,7 +170,7 @@ function formatSlackApiError(code?: string): string {
     case "channel_not_found":
       return "O bot não tem acesso ao canal do Slack. Convide o bot para o canal squad-jornada-pr.";
     case "missing_scope":
-      return "O token do Slack não tem permissão chat:write. Verifique os escopos do app.";
+      return "O token do Slack não tem permissão chat:write ou im:write. Adicione os escopos e reinstale o app.";
     case "invalid_auth":
     case "token_revoked":
       return "Token do Slack inválido ou revogado. Verifique SLACK_BOT_OAUTH_TOKEN.";

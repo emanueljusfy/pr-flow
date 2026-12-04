@@ -1,14 +1,16 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerArtifactTools } from "@/modules/mcp/lib/tools/artifact-tools";
 import { registerPrTools } from "@/modules/mcp/lib/tools/pr-tools";
+import { registerPrivateMessageTools } from "@/modules/mcp/lib/tools/private-message-tools";
 import { registerWhiteboardTools } from "@/modules/mcp/lib/tools/whiteboard-tools";
 
 export const PR_FLOW_MCP_SERVER_NAME = "pr-flow";
 
-const PR_FLOW_MCP_INSTRUCTIONS = [
+export const PR_FLOW_MCP_INSTRUCTIONS = [
   "PR Flow is the user's local work hub. Tools read from its local cache (GitHub PRs synced every 10 min) and act on Slack through the app's own bot.",
   "Prefer list_my_prs / list_review_queue / get_pr for questions about the user's pull requests; call sync_prs only when the data looks outdated.",
   "share_pr_to_slack, send_pr_review_reminder and send_review_reminder_digest post messages the whole team sees: confirm with the user before calling them.",
+  "send_private_message sends a DM only to the PR Flow owner; it is never visible to the team and does not need confirmation before sending.",
   "To remind reviewers of several PRs, prefer one send_review_reminder_digest over many send_pr_review_reminder calls.",
   "reviewers.dismissed lists people whose approval was dismissed (e.g. by a new push); they are also in reviewers.pending.",
   "To check whether a PR was already posted in the Slack channel (even by hand), use find_pr_in_slack.",
@@ -28,6 +30,7 @@ export function createPrFlowMcpServer(): McpServer {
   );
 
   registerPrTools(server);
+  registerPrivateMessageTools(server);
   registerWhiteboardTools(server);
   registerArtifactTools(server);
 

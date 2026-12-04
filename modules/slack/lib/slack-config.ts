@@ -24,6 +24,12 @@ export function getSlackBotTokenOrThrow(): string {
   return token;
 }
 
+/** Optional fixed Slack user id for owner-only DMs (`send_private_message`). */
+export function getSlackOwnerUserIdFromEnv(): string | null {
+  const value = process.env.SLACK_OWNER_USER_ID?.trim();
+  return value ? value : null;
+}
+
 export class SlackConfigError extends Error {
   constructor(message: string) {
     super(message);

@@ -16,7 +16,9 @@ export default defineConfig({
     "./modules/jira/lib/schema.ts",
     "./modules/prs/lib/schema.ts",
     "./modules/pr-ai-review/lib/schema.ts",
-    "./modules/whiteboard/lib/schema.ts"
+    "./modules/whiteboard/lib/schema.ts",
+    "./modules/artifacts/lib/schema.ts",
+    "./modules/slack/lib/schema.ts"
   ],
   out: "./drizzle",
   dialect: "sqlite",

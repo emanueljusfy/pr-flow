@@ -17,6 +17,7 @@ import { prAiReviewConfig, prAiReviewRuns } from "@/modules/pr-ai-review/lib/sch
 import { summaries } from "@/modules/dashboard/lib/dashboard-briefing-schema";
 import { whiteboardMeta, whiteboardRecords } from "@/modules/whiteboard/lib/schema";
 import { artifactTabs, artifactVersions, artifacts } from "@/modules/artifacts/lib/schema";
+import { slackPrivateMessageDedupe } from "@/modules/slack/lib/schema";
 import { openNodeSqlite, type NodeSqliteClient } from "@/modules/db/lib/node-sqlite";
 
 const schema = {
@@ -34,7 +35,8 @@ const schema = {
   whiteboardMeta,
   artifacts,
   artifactTabs,
-  artifactVersions
+  artifactVersions,
+  slackPrivateMessageDedupe
 };
 
 const POSTGRES_URL_ERROR =

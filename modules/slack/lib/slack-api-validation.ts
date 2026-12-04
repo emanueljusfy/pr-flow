@@ -8,3 +8,19 @@ export const slackPostMessageResponseSchema = z.object({
 });
 
 export type SlackPostMessageResponse = z.infer<typeof slackPostMessageResponseSchema>;
+
+export const slackConversationsOpenResponseSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().optional(),
+  channel: z.object({ id: z.string() }).optional()
+});
+
+export type SlackConversationsOpenResponse = z.infer<typeof slackConversationsOpenResponseSchema>;
+
+export const slackPermalinkResponseSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().optional(),
+  permalink: z.string().optional()
+});
+
+export type SlackPermalinkResponse = z.infer<typeof slackPermalinkResponseSchema>;

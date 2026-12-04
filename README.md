@@ -230,8 +230,9 @@ Fuso padrão: `America/Sao_Paulo` (`SUMMARY_CRON_TZ`).
 | `PR_REVIEW_REMINDER_MESSAGE` | Não | Texto do lembrete na thread do Slack (sino em `/prs`). Use `{reviewers}` para os pendentes |
 | `PR_AI_REVIEW_AUTHORS` / `PR_AI_REVIEW_REPO_PATTERN` / `PR_AI_REVIEW_CWD` | Não | Padrões do Revisor IA (autores separados por vírgula, glob de repo, diretório absoluto). Mostrados como placeholder; valor editado na tela tem prioridade |
 | `SLACK_JUSTRACKER_USERGROUP_ID` | Não | ID do user group `@justracker` se a mensagem custom ainda marcar o time |
-| `SLACK_BOT_OAUTH_TOKEN` | Não | Bot com escopo `chat:write`; `find_pr_in_slack` também precisa de `channels:read` e `channels:history` (`groups:*` se o canal for privado); a reação :rocket: em PR mergeada precisa de `reactions:write` |
+| `SLACK_BOT_OAUTH_TOKEN` | Não | Bot com escopos `chat:write` e `im:write` (DM via `send_private_message`; reinstale o app se faltar `im:write`); `find_pr_in_slack` também precisa de `channels:read` e `channels:history` (`groups:*` se o canal for privado); a reação :rocket: em PR mergeada precisa de `reactions:write` |
 | `SLACK_PR_CHANNEL` | Não | Padrão `squad-jornada-pr` |
+| `SLACK_OWNER_USER_ID` | Não | ID Slack do dono (ex. `U093ERW57E0`) para `send_private_message`; se ausente, resolve pelo login GitHub |
 | `GOOGLE_CALENDAR_ICAL_URL` | Não | Feed iCal secreto (não commitar) |
 | `PORT` | Não | Padrão **3847** |
 | `PR_FLOW_MCP_TOKEN` | Não | Se definido, `/api/mcp` exige `Authorization: Bearer <token>` |
@@ -255,6 +256,7 @@ O app expõe um servidor MCP (Streamable HTTP, stateless) em `/api/mcp`, com as 
 | `send_review_reminder_digest` | Uma mensagem só no canal listando várias PRs e os pendentes de cada uma (`dryRun` para pré-visualizar) |
 | `find_pr_in_slack` | Procura o link da PR no histórico do canal, inclusive posts feitos à mão; `recordAsShare` adota a thread para os lembretes |
 | `cancel_pr_review_reminder` | Cancela o lembrete recorrente |
+| `send_private_message` | DM só para o dono do PR Flow (avisos pessoais); não precisa confirmar antes de enviar |
 
 Registrar no Claude Code (com o app rodando):
 
