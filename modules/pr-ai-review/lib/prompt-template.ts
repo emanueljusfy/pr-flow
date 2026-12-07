@@ -5,11 +5,12 @@ export const AI_REVIEW_REQUIRED_PLACEHOLDER = "{{pr_url}}";
 export const DEFAULT_AI_REVIEW_PROMPT_TEMPLATE = `Usando a skill the-judge, revise a PR {{pr_url}} ({{repository}}#{{number}} — "{{title}}", autor @{{author}}, head {{head_sha}}).
 
 - Se a PR só altera markdown/docs/.context sem código de app: poste APPROVE via post_review.py (sem achados). Não pule.
+- Ignore o status de CI/checks da PR (vermelho ou verde). Isso fica a cargo do dono da PR. Não bloqueie APPROVE por CI falhando e não comente falhas de pipeline. Avalie apenas o código.
 - Fluxo the-judge completo, mas enxuto: TL;DR curto, no máximo 3 achados, sem research externo salvo se for necessário para um 🔴/🟠.
 - Publique com post_review.py (não só relate no chat).
 - Veredito: 🔴 → REQUEST_CHANGES; zero 🔴 e zero 🟠 → APPROVE; senão → COMMENT.
 - Idioma pt-BR; tokens APPROVE/COMMENT/REQUEST_CHANGES em inglês.
-- Se o head {{head_sha}} for diferente da última review publicada ({{last_reviewed_sha}}), publique de novo. O GitHub reescreve o commit_id da review antiga para o head novo: isso não é "nada foi commitado". APPROVE se o diff de código não mudou; senão COMMENT ou REQUEST_CHANGES, com a justificativa no corpo. Não pule.
+- Se o head {{head_sha}} for diferente da última review publicada ({{last_reviewed_sha}}), publique de novo. O GitHub reescreve o commit_id da review antiga para o head novo: isso não é "nada foi commitado". Se o diff de código não mudou (ex.: só merge da base), APPROVE. Se o código mudou, use o veredito normal (zero 🔴 e zero 🟠 → APPROVE). Diff novo sozinho não impede APPROVE. Não pule.
 - Resposta final: uma linha com o veredito, uma frase de justificativa e a URL da review. Sem ensaio longo.`;
 
 export function hasRequiredPlaceholder(template: string): boolean {
@@ -50,7 +51,8 @@ export function headMoveInstruction(pr: Pick<AiReviewPr, "headSha" | "lastReview
     `- Head desta rodada: ${head}.`,
     "- Pode não publicar de novo só quando esses dois commits são o mesmo.",
     "- Se o head mudou, publique com post_review.py. O GitHub reescreve o commit_id de uma aprovação antiga para o head novo quando entra merge da base; isso não significa que nada foi commitado.",
-    "- Nesse caso: APPROVE se o diff de código da PR não mudou; senão COMMENT ou REQUEST_CHANGES, com a justificativa no corpo da review.",
-    "- Terminar sem publicar quando o head mudou é erro."
+    "- Nesse caso: se o diff de código da PR não mudou (ex.: só merge da base), APPROVE. Se o código mudou, use o veredito normal (🔴 → REQUEST_CHANGES; zero 🔴 e zero 🟠 → APPROVE; senão → COMMENT). Diff novo sozinho não impede APPROVE.",
+    "- Terminar sem publicar quando o head mudou é erro.",
+    "- Ignore o status de CI/checks da PR. Isso fica a cargo do dono da PR. Não bloqueie APPROVE por CI falhando e não comente falhas de pipeline. Avalie apenas o código."
   ].join("\n");
 }

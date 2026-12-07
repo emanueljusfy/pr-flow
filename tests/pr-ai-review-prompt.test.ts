@@ -40,6 +40,14 @@ describe("renderAiReviewPrompt", () => {
     expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).not.toMatch(/Pulada: só docs/);
   });
 
+  it("default template and mandatory rules tell the agent to ignore CI and review code only", () => {
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).toMatch(/Ignore o status de CI\/checks/i);
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).toMatch(/Avalie apenas o código/);
+    const rendered = renderAiReviewPrompt("Custom {{pr_url}}", pr);
+    expect(rendered).toMatch(/Ignore o status de CI\/checks/);
+    expect(rendered).toMatch(/Avalie apenas o código/);
+  });
+
   it("names the last posted head so a moved head cannot be treated as unchanged", () => {
     const rendered = renderAiReviewPrompt(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE, {
       ...pr,
@@ -49,5 +57,15 @@ describe("renderAiReviewPrompt", () => {
     expect(rendered).toContain("última review publicada (a015b79)");
     expect(rendered).toContain("head a015b79 em 2026-12-02T13:36:29.000Z");
     expect(rendered).toContain("Se o head mudou, publique com post_review.py");
+  });
+
+  it("head-move rules still allow APPROVE when code changed but findings are clean", () => {
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).toMatch(/Diff novo sozinho não impede APPROVE/);
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).not.toMatch(
+      /APPROVE se o diff de código não mudou; senão COMMENT ou REQUEST_CHANGES/
+    );
+    const rendered = renderAiReviewPrompt("Custom {{pr_url}}", pr);
+    expect(rendered).toMatch(/Diff novo sozinho não impede APPROVE/);
+    expect(rendered).toMatch(/zero 🔴 e zero 🟠 → APPROVE/);
   });
 });
