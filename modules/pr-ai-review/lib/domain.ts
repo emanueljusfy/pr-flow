@@ -1,6 +1,6 @@
 export const AI_REVIEW_CONFIG_ID = "default";
 
-export const AI_REVIEW_INTERVAL_PRESETS = [5, 15, 30, 60, 360, 1440] as const;
+export const AI_REVIEW_INTERVAL_PRESETS = [5, 10, 15, 30, 60, 360, 1440] as const;
 export type AiReviewIntervalMinutes = (typeof AI_REVIEW_INTERVAL_PRESETS)[number];
 
 export const AI_REVIEW_OUTPUT_TRUNCATE_CHARS = 100_000;

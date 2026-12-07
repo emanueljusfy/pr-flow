@@ -100,7 +100,7 @@ describe("ai review config api", () => {
     await withAiReviewTestDb(async () => {
       const before = await getAiReviewConfig();
       const cases: Array<[unknown, RegExp]> = [
-        [{ intervalMinutes: 10 }, /intervalo/i],
+        [{ intervalMinutes: 7 }, /intervalo/i],
         [{ agentId: "gpt" }, /Agente desconhecido/],
         [{ cwd: "relative/path" }, /caminho absoluto/],
         [{ cwd: "/definitely/not/here/pr-flow" }, /caminho absoluto/],
