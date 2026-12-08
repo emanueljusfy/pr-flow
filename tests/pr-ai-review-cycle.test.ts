@@ -47,6 +47,8 @@ type Harness = {
   run: ReturnType<typeof vi.fn>;
   react: ReturnType<typeof vi.fn>;
   appendJournal: ReturnType<typeof vi.fn>;
+  getMergeState: ReturnType<typeof vi.fn>;
+  updateBranch: ReturnType<typeof vi.fn>;
   reviewsByNumber: Map<number, PullRequestReviewRecord[]>;
   clock: { now: Date };
 };
@@ -54,12 +56,19 @@ type Harness = {
 function harness(prs: ReviewerQueuePr[], overrides: Partial<AiReviewDeps> = {}): Harness {
   const clock = { now: new Date(T0) };
   const reviewsByNumber = new Map<number, PullRequestReviewRecord[]>();
+  const headByNumber = new Map(prs.map((pr) => [pr.number, pr.headSha ?? `sha-${pr.number}`]));
   const run = vi.fn(async () => {
     clock.now = new Date(clock.now.getTime() + 60_000);
     return { stdout: JSON.stringify({ result: "feito", total_cost_usd: 0.5 }), stderr: "", code: 0 };
   });
   const react = vi.fn(async () => "reacted" as const);
   const appendJournal = vi.fn(async () => undefined);
+  const getMergeState = vi.fn(async ({ number }: { number: number }) => ({
+    headSha: headByNumber.get(number) ?? `sha-${number}`,
+    mergeStateStatus: "CLEAN",
+    mergeable: "MERGEABLE"
+  }));
+  const updateBranch = vi.fn(async () => ({ ok: false as const, reason: "not mocked" }));
   const deps: AiReviewDeps = {
     readQueue: okQueue(prs),
     listReviews: async ({ number }) => reviewsByNumber.get(number) ?? [],
@@ -70,9 +79,11 @@ function harness(prs: ReviewerQueuePr[], overrides: Partial<AiReviewDeps> = {}):
     now: () => clock.now,
     listChangedFiles: async () => ["src/app.ts"],
     submitReview: vi.fn(async () => undefined),
+    getMergeState,
+    updateBranch,
     ...overrides
   };
-  return { deps, run, react, appendJournal, reviewsByNumber, clock };
+  return { deps, run, react, appendJournal, getMergeState, updateBranch, reviewsByNumber, clock };
 }
 
 function approvedAt(time: Date, state = "APPROVED"): PullRequestReviewRecord {
@@ -674,6 +685,66 @@ describe("AI review cycle", () => {
       const pr1 = await listAiReviewRuns({ prUrl: queuePr(1).url });
       expect(pr1.map((run) => run.headSha)).toEqual(["sha-3", "sha-1"]);
       expect(await listAiReviewRuns({ prUrl: queuePr(2).url })).toHaveLength(1);
+    });
+  });
+
+  it("updates a BEHIND branch and reviews the new head", async () => {
+    await withAiReviewTestDb(async () => {
+      const h = harness([queuePr(1, { headSha: "sha-old" })]);
+      h.getMergeState.mockResolvedValue({
+        headSha: "sha-old",
+        mergeStateStatus: "BEHIND",
+        mergeable: "MERGEABLE"
+      });
+      h.updateBranch.mockResolvedValue({ ok: true, headSha: "sha-new" });
+      h.reviewsByNumber.set(1, [approvedAt(T0)]);
+      await enable();
+
+      const result = await runAiReviewCronTick(h.deps);
+      expect(result).toMatchObject({ status: "ran", reviewed: 1 });
+      expect(h.updateBranch).toHaveBeenCalledWith({
+        repository: "jusfy/justracker-thanos",
+        number: 1,
+        expectedHeadSha: "sha-old"
+      });
+      const runs = await listAiReviewRuns({});
+      expect(runs).toHaveLength(1);
+      expect(runs[0].headSha).toBe("sha-new");
+      expect(runs[0].status).toBe("succeeded");
+    });
+  });
+
+  it("keeps the current head when update-branch fails", async () => {
+    await withAiReviewTestDb(async () => {
+      const h = harness([queuePr(1, { headSha: "sha-old" })]);
+      h.getMergeState.mockResolvedValue({
+        headSha: "sha-old",
+        mergeStateStatus: "BEHIND",
+        mergeable: "MERGEABLE"
+      });
+      h.updateBranch.mockResolvedValue({ ok: false, reason: "no permission" });
+      h.reviewsByNumber.set(1, [approvedAt(T0)]);
+      await enable();
+
+      const result = await runAiReviewCronTick(h.deps);
+      expect(result).toMatchObject({ status: "ran", reviewed: 1 });
+      expect(h.updateBranch).toHaveBeenCalled();
+      const runs = await listAiReviewRuns({});
+      expect(runs[0].headSha).toBe("sha-old");
+      expect(runs[0].status).toBe("succeeded");
+    });
+  });
+
+  it("does not call update-branch when the PR is not BEHIND", async () => {
+    await withAiReviewTestDb(async () => {
+      const h = harness([queuePr(1, { headSha: "sha-1" })]);
+      h.reviewsByNumber.set(1, [approvedAt(T0)]);
+      await enable();
+
+      await runAiReviewCronTick(h.deps);
+      expect(h.getMergeState).toHaveBeenCalled();
+      expect(h.updateBranch).not.toHaveBeenCalled();
+      expect((await listAiReviewRuns({}))[0].headSha).toBe("sha-1");
     });
   });
 });

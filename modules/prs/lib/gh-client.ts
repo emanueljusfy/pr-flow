@@ -4,6 +4,7 @@ import type { MonitoredPrRaw, PrHistoryEvent, PrReview } from "@/modules/prs/lib
 import { mapPullRequestHistory } from "@/modules/prs/lib/core/pr-history-map";
 import { ghLogger } from "@/modules/prs/lib/gh-logger";
 import { pullRequestFilesResponseSchema } from "@/modules/prs/lib/pr-files-validation";
+import { pullRequestMergeStateResponseSchema } from "@/modules/prs/lib/pr-merge-state-validation";
 import { prHistoryGraphqlResponseSchema } from "@/modules/prs/lib/pr-history-validation";
 
 const execFileAsync = promisify(execFile);
@@ -652,5 +653,97 @@ export async function submitPullRequestReview(
       );
     }
     throw new GhCommandError(output.stderr || "Falha ao publicar review da pull request");
+  }
+}
+
+export type PullRequestMergeState = {
+  headSha: string;
+  mergeStateStatus: string;
+  mergeable: string | null;
+};
+
+export type UpdatePullRequestBranchResult =
+  | { ok: true; headSha: string }
+  | { ok: false; reason: string };
+
+/** Live merge state for one PR (`mergeStateStatus` includes BEHIND / DIRTY / CLEAN). */
+export async function getPullRequestMergeState(
+  input: { repository: string; number: number },
+  run: CommandRunner = defaultRunner
+): Promise<PullRequestMergeState> {
+  const output = await run([
+    "pr",
+    "view",
+    String(input.number),
+    "--repo",
+    input.repository,
+    "--json",
+    "headRefOid,mergeStateStatus,mergeable"
+  ]);
+
+  if (output.exitCode !== 0) {
+    if (isGhUnauthenticated(output.stderr)) {
+      throw new GhUnauthenticatedError(
+        "GitHub CLI sem autenticacao. Defina GH_TOKEN no .env ou execute `gh auth login`."
+      );
+    }
+    throw new GhCommandError(output.stderr || "Falha ao ler merge state da pull request");
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(output.stdout);
+  } catch (error) {
+    const parseError = error instanceof Error ? error.message : String(error);
+    throw new GhCommandError(`Falha ao parsear merge state da pull request: ${parseError}`);
+  }
+
+  const parsed = pullRequestMergeStateResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new GhCommandError("Resposta de merge state da pull request inválida.");
+  }
+
+  return {
+    headSha: parsed.data.headRefOid ?? "",
+    mergeStateStatus: parsed.data.mergeStateStatus ?? "UNKNOWN",
+    mergeable: parsed.data.mergeable ?? null
+  };
+}
+
+/**
+ * GitHub "Update branch": merges the base into the head when the PR is behind.
+ * Returns ok:false on API failure so callers can keep reviewing the current head.
+ */
+export async function updatePullRequestBranch(
+  input: { repository: string; number: number; expectedHeadSha: string },
+  run: CommandRunner = defaultRunner
+): Promise<UpdatePullRequestBranchResult> {
+  const { owner, name } = parseRepo(input.repository);
+  const output = await run([
+    "api",
+    "-X",
+    "PUT",
+    `repos/${owner}/${name}/pulls/${input.number}/update-branch`,
+    "-f",
+    `expected_head_sha=${input.expectedHeadSha}`
+  ]);
+
+  if (output.exitCode !== 0) {
+    const reason = (output.stderr || output.stdout || "update-branch falhou").trim();
+    return { ok: false, reason };
+  }
+
+  try {
+    const state = await getPullRequestMergeState(
+      { repository: input.repository, number: input.number },
+      run
+    );
+    if (!state.headSha) {
+      return { ok: false, reason: "update-branch ok, mas headSha vazio após refresh" };
+    }
+    return { ok: true, headSha: state.headSha };
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    return { ok: false, reason: message };
   }
 }

@@ -243,6 +243,20 @@ export async function insertRunningAiReview(input: {
   return toRunDto(rows[0]);
 }
 
+/** Keeps the running row aligned when update-branch moves the head before the agent runs. */
+export async function updateRunningAiReviewHeadSha(
+  runId: string,
+  headSha: string
+): Promise<PrAiReviewRunDto | null> {
+  const db = getDb();
+  const rows = await db
+    .update(prAiReviewRuns)
+    .set({ headSha })
+    .where(and(eq(prAiReviewRuns.id, runId), eq(prAiReviewRuns.status, "running")))
+    .returning();
+  return rows[0] ? toRunDto(rows[0]) : null;
+}
+
 export async function finalizeAiReview(input: {
   runId: string;
   status: Exclude<AiReviewRunStatus, "running">;

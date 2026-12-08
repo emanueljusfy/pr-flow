@@ -1,7 +1,15 @@
 import { appendQuickNoteToToday } from "@/modules/journal/lib/note-service";
 import { ptBR } from "@/modules/messages/pt-BR";
 import type { ReviewerQueueApiResponse, ReviewerQueuePr } from "@/modules/prs/lib/domain";
-import { listPullRequestChangedFiles, listPullRequestReviews, submitPullRequestReview } from "@/modules/prs/lib/gh-client";
+import {
+  getPullRequestMergeState,
+  listPullRequestChangedFiles,
+  listPullRequestReviews,
+  submitPullRequestReview,
+  updatePullRequestBranch,
+  type PullRequestMergeState,
+  type UpdatePullRequestBranchResult
+} from "@/modules/prs/lib/gh-client";
 import { PrCacheNotReadyError } from "@/modules/prs/lib/pr-cache-errors";
 import { getReviewerQueueFromCache } from "@/modules/prs/lib/pr-read-service";
 import type { BinaryProbe } from "@/modules/pr-ai-review/lib/agent-registry";
@@ -29,7 +37,8 @@ import {
   insertRunningAiReview,
   listAttemptedHeads,
   setActiveAiReviewCycle,
-  updateAiReviewConfig
+  updateAiReviewConfig,
+  updateRunningAiReviewHeadSha
 } from "@/modules/pr-ai-review/lib/repository";
 import { reactToAiReviewVerdict } from "@/modules/pr-ai-review/lib/slack-reaction";
 import { pickAiReviewVerdict } from "@/modules/pr-ai-review/lib/verdict";
@@ -39,6 +48,12 @@ export type AiReviewDeps = {
   listReviews?: typeof listPullRequestReviews;
   listChangedFiles?: typeof listPullRequestChangedFiles;
   submitReview?: typeof submitPullRequestReview;
+  getMergeState?: (input: { repository: string; number: number }) => Promise<PullRequestMergeState>;
+  updateBranch?: (input: {
+    repository: string;
+    number: number;
+    expectedHeadSha: string;
+  }) => Promise<UpdatePullRequestBranchResult>;
   react?: (input: { prUrl: string; verdict: AiReviewVerdict }) => Promise<AiReviewSlackReaction>;
   appendJournal?: (text: string) => Promise<unknown>;
   run?: CommandRunner;
@@ -120,6 +135,35 @@ export function buildAiReviewJournalNote(pr: AiReviewPr, verdict: AiReviewVerdic
   return reviewUrl ? `${head}\n${reviewUrl}` : head;
 }
 
+/**
+ * When the PR is BEHIND the base, try GitHub "Update branch" so we review a current head.
+ * On failure (permissions, conflict mid-update, API error), keep the current head.
+ */
+export async function refreshHeadAfterBranchUpdate(pr: AiReviewPr, deps: AiReviewDeps): Promise<AiReviewPr> {
+  try {
+    const state = await (deps.getMergeState ?? getPullRequestMergeState)({
+      repository: pr.repository,
+      number: pr.number
+    });
+    const liveHead = state.headSha || pr.headSha;
+    if (state.mergeStateStatus !== "BEHIND" || !liveHead) {
+      return pr;
+    }
+
+    const updated = await (deps.updateBranch ?? updatePullRequestBranch)({
+      repository: pr.repository,
+      number: pr.number,
+      expectedHeadSha: liveHead
+    });
+    if (!updated.ok || !updated.headSha) {
+      return pr;
+    }
+    return { ...pr, headSha: updated.headSha };
+  } catch {
+    return pr;
+  }
+}
+
 /** Docs-only diffs never reach the agent: the-judge refuses prose, so the app posts APPROVE. */
 async function approveDocsOnlyReview(input: {
   runId: string;
@@ -185,14 +229,19 @@ async function executeRunningReview(input: {
   startedAt: Date;
   deps: AiReviewDeps;
 }): Promise<void> {
-  const { pr, config, deps } = input;
+  const { config, deps } = input;
   try {
+    const pr = await refreshHeadAfterBranchUpdate(input.pr, deps);
+    if (pr.headSha && pr.headSha !== input.pr.headSha) {
+      await updateRunningAiReviewHeadSha(input.runId, pr.headSha);
+    }
+
     const changedFiles = await (deps.listChangedFiles ?? listPullRequestChangedFiles)({
       repository: pr.repository,
       number: pr.number
     });
     if (isDocsOnlyChange(changedFiles)) {
-      await approveDocsOnlyReview(input);
+      await approveDocsOnlyReview({ ...input, pr });
       return;
     }
 

@@ -4,8 +4,10 @@ import {
   GhCommandError,
   GhUnauthenticatedError,
   defaultRunner,
+  getPullRequestMergeState,
   listPullRequestChangedFiles,
-  submitPullRequestReview
+  submitPullRequestReview,
+  updatePullRequestBranch
 } from "@/modules/prs/lib/gh-client";
 import { GhLogger } from "@/modules/prs/lib/gh-logger";
 import * as ghClientModule from "@/modules/prs/lib/gh-client";
@@ -172,5 +174,77 @@ describe("pull request files and review", () => {
       "--body",
       "Aprovado."
     ]);
+  });
+
+  it("reads live merge state", async () => {
+    const run = vi.fn().mockResolvedValueOnce({
+      stdout: JSON.stringify({
+        headRefOid: "abc123",
+        mergeStateStatus: "BEHIND",
+        mergeable: "MERGEABLE"
+      }),
+      stderr: "",
+      exitCode: 0
+    });
+
+    await expect(getPullRequestMergeState({ repository: "jusfy/jusfy-lawsuit", number: 425 }, run)).resolves.toEqual({
+      headSha: "abc123",
+      mergeStateStatus: "BEHIND",
+      mergeable: "MERGEABLE"
+    });
+    expect(run).toHaveBeenCalledWith([
+      "pr",
+      "view",
+      "425",
+      "--repo",
+      "jusfy/jusfy-lawsuit",
+      "--json",
+      "headRefOid,mergeStateStatus,mergeable"
+    ]);
+  });
+
+  it("updates a behind branch and returns the refreshed head", async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ stdout: JSON.stringify({ message: "Updating" }), stderr: "", exitCode: 0 })
+      .mockResolvedValueOnce({
+        stdout: JSON.stringify({
+          headRefOid: "def456",
+          mergeStateStatus: "CLEAN",
+          mergeable: "MERGEABLE"
+        }),
+        stderr: "",
+        exitCode: 0
+      });
+
+    await expect(
+      updatePullRequestBranch(
+        { repository: "jusfy/jusfy-lawsuit", number: 425, expectedHeadSha: "abc123" },
+        run
+      )
+    ).resolves.toEqual({ ok: true, headSha: "def456" });
+    expect(run).toHaveBeenNthCalledWith(1, [
+      "api",
+      "-X",
+      "PUT",
+      "repos/jusfy/jusfy-lawsuit/pulls/425/update-branch",
+      "-f",
+      "expected_head_sha=abc123"
+    ]);
+  });
+
+  it("returns ok:false when update-branch fails", async () => {
+    const run = vi.fn().mockResolvedValueOnce({
+      stdout: "",
+      stderr: "merge conflict",
+      exitCode: 1
+    });
+
+    await expect(
+      updatePullRequestBranch(
+        { repository: "jusfy/jusfy-lawsuit", number: 425, expectedHeadSha: "abc123" },
+        run
+      )
+    ).resolves.toEqual({ ok: false, reason: "merge conflict" });
   });
 });
