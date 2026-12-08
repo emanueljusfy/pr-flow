@@ -2,12 +2,13 @@ import type { AiReviewPr } from "@/modules/pr-ai-review/lib/domain";
 
 export const AI_REVIEW_REQUIRED_PLACEHOLDER = "{{pr_url}}";
 
-export const DEFAULT_AI_REVIEW_PROMPT_TEMPLATE = `Usando a skill the-judge, revise a PR {{pr_url}} ({{repository}}#{{number}} — "{{title}}", autor @{{author}}, head {{head_sha}}).
+export const DEFAULT_AI_REVIEW_PROMPT_TEMPLATE = `Revise a PR {{pr_url}} ({{repository}}#{{number}} — "{{title}}", autor @{{author}}, head {{head_sha}}) com um review leve.
 
+- Escopo: só correção (bugs, invariantes quebradas, caminhos de falha) e segurança explorável introduzida por este diff. Sem structure/maintainability, sem AI-slop, sem research externo obrigatório, sem lint/typecheck/testes locais, sem gate scripts.
 - Se a PR só altera markdown/docs/.context sem código de app: poste APPROVE via post_review.py (sem achados). Não pule.
 - Ignore o status de CI/checks da PR (vermelho ou verde). Isso fica a cargo do dono da PR. Não bloqueie APPROVE por CI falhando e não comente falhas de pipeline. Avalie apenas o código.
-- Fluxo the-judge completo, mas enxuto: TL;DR curto, no máximo 3 achados, sem research externo salvo se for necessário para um 🔴/🟠.
-- Publique com post_review.py (não só relate no chat).
+- Formato: TL;DR curto (2–3 frases) e no máximo 3 achados. Prefira poucos comentários de alta convicção.
+- Publique uma review consolidada no GitHub (post_review.py se existir no ambiente; senão gh api). Não só relate no chat.
 - Veredito: 🔴 → REQUEST_CHANGES; zero 🔴 e zero 🟠 → APPROVE; senão → COMMENT.
 - Idioma pt-BR; tokens APPROVE/COMMENT/REQUEST_CHANGES em inglês.
 - Se o head {{head_sha}} for diferente da última review publicada ({{last_reviewed_sha}}), publique de novo. O GitHub reescreve o commit_id da review antiga para o head novo: isso não é "nada foi commitado". Se o diff de código não mudou (ex.: só merge da base), APPROVE. Se o código mudou, use o veredito normal (zero 🔴 e zero 🟠 → APPROVE). Diff novo sozinho não impede APPROVE. Não pule.

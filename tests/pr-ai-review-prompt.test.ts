@@ -35,6 +35,14 @@ describe("renderAiReviewPrompt", () => {
     expect(rendered).not.toMatch(/\{\{(pr_url|repository|number|title|author|head_sha|last_reviewed_sha|last_reviewed_at)\}\}/);
   });
 
+  it("default template is a light review and does not invoke the-judge", () => {
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).toMatch(/review leve/i);
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).toMatch(/só correção/i);
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).toMatch(/no máximo 3 achados/i);
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).not.toMatch(/the-judge/i);
+    expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).not.toMatch(/Fluxo the-judge/i);
+  });
+
   it("default template tells the agent to APPROVE docs-only PRs instead of skipping", () => {
     expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).toMatch(/só altera markdown\/docs\/\.context[\s\S]*poste APPROVE/i);
     expect(DEFAULT_AI_REVIEW_PROMPT_TEMPLATE).not.toMatch(/Pulada: só docs/);
