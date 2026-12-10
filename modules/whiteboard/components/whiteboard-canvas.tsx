@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getSnapshot, Tldraw, type Editor } from "tldraw";
+import { getSnapshot, Tldraw, type Editor, type TLPageId } from "tldraw";
 import "tldraw/tldraw.css";
 import "../whiteboard.css";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,11 @@ import {
 } from "../lib/whiteboard-sync-client";
 import { WHITEBOARD_PERSISTENCE_KEY, whiteboardThemes } from "../lib/whiteboard-theme";
 import { createWhiteboardStore } from "../lib/whiteboard-tldraw";
+
+export type WhiteboardCanvasProps = {
+  /** When set and the page exists after load, the canvas opens on that page (deep link). */
+  initialPageId?: string | null;
+};
 
 /** Camera, current page and selection stay in this browser; the board itself lives on the server. */
 const SESSION_STORAGE_KEY = `${WHITEBOARD_PERSISTENCE_KEY}:session`;
@@ -53,7 +58,7 @@ function restoreSession(editor: Editor): () => void {
   };
 }
 
-export default function WhiteboardCanvas() {
+export default function WhiteboardCanvas({ initialPageId = null }: WhiteboardCanvasProps) {
   const [store] = useState(createWhiteboardStore);
   const [clientId] = useState(() => crypto.randomUUID());
   const [attempt, setAttempt] = useState(0);
@@ -105,7 +110,11 @@ export default function WhiteboardCanvas() {
         onMount={(editor) => {
           // A stored "light" preference would override the prop; the app is dark-only.
           editor.user.updateUserPreferences({ colorScheme: "dark" });
-          return restoreSession(editor);
+          const stop = restoreSession(editor);
+          if (initialPageId && editor.getPage(initialPageId as TLPageId)) {
+            editor.setCurrentPage(initialPageId as TLPageId);
+          }
+          return stop;
         }}
       />
       {saveStatus === "error" ? (

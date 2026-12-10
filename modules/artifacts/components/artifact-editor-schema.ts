@@ -1,6 +1,12 @@
 import { BlockNoteEditor, BlockNoteSchema, defaultBlockSpecs, defaultStyleSpecs } from "@blocknote/core";
+import { whiteboardPageLinkBlock } from "@/modules/artifacts/components/artifact-whiteboard-page-block";
+import {
+  demoteWhiteboardPageLinks,
+  promoteWhiteboardPageLinks,
+  type MarkdownIoBlock
+} from "@/modules/artifacts/lib/artifact-whiteboard-blocks";
 
-/** Blocks Markdown can hold: no images, files, audio, video or toggle lists. */
+/** Blocks Markdown can hold: no images, files, audio, video or toggle lists; plus whiteboard page cards. */
 const { paragraph, heading, quote, codeBlock, bulletListItem, numberedListItem, checkListItem, table } =
   defaultBlockSpecs;
 
@@ -8,7 +14,17 @@ const { paragraph, heading, quote, codeBlock, bulletListItem, numberedListItem, 
 const { bold, italic, strike, code } = defaultStyleSpecs;
 
 export const artifactSchema = BlockNoteSchema.create({
-  blockSpecs: { paragraph, heading, quote, codeBlock, bulletListItem, numberedListItem, checkListItem, table },
+  blockSpecs: {
+    paragraph,
+    heading,
+    quote,
+    codeBlock,
+    bulletListItem,
+    numberedListItem,
+    checkListItem,
+    table,
+    whiteboardPageLink: whiteboardPageLinkBlock
+  },
   styleSpecs: { bold, italic, strike, code }
 });
 
@@ -25,12 +41,14 @@ export function createArtifactMarkdownConverter(): ArtifactEditor {
 
 /** Replaces the document of `editor` with `markdown`. */
 export function loadMarkdown(editor: ArtifactEditor, markdown: string): void {
-  const blocks = editor.tryParseMarkdownToBlocks(markdown);
-  editor.replaceBlocks(editor.document, blocks);
+  const parsed = editor.tryParseMarkdownToBlocks(markdown) as MarkdownIoBlock[];
+  const blocks = promoteWhiteboardPageLinks(parsed);
+  editor.replaceBlocks(editor.document, blocks as never);
 }
 
 export function exportMarkdown(editor: ArtifactEditor): string {
-  return editor.blocksToMarkdownLossy(editor.document);
+  const demoted = demoteWhiteboardPageLinks(editor.document as MarkdownIoBlock[]);
+  return editor.blocksToMarkdownLossy(demoted as never);
 }
 
 /**

@@ -2,7 +2,9 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DELETE, GET, POST } from "@/app/api/mcp/route";
+import { PR_FLOW_MCP_INSTRUCTIONS } from "@/modules/mcp/lib/mcp-server";
 import { getWhiteboardDocument } from "@/modules/whiteboard/lib/whiteboard-document-service";
+import { whiteboardPageUrl } from "@/modules/whiteboard/lib/whiteboard-page-link";
 import { withWhiteboardTestDb } from "./whiteboard-test-db";
 
 vi.mock("@/modules/observability/lib/system-logger", () => ({ writeSystemLogFireAndForget: vi.fn() }));
@@ -66,7 +68,7 @@ describe("whiteboard MCP tools", () => {
       const fresh = await call(client, "list_whiteboard_pages");
       expect(fresh.pages).toHaveLength(1);
       expect(fresh.pages[0]).toMatchObject({ name: "Página 1", shapeCount: 0 });
-      expect(Object.keys(fresh.pages[0]).sort()).toEqual(["id", "index", "name", "shapeCount"]);
+      expect(Object.keys(fresh.pages[0]).sort()).toEqual(["id", "index", "name", "shapeCount", "url"]);
 
       const second = await call(client, "create_whiteboard_page", { name: "Dois" });
       await call(client, "create_whiteboard_page", { name: "Três" });
@@ -249,4 +251,24 @@ describe("whiteboard MCP tools", () => {
       const created = await call(client, "create_whiteboard_page", { name: "ok" });
       expect(created.id).toMatch(/^page:/);
     }));
+
+  it("page results include whiteboard page url", () =>
+    withWhiteboardTestDb(async () => {
+      const client = await connectClient();
+      const created = await call(client, "create_whiteboard_page", { name: "Arquitetura" });
+      expect(created.url).toBe(whiteboardPageUrl(created.id));
+
+      const { pages } = await call(client, "list_whiteboard_pages");
+      const listed = pages.find((page: { id: string }) => page.id === created.id);
+      expect(listed.url).toBe(whiteboardPageUrl(created.id));
+
+      const duplicated = await call(client, "duplicate_whiteboard_page", { pageId: created.id });
+      expect(duplicated.url).toBe(whiteboardPageUrl(duplicated.id));
+    }));
+
+  it("instructions document artifact whiteboard page links", () => {
+    expect(PR_FLOW_MCP_INSTRUCTIONS).toMatch(/\[Page name\]\(\/whiteboard\?page=<id>\)/);
+    expect(PR_FLOW_MCP_INSTRUCTIONS).toMatch(/list_whiteboard_pages/);
+    expect(PR_FLOW_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/card/);
+  });
 });

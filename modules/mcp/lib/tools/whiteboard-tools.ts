@@ -24,6 +24,7 @@ import {
   type OpResult
 } from "@/modules/whiteboard/lib/whiteboard-board-ops";
 import { readWhiteboard, runWhiteboardOp } from "@/modules/whiteboard/lib/whiteboard-document-service";
+import { whiteboardPageUrl } from "@/modules/whiteboard/lib/whiteboard-page-link";
 import { WHITEBOARD_SHAPE_TYPES } from "@/modules/whiteboard/lib/whiteboard-tldraw";
 
 const MCP_WHITEBOARD_LOG_SOURCE = "mcp:whiteboard";
@@ -123,6 +124,10 @@ function mutate<T>(tool: string, op: (store: TLStore) => OpResult<T>): CallToolR
   }
 }
 
+function withPageUrl<T extends { id: string }>(page: T): T & { url: string } {
+  return { ...page, url: whiteboardPageUrl(page.id) };
+}
+
 const writeAnnotations = { readOnlyHint: false, destructiveHint: false, openWorldHint: false } as const;
 const destructiveAnnotations = { readOnlyHint: false, destructiveHint: true, openWorldHint: false } as const;
 const readAnnotations = { readOnlyHint: true, openWorldHint: false } as const;
@@ -132,22 +137,31 @@ export function registerWhiteboardTools(server: McpServer): void {
     "list_whiteboard_pages",
     {
       title: "List whiteboard pages",
-      description: "Lists the pages of the user's tldraw whiteboard (PR Flow /whiteboard) in order, with shape counts.",
+      description:
+        "Lists the pages of the user's tldraw whiteboard (PR Flow /whiteboard) in order, with shape counts and `url` (`/whiteboard?page=<id>`) for linking in artifacts.",
       inputSchema: {},
       annotations: readAnnotations
     },
-    async () => read("list_whiteboard_pages", (store) => ({ pages: listPages(store) }))
+    async () =>
+      read("list_whiteboard_pages", (store) => ({
+        pages: listPages(store).map(withPageUrl)
+      }))
   );
 
   server.registerTool(
     "create_whiteboard_page",
     {
       title: "Create whiteboard page",
-      description: "Adds a page after the last one and returns its id.",
+      description:
+        "Adds a page after the last one and returns its id and `url` (`/whiteboard?page=<id>`) for linking in artifacts.",
       inputSchema: { name: pageNameSchema },
       annotations: writeAnnotations
     },
-    async ({ name }) => mutate("create_whiteboard_page", (store) => createPage(store, name))
+    async ({ name }) =>
+      mutate("create_whiteboard_page", (store) => {
+        const result = createPage(store, name);
+        return { diff: result.diff, result: withPageUrl(result.result) };
+      })
   );
 
   server.registerTool(
@@ -165,11 +179,16 @@ export function registerWhiteboardTools(server: McpServer): void {
     "duplicate_whiteboard_page",
     {
       title: "Duplicate whiteboard page",
-      description: "Copies a page with all its shapes and arrow bindings into a new page named '<name> (cópia)'.",
+      description:
+        "Copies a page with all its shapes and arrow bindings into a new page named '<name> (cópia)'. Returns id, name and `url` for linking in artifacts.",
       inputSchema: { pageId: pageIdSchema },
       annotations: writeAnnotations
     },
-    async ({ pageId }) => mutate("duplicate_whiteboard_page", (store) => duplicatePage(store, pageId))
+    async ({ pageId }) =>
+      mutate("duplicate_whiteboard_page", (store) => {
+        const result = duplicatePage(store, pageId);
+        return { diff: result.diff, result: withPageUrl(result.result) };
+      })
   );
 
   server.registerTool(

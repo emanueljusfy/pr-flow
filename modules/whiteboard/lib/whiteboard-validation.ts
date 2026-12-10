@@ -35,3 +35,18 @@ export const whiteboardChangeEventSchema = z.object({
 });
 
 export const whiteboardReadyEventSchema = z.object({ clock: z.number() });
+
+/** One page in GET /api/whiteboard/pages (and what the artifact card expects). */
+export const whiteboardPageListItemSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  shapeCount: z.number().int().nonnegative(),
+  url: z.string().min(1)
+});
+
+export const whiteboardPagesResponseSchema = z.object({
+  pages: z.array(whiteboardPageListItemSchema)
+});
+
+export type WhiteboardPageListItem = z.infer<typeof whiteboardPageListItemSchema>;
+

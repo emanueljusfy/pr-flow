@@ -130,7 +130,7 @@ export function registerArtifactTools(server: McpServer): void {
     {
       title: "Create artifact",
       description:
-        "Creates an artifact. Give `tabs` for several pages, or `content` for a single page; with neither it has one empty tab 'Aba 1'. Returns the id and a url path to open it.",
+        "Creates an artifact. Give `tabs` for several pages, or `content` for a single page; with neither it has one empty tab 'Aba 1'. Returns the id and a url path to open it. To embed a whiteboard page, put Markdown `[Name](/whiteboard?page=<id>)` using `url` from list_whiteboard_pages (renders as a card).",
       inputSchema: {
         title: titleSchema,
         tabs: z
@@ -175,7 +175,8 @@ export function registerArtifactTools(server: McpServer): void {
     "update_artifact",
     {
       title: "Update artifact tab",
-      description: "Replaces the whole Markdown content of one tab. To change a passage, prefer edit_artifact.",
+      description:
+        "Replaces the whole Markdown content of one tab. To change a passage, prefer edit_artifact. Whiteboard pages: `[Name](/whiteboard?page=<id>)` from list_whiteboard_pages `url`.",
       inputSchema: { id: idSchema, tabId: optionalTabIdSchema, content: contentSchema },
       annotations: writeAnnotations
     },

@@ -16,6 +16,7 @@ export const PR_FLOW_MCP_INSTRUCTIONS = [
   "To check whether a PR was already posted in the Slack channel (even by hand), use find_pr_in_slack.",
   "The *_whiteboard_* tools edit the user's tldraw board (PR Flow /whiteboard), stored on the server; an open tab shows changes live. Read list_whiteboard_pages / list_whiteboard_shapes before editing. Coordinates are relative to the shape's parent; y grows downward.",
   "delete_whiteboard_page and clear_whiteboard_page erase the user's drawings: confirm with the user before calling them.",
+  "To link a whiteboard page inside an artifact, write Markdown `[Page name](/whiteboard?page=<id>)` using the `url` from list_whiteboard_pages (or create/duplicate). The artifacts UI shows that link as a card; opening it goes to that page.",
   "The *_artifact_* tools manage the user's artifacts (PR Flow /artifacts): documents split into tabs, each tab is Markdown (GFM tables, `- [ ]` checklists, fenced code). An open page follows your writes live.",
   "Call get_artifact before edit_artifact: old_str must match the tab's text exactly and occur once. Use update_artifact only to rewrite a whole tab; every write is saved as a version the user can restore.",
   "delete_artifact erases the document with its tabs and versions: confirm with the user before calling it.",

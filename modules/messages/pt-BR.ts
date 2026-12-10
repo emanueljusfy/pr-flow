@@ -557,6 +557,15 @@ export const ptBR = {
       loading: "Carregando editor…",
       deleteBlock: "Excluir bloco"
     },
+    whiteboardLink: {
+      ariaLabel: (name: string) => `Quadro: ${name}`,
+      missingAriaLabel: "Página do quadro não encontrada",
+      missingTitle: "Página do quadro não encontrada",
+      missingBody: "Essa página não existe mais no quadro.",
+      shapeCount: (count: number) => (count === 1 ? "1 shape" : `${count} shapes`),
+      open: "Abrir no quadro",
+      loading: "Carregando página do quadro…"
+    },
     list: {
       ariaLabel: "Lista de artefatos",
       searchLabel: "Buscar artefatos",

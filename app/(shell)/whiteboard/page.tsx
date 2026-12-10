@@ -1,3 +1,4 @@
+import { Suspense } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { WhiteboardPage } from "@/modules/whiteboard/components/whiteboard-page";
@@ -6,7 +7,9 @@ export default function WhiteboardRoutePage() {
   return (
     <div className="app-shell flex min-h-0 flex-1 flex-col">
       <PageHeader title={ptBR.whiteboard.pageTitle} description={ptBR.whiteboard.pageHelp} />
-      <WhiteboardPage />
+      <Suspense fallback={null}>
+        <WhiteboardPage />
+      </Suspense>
     </div>
   );
 }

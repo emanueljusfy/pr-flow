@@ -3,13 +3,11 @@
 import { formatDistanceToNow } from "date-fns";
 import { ptBR as dateFnsPtBR } from "date-fns/locale";
 import { useEffect, useState } from "react";
-import ReactMarkdown from "react-markdown";
-import rehypeSanitize from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
+import { ArtifactMarkdownPreview } from "@/modules/artifacts/components/artifact-markdown-preview";
 import {
   fetchVersion,
   fetchVersions,
@@ -170,9 +168,7 @@ export function ArtifactVersionsSheet({ artifactId, open, onOpenChange, onRestor
                     className="prose prose-sm dark:prose-invert min-w-0 max-w-none flex-1 overflow-auto p-4"
                     data-testid="version-preview"
                   >
-                    <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
-                      {previewTab?.content ?? ""}
-                    </ReactMarkdown>
+                    <ArtifactMarkdownPreview markdown={previewTab?.content ?? ""} />
                   </div>
                 </div>
               </>
