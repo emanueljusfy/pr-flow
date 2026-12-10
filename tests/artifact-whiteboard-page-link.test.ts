@@ -7,7 +7,7 @@ import {
 import { parseWhiteboardPageHref, whiteboardPageUrl } from "@/modules/whiteboard/lib/whiteboard-page-link";
 
 describe("whiteboard page link helpers", () => {
-  it("only matches /whiteboard?page=", () => {
+  it("only matches whiteboard page query links", () => {
     const cases: Array<{ href: string; expected: string | null }> = [
       { href: "/whiteboard", expected: null },
       { href: "/artifacts/x", expected: null },
