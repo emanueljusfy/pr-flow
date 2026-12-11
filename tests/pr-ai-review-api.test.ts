@@ -107,7 +107,7 @@ describe("ai review api", () => {
       const agents = await getAgents();
       expect(agents.status).toBe(200);
       const agentList = (await agents.json()) as Array<{ id: string; installed: boolean }>;
-      expect(agentList.map((agent) => agent.id)).toEqual(["claude", "cursor-agent"]);
+      expect(agentList.map((agent) => agent.id)).toEqual(["claude", "cursor-agent", "kiro"]);
       expect(agentList.every((agent) => typeof agent.installed === "boolean")).toBe(true);
 
       const config = await getConfig();

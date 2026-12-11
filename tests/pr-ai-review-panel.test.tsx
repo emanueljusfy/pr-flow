@@ -12,7 +12,8 @@ vi.mock("sonner", () => ({
 
 const AGENTS = [
   { id: "claude", label: "Claude Code", binary: "claude", installed: true },
-  { id: "cursor-agent", label: "Cursor Agent", binary: "agent", installed: false }
+  { id: "cursor-agent", label: "Cursor Agent", binary: "agent", installed: false },
+  { id: "kiro", label: "Kiro", binary: "kiro-cli", installed: true }
 ];
 
 function setup(routes: Parameters<typeof stubFetch>[0] = {}) {

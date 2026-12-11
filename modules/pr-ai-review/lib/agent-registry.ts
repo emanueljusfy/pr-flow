@@ -39,6 +39,21 @@ export const AI_REVIEW_AGENT_ADAPTERS: readonly AgentAdapter[] = [
     // -p already exposes write/shell; --force auto-approves commands that would
     // otherwise wait for a human that never answers in a routine.
     buildArgs: (prompt) => ["-p", prompt, "--force"]
+  },
+  {
+    id: "kiro",
+    label: "Kiro",
+    binary: "kiro-cli",
+    // Headless chat: --no-interactive exits after the prompt; --trust-all-tools
+    // and --trust-workspace mirror Claude/Cursor unattended permission skips.
+    buildArgs: (prompt) => [
+      "chat",
+      "--v3",
+      "--no-interactive",
+      "--trust-all-tools",
+      "--trust-workspace",
+      prompt
+    ]
   }
 ] as const;
 
