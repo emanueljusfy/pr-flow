@@ -2,9 +2,21 @@ import { describe, expect, it } from "vitest";
 import { buildReviewerQueue } from "@/modules/prs/lib/reviewer-queue-service";
 import type { MonitoredPrRaw } from "@/modules/prs/lib/domain";
 
+function raw(overrides: Partial<MonitoredPrRaw> & Pick<MonitoredPrRaw, "id" | "number" | "title">): MonitoredPrRaw {
+  return {
+    url: `https://github.com/${overrides.repository ?? "jusfy/jusfy-lawsuit"}/pull/${overrides.number}`,
+    repository: "jusfy/jusfy-lawsuit",
+    createdAt: "2026-05-20T08:00:00Z",
+    authorLogin: "felipegmotta",
+    requestedReviewers: [],
+    reviews: [],
+    ...overrides
+  };
+}
+
 describe("buildReviewerQueue", () => {
   it("ordena pendente, desatualizada e ja avaliada", () => {
-    const raw: MonitoredPrRaw[] = [
+    const items: MonitoredPrRaw[] = [
       {
         id: "1",
         number: 1,
@@ -40,8 +52,122 @@ describe("buildReviewerQueue", () => {
       }
     ];
 
-    const queue = buildReviewerQueue(raw, "rigon");
+    const queue = buildReviewerQueue(items, "rigon");
     expect(queue.map((item) => item.title)).toEqual(["A pendente", "M desatualizada", "Z revisada"]);
     expect(queue.map((item) => item.myReviewStatus)).toEqual(["pending", "dismissed", "reviewed"]);
+  });
+
+  it("includes by author and repo without personal request", () => {
+    const filter = {
+      authorLogins: ["felipegmotta"],
+      repoPattern: "jusfy-lawsuit"
+    };
+    const items = [
+      raw({
+        id: "in",
+        number: 611,
+        title: "incluida",
+        authorLogin: "felipegmotta",
+        repository: "jusfy/jusfy-lawsuit",
+        requestedReviewers: []
+      }),
+      raw({
+        id: "wrong-author",
+        number: 612,
+        title: "autor errado",
+        authorLogin: "outra-pessoa",
+        repository: "jusfy/jusfy-lawsuit",
+        requestedReviewers: []
+      }),
+      raw({
+        id: "personal-only",
+        number: 1,
+        title: "so pedido pessoal",
+        authorLogin: "alguem",
+        repository: "jusfy/justracker-proxy-v3",
+        requestedReviewers: ["emanueljusfy"]
+      })
+    ];
+
+    const queue = buildReviewerQueue(items, "emanueljusfy", filter);
+    expect(queue.map((item) => item.id)).toEqual(["in"]);
+  });
+
+  it("omits own PRs", () => {
+    const filter = {
+      authorLogins: ["emanueljusfy"],
+      repoPattern: "jusfy-lawsuit"
+    };
+    const items = [
+      raw({
+        id: "own",
+        number: 10,
+        title: "minha",
+        authorLogin: "emanueljusfy",
+        repository: "jusfy/jusfy-lawsuit"
+      }),
+      raw({
+        id: "theirs",
+        number: 11,
+        title: "deles",
+        authorLogin: "felipegmotta",
+        repository: "jusfy/jusfy-lawsuit"
+      })
+    ];
+
+    const queue = buildReviewerQueue(items, "emanueljusfy", {
+      authorLogins: ["emanueljusfy", "felipegmotta"],
+      repoPattern: filter.repoPattern
+    });
+    expect(queue.map((item) => item.id)).toEqual(["theirs"]);
+  });
+
+  it("pending when included only by author repo filter", () => {
+    const filter = {
+      authorLogins: ["felipegmotta"],
+      repoPattern: "jusfy-lawsuit"
+    };
+    const items = [
+      raw({
+        id: "pending-only",
+        number: 611,
+        title: "sem review meu",
+        authorLogin: "felipegmotta",
+        repository: "jusfy/jusfy-lawsuit",
+        requestedReviewers: [],
+        reviews: []
+      })
+    ];
+
+    const queue = buildReviewerQueue(items, "emanueljusfy", filter);
+    expect(queue).toHaveLength(1);
+    expect(queue[0]?.myReviewStatus).toBe("pending");
+  });
+
+  it("falls back to personal review request when filter empty", () => {
+    const items = [
+      raw({
+        id: "requested",
+        number: 1,
+        title: "pedida",
+        authorLogin: "alguem",
+        repository: "jusfy/other-repo",
+        requestedReviewers: ["emanueljusfy"]
+      }),
+      raw({
+        id: "not-requested",
+        number: 2,
+        title: "nao pedida",
+        authorLogin: "felipegmotta",
+        repository: "jusfy/jusfy-lawsuit",
+        requestedReviewers: []
+      })
+    ];
+
+    const queue = buildReviewerQueue(items, "emanueljusfy", {
+      authorLogins: [],
+      repoPattern: ""
+    });
+    expect(queue.map((item) => item.id)).toEqual(["requested"]);
   });
 });

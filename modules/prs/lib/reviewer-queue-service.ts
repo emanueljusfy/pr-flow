@@ -1,4 +1,11 @@
 import { saveGithubLogin } from "@/modules/app/lib/github-login-repository";
+import {
+  matchesAuthor,
+  matchesRepoPattern,
+  type CandidateFilter
+} from "@/modules/pr-ai-review/lib/candidates";
+import { resolveAiReviewSettings } from "@/modules/pr-ai-review/lib/env-defaults";
+import { getAiReviewConfig } from "@/modules/pr-ai-review/lib/repository";
 import type { MonitoredPrRaw, ReviewerQueueApiResponse, ReviewerQueuePr } from "@/modules/prs/lib/domain";
 import {
   getMyReviewStatus,
@@ -10,6 +17,8 @@ import {
   getMonitoredRepositorySlugsForSync,
   noMonitoredRepositoriesMessage
 } from "@/modules/prs/lib/monitored-repositories-service";
+
+export type ReviewerQueueFilter = CandidateFilter;
 
 export function mapReviewerQueuePr(pr: MonitoredPrRaw, githubLogin: string): ReviewerQueuePr {
   return {
@@ -25,9 +34,39 @@ export function mapReviewerQueuePr(pr: MonitoredPrRaw, githubLogin: string): Rev
   };
 }
 
-export function buildReviewerQueue(raw: MonitoredPrRaw[], githubLogin: string): ReviewerQueuePr[] {
+function normalizeLogin(login: string): string {
+  return login.trim().toLowerCase();
+}
+
+function isOwnPullRequest(pr: MonitoredPrRaw, githubLogin: string): boolean {
+  return Boolean(pr.authorLogin && normalizeLogin(pr.authorLogin) === normalizeLogin(githubLogin));
+}
+
+function hasAuthorRepoFilter(filter: ReviewerQueueFilter): boolean {
+  return filter.authorLogins.length > 0 || filter.repoPattern.trim().length > 0;
+}
+
+function matchesAuthorAndRepo(pr: MonitoredPrRaw, filter: ReviewerQueueFilter): boolean {
+  return matchesAuthor(pr.authorLogin, filter.authorLogins) && matchesRepoPattern(pr.repository, filter.repoPattern);
+}
+
+export function buildReviewerQueue(
+  raw: MonitoredPrRaw[],
+  githubLogin: string,
+  filter?: ReviewerQueueFilter
+): ReviewerQueuePr[] {
+  const useAuthorRepo = filter !== undefined && hasAuthorRepoFilter(filter);
+
   return raw
-    .filter((pr) => isReviewerPullRequest(pr, githubLogin))
+    .filter((pr) => {
+      if (isOwnPullRequest(pr, githubLogin)) {
+        return false;
+      }
+      if (useAuthorRepo && filter) {
+        return matchesAuthorAndRepo(pr, filter);
+      }
+      return isReviewerPullRequest(pr, githubLogin);
+    })
     .map((pr) => mapReviewerQueuePr(pr, githubLogin))
     .sort((left, right) => {
       const rank =
@@ -37,6 +76,15 @@ export function buildReviewerQueue(raw: MonitoredPrRaw[], githubLogin: string): 
       }
       return left.title.localeCompare(right.title, "pt-BR");
     });
+}
+
+export async function loadReviewerQueueFilter(): Promise<ReviewerQueueFilter> {
+  const config = await getAiReviewConfig();
+  const effective = resolveAiReviewSettings(config);
+  return {
+    authorLogins: effective.authorLogins,
+    repoPattern: effective.repoPattern
+  };
 }
 
 export type GetReviewerQueueDataOptions = {
@@ -56,8 +104,11 @@ export async function getReviewerQueueData(
   }
 
   try {
-    const { prs: raw, githubLogin } = await collector(repos);
-    const data = buildReviewerQueue(raw, githubLogin);
+    const [{ prs: raw, githubLogin }, filter] = await Promise.all([
+      collector(repos),
+      loadReviewerQueueFilter()
+    ]);
+    const data = buildReviewerQueue(raw, githubLogin, filter);
 
     try {
       await saveGithubLogin(githubLogin);

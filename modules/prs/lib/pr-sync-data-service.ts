@@ -8,7 +8,10 @@ import type {
 } from "@/modules/prs/lib/domain";
 import { collectOpenPrsFromRepos, GhCommandError, GhUnauthenticatedError } from "@/modules/prs/lib/gh-client";
 import { aggregateReviewerStatus } from "@/modules/prs/lib/reviewer-aggregation";
-import { buildReviewerQueue } from "@/modules/prs/lib/reviewer-queue-service";
+import {
+  buildReviewerQueue,
+  loadReviewerQueueFilter
+} from "@/modules/prs/lib/reviewer-queue-service";
 import {
   getMonitoredRepositorySlugsForSync,
   noMonitoredRepositoriesMessage
@@ -47,12 +50,15 @@ export async function getPrSyncData(
   }
 
   try {
-    const { prs: raw, githubLogin } = await collector(repos);
+    const [{ prs: raw, githubLogin }, filter] = await Promise.all([
+      collector(repos),
+      loadReviewerQueueFilter()
+    ]);
     const monitor = raw
       .filter((pr) => pr.authorLogin === githubLogin)
       .map(aggregateReviewerStatus)
       .sort((a, b) => Number(Boolean(b.readyToMerge)) - Number(Boolean(a.readyToMerge)));
-    const reviewerQueue = buildReviewerQueue(raw, githubLogin);
+    const reviewerQueue = buildReviewerQueue(raw, githubLogin, filter);
     const reviewContext: PrReviewContextRecord[] = raw.map((pr) => ({
       id: pr.id,
       number: pr.number,

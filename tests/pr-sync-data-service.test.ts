@@ -1,14 +1,28 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { getPrSyncData, toMonitorApiResponse } from "@/modules/prs/lib/pr-sync-data-service";
 import { GhCommandError, GhUnauthenticatedError } from "@/modules/prs/lib/gh-client";
 
 const saveGithubLogin = vi.fn().mockResolvedValue(undefined);
+const getAiReviewConfig = vi.fn();
 
 vi.mock("@/modules/app/lib/github-login-repository", () => ({
   saveGithubLogin: (...args: unknown[]) => saveGithubLogin(...args)
 }));
 
+vi.mock("@/modules/pr-ai-review/lib/repository", () => ({
+  getAiReviewConfig: (...args: unknown[]) => getAiReviewConfig(...args)
+}));
+
 describe("getPrSyncData", () => {
+  beforeEach(() => {
+    getAiReviewConfig.mockResolvedValue({
+      authorLogins: [],
+      repoPattern: "",
+      cwd: null,
+      defaults: { authorLogins: [], repoPattern: "", cwd: null }
+    });
+  });
+
   it("persiste githubLogin no banco apos sync com sucesso", async () => {
     const collector = vi.fn().mockResolvedValue({
       githubLogin: "rigon",
@@ -16,6 +30,49 @@ describe("getPrSyncData", () => {
     });
     await getPrSyncData(collector, { repositories: ["acme/a"] });
     expect(saveGithubLogin).toHaveBeenCalledWith("rigon");
+  });
+
+  it("passes effective AI review author and repo filter to buildReviewerQueue", async () => {
+    getAiReviewConfig.mockResolvedValue({
+      authorLogins: ["felipegmotta"],
+      repoPattern: "jusfy-lawsuit",
+      cwd: null,
+      defaults: { authorLogins: [], repoPattern: "", cwd: null }
+    });
+    const collector = vi.fn().mockResolvedValue({
+      githubLogin: "emanueljusfy",
+      prs: [
+        {
+          id: "PR_611",
+          number: 611,
+          title: "lawsuit marked author",
+          url: "https://github.com/jusfy/jusfy-lawsuit/pull/611",
+          repository: "jusfy/jusfy-lawsuit",
+          createdAt: "2026-05-28T10:00:00Z",
+          authorLogin: "felipegmotta",
+          requestedReviewers: [],
+          reviews: []
+        },
+        {
+          id: "PR_1",
+          number: 1,
+          title: "personal only outside filter",
+          url: "https://github.com/jusfy/justracker-proxy-v3/pull/1",
+          repository: "jusfy/justracker-proxy-v3",
+          createdAt: "2026-05-28T10:00:00Z",
+          authorLogin: "alguem",
+          requestedReviewers: ["emanueljusfy"],
+          reviews: []
+        }
+      ]
+    });
+
+    const syncResult = await getPrSyncData(collector, {
+      repositories: ["jusfy/jusfy-lawsuit", "jusfy/justracker-proxy-v3"]
+    });
+    expect(syncResult.status).toBe("ok");
+    if (syncResult.status !== "ok") return;
+    expect(syncResult.reviewerQueue.map((pr) => pr.id)).toEqual(["PR_611"]);
   });
 
   it("retorna erro quando repositorios nao estao configurados", async () => {
