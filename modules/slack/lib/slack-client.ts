@@ -5,6 +5,7 @@ import {
   slackPostMessageResponseSchema,
   type SlackPostMessageResponse
 } from "@/modules/slack/lib/slack-api-validation";
+import { buildSlackMessageBlocks, type SlackLinkButton } from "@/modules/slack/lib/slack-message-blocks";
 
 const SLACK_API_BASE = "https://slack.com/api";
 
@@ -77,10 +78,17 @@ export async function postSlackMessage(input: {
   /** Evita cards de preview (Jira, GitHub, etc.) no Slack. Padrão: false. */
   unfurlLinks?: boolean;
   unfurlMedia?: boolean;
+  /**
+   * Sends `text` in a Block Kit `markdown` block, so standard Markdown (tables,
+   * `[label](url)` links, `**bold**`) renders. `text` stays as the notification fallback.
+   */
+  markdown?: boolean;
+  /** Link buttons in an `actions` block under the text (see `buildSlackMessageBlocks`). */
+  buttons?: SlackLinkButton[];
 }): Promise<SlackPostMessageResponse> {
   const token = getSlackBotTokenOrThrow();
 
-  const body: Record<string, string | boolean> = {
+  const body: Record<string, unknown> = {
     channel: input.channel,
     text: input.text,
     unfurl_links: input.unfurlLinks ?? false,
@@ -91,6 +99,16 @@ export async function postSlackMessage(input: {
   }
   if (input.threadTs) {
     body.thread_ts = input.threadTs;
+    /** Never broadcast thread replies to the channel. */
+    body.reply_broadcast = false;
+  }
+  const blocks = buildSlackMessageBlocks({
+    text: input.text,
+    markdown: input.markdown,
+    buttons: input.buttons
+  });
+  if (blocks) {
+    body.blocks = blocks;
   }
 
   const response = await fetch(`${SLACK_API_BASE}/chat.postMessage`, {

@@ -106,6 +106,29 @@ describe("sendPrivateSlackMessage", () => {
       );
     }));
 
+  it("passes markdown to postSlackMessage", () =>
+    withAiReviewTestDb(async () => {
+      process.env.SLACK_OWNER_USER_ID = "U093ERW57E0";
+      const { sendPrivateSlackMessage } = await import("@/modules/slack/lib/slack-private-message-service");
+
+      await sendPrivateSlackMessage({ text: "| a |", markdown: true });
+
+      expect(postSlackMessage).toHaveBeenCalledWith(
+        expect.objectContaining({ text: "| a |", markdown: true, unfurlLinks: false, unfurlMedia: false })
+      );
+    }));
+
+  it("passes buttons to postSlackMessage", () =>
+    withAiReviewTestDb(async () => {
+      process.env.SLACK_OWNER_USER_ID = "U093ERW57E0";
+      const { sendPrivateSlackMessage } = await import("@/modules/slack/lib/slack-private-message-service");
+      const buttons = [{ text: "Decidir", url: "http://localhost:3847/prs/decisoes?repo=r&pr=1&ids=D1" }];
+
+      await sendPrivateSlackMessage({ text: "decisões", buttons });
+
+      expect(postSlackMessage).toHaveBeenCalledWith(expect.objectContaining({ text: "decisões", buttons }));
+    }));
+
   it("skips Slack when dedupeKey already stored", () =>
     withAiReviewTestDb(async () => {
       process.env.SLACK_OWNER_USER_ID = "U093ERW57E0";

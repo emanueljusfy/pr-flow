@@ -4,6 +4,57 @@ export const ptBR = {
   helpHint: {
     ariaLabel: "Mais informações"
   },
+  prDecisions: {
+    title: "Decisões do PR",
+    description:
+      "Monte e poste no PR o comentário que a rotina cuidar-prs lê: uma linha por comando (aceito, recuso ou Dn: texto).",
+    prLink: (label: string) => `Abrir ${label} no GitHub`,
+    stateMissing: "Arquivo de estado do cuidar-prs não encontrado; mostrando só os IDs.",
+    stateInvalid: "Arquivo de estado do cuidar-prs em formato inesperado; mostrando só os IDs.",
+    itemMissing: "Sem texto desta decisão no estado do cuidar-prs.",
+    proposal: "Proposta",
+    thread: "Ver thread",
+    actionsAriaLabel: (id: string) => `Decisão ${id}`,
+    accept: "Aceitar",
+    reject: "Recusar",
+    other: "Outra",
+    none: "Sem decisão",
+    acceptAll: "Aceitar tudo",
+    otherPlaceholder: "Decisão em uma linha",
+    otherAriaLabel: (id: string) => `Texto da decisão ${id}`,
+    previewTitle: "Comentário que vai sair",
+    previewEmpty: "Escolha ao menos uma decisão.",
+    otherTextMissing: (ids: string) => `Escreva o texto de ${ids}.`,
+    submit: "Comentar no PR",
+    submitting: "Comentando…",
+    posted: "Comentário postado no PR.",
+    commentLink: "Ver comentário",
+    postedNoLink: "Comentário postado (o gh não devolveu o link).",
+    invalidQuery: (message: string) => `Link inválido: ${message}`,
+    validation: {
+      repoInvalid: "Repositório inválido: use só letras, números, ponto, hífen e sublinhado.",
+      prInvalid: "Número do PR inválido.",
+      idInvalid: "ID de decisão inválido: use o formato D1, D2…",
+      idsMissing: "Informe ao menos um ID de decisão (ids=D1,D2).",
+      noDecisions: "Escolha ao menos uma decisão.",
+      duplicateId: (id: string) => `A decisão ${id} aparece mais de uma vez.`,
+      textRequired: "O texto da decisão é obrigatório em \"Outra\".",
+      textMultiline: "O texto da decisão precisa ficar numa linha só.",
+      textTooLong: (max: number) => `O texto da decisão passa de ${max} caracteres.`
+    },
+    errors: {
+      invalidBody: "Corpo da requisição inválido.",
+      forbiddenOrigin: "Requisição recusada: só a página do PR Flow pode postar decisões.",
+      noLogin: "O PR Flow ainda não sabe seu login do GitHub; abra /prs para sincronizar antes.",
+      notOpen: (label: string, state: string) => `O PR ${label} não está aberto (estado ${state}).`,
+      notAuthor: (label: string, author: string, login: string) =>
+        `O PR ${label} é de ${author}, não de ${login}; só dá para decidir em PR seu.`,
+      ghFailed: (label: string, detail: string) =>
+        detail ? `Falha no gh para ${label}: ${detail}` : `Falha no gh para ${label}.`,
+      unexpected: "Não foi possível comentar no PR.",
+      network: "Não foi possível falar com o PR Flow."
+    }
+  },
   briefing: {
     widgetTitle: "Briefing do dia",
     widgetHelp:

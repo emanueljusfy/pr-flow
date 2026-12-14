@@ -1,0 +1,144 @@
+import { z } from "zod";
+import { ptBR } from "@/modules/messages/pt-BR";
+
+const copy = ptBR.prDecisions.validation;
+
+/** Every decisions page and comment targets repos of this GitHub org. */
+export const PR_DECISIONS_OWNER = "jusfy";
+export const PR_DECISION_TEXT_MAX = 500;
+export const PR_DECISIONS_MAX = 50;
+
+const DECISION_ID_PATTERN = /^D\d+$/;
+
+export const prDecisionsRepoSchema = z
+  .string()
+  .trim()
+  .min(1, copy.repoInvalid)
+  .max(100, copy.repoInvalid)
+  .regex(/^[A-Za-z0-9._-]+$/, copy.repoInvalid)
+  .refine((repo) => !/^\.+$/.test(repo), copy.repoInvalid);
+
+export const prDecisionsPrNumberSchema = z.coerce
+  .number({ error: copy.prInvalid })
+  .int(copy.prInvalid)
+  .positive(copy.prInvalid)
+  .max(10_000_000, copy.prInvalid);
+
+export const prDecisionIdSchema = z.string().regex(DECISION_ID_PATTERN, copy.idInvalid);
+
+export const prDecisionActionSchema = z.enum(["accept", "reject", "other"]);
+
+export const prDecisionTextSchema = z
+  .string()
+  .refine((text) => !/[\r\n]/.test(text), copy.textMultiline)
+  .transform((text) => text.trim())
+  .pipe(
+    z
+      .string()
+      .min(1, copy.textRequired)
+      .max(PR_DECISION_TEXT_MAX, copy.textTooLong(PR_DECISION_TEXT_MAX))
+  );
+
+export const prDecisionSchema = z
+  .object({
+    id: prDecisionIdSchema,
+    action: prDecisionActionSchema,
+    text: z.string().optional()
+  })
+  .strict()
+  .transform((decision, ctx) => {
+    if (decision.action !== "other") {
+      return { id: decision.id, action: decision.action };
+    }
+    const text = prDecisionTextSchema.safeParse(decision.text ?? "");
+    if (!text.success) {
+      for (const issue of text.error.issues) {
+        ctx.addIssue({ code: "custom", message: issue.message, path: ["text"] });
+      }
+      return z.NEVER;
+    }
+    return { id: decision.id, action: decision.action, text: text.data };
+  });
+
+export const prDecisionsBodySchema = z
+  .object({
+    repo: prDecisionsRepoSchema,
+    pr: prDecisionsPrNumberSchema,
+    decisions: z.array(prDecisionSchema).min(1, copy.noDecisions).max(PR_DECISIONS_MAX)
+  })
+  .strict()
+  .superRefine((body, ctx) => {
+    const seen = new Set<string>();
+    for (const decision of body.decisions) {
+      if (seen.has(decision.id)) {
+        ctx.addIssue({ code: "custom", message: copy.duplicateId(decision.id), path: ["decisions"] });
+      }
+      seen.add(decision.id);
+    }
+  });
+
+export type PrDecision = z.infer<typeof prDecisionSchema>;
+export type PrDecisionAction = z.infer<typeof prDecisionActionSchema>;
+export type PrDecisionsBody = z.infer<typeof prDecisionsBodySchema>;
+
+/** `?ids=D1,d2, D3` → unique uppercase IDs in the given order. */
+const prDecisionIdsParamSchema = z
+  .string()
+  .transform((raw) => [
+    ...new Set(
+      raw
+        .split(",")
+        .map((id) => id.trim().toUpperCase())
+        .filter(Boolean)
+    )
+  ])
+  .pipe(z.array(prDecisionIdSchema).min(1, copy.idsMissing).max(PR_DECISIONS_MAX));
+
+export const prDecisionsPageQuerySchema = z.object({
+  repo: prDecisionsRepoSchema,
+  pr: prDecisionsPrNumberSchema,
+  ids: prDecisionIdsParamSchema
+});
+
+export type PrDecisionsPageQuery = z.infer<typeof prDecisionsPageQuerySchema>;
+
+/** Item of `prs["<repo>#<n>"].decisoes.itens[]` in the cuidar-prs state file. */
+export const cuidarPrsDecisionItemSchema = z.object({
+  id: z.string().trim().toUpperCase().pipe(prDecisionIdSchema),
+  o_que: z.string().optional(),
+  proposta: z.string().optional(),
+  link: z.string().optional()
+});
+
+export type CuidarPrsDecisionItem = z.infer<typeof cuidarPrsDecisionItemSchema>;
+
+/** Loose shape of the cuidar-prs state file; items are validated one by one. */
+export const cuidarPrsStateSchema = z.object({
+  prs: z.record(
+    z.string(),
+    z
+      .object({
+        decisoes: z
+          .object({ itens: z.array(z.unknown()).catch([]) })
+          .nullish()
+          .catch(null)
+      })
+      .catch({})
+  )
+});
+
+export function isHttpUrl(value: string | undefined): value is string {
+  if (!value) {
+    return false;
+  }
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+export function buildPrDecisionsPrUrl(repo: string, pr: number): string {
+  return `https://github.com/${PR_DECISIONS_OWNER}/${repo}/pull/${pr}`;
+}

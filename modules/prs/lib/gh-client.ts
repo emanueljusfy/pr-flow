@@ -5,6 +5,7 @@ import { mapPullRequestHistory } from "@/modules/prs/lib/core/pr-history-map";
 import { ghLogger } from "@/modules/prs/lib/gh-logger";
 import { pullRequestFilesResponseSchema } from "@/modules/prs/lib/pr-files-validation";
 import { pullRequestMergeStateResponseSchema } from "@/modules/prs/lib/pr-merge-state-validation";
+import { pullRequestOverviewResponseSchema } from "@/modules/prs/lib/pr-overview-validation";
 import { prHistoryGraphqlResponseSchema } from "@/modules/prs/lib/pr-history-validation";
 
 const execFileAsync = promisify(execFile);
@@ -358,10 +359,11 @@ export async function collectOpenAuthorPrs(
   };
 }
 
+/** Posts a PR comment. Returns the comment URL `gh pr comment` prints, or null if it printed none. */
 export async function commentOnPullRequest(
   input: { repository: string; number: number; body: string },
   run: CommandRunner = defaultRunner
-): Promise<void> {
+): Promise<string | null> {
   const output = await run([
     "pr",
     "comment",
@@ -380,6 +382,9 @@ export async function commentOnPullRequest(
     }
     throw new GhCommandError(output.stderr || "Falha ao comentar na pull request");
   }
+
+  const commentUrl = output.stdout.match(/https:\/\/\S+#issuecomment-\d+/);
+  return commentUrl ? commentUrl[0] : null;
 }
 
 const historyQuery = `
@@ -542,6 +547,53 @@ export async function getPullRequestState(
     throw new GhCommandError(`Estado inesperado da pull request: ${String(state)}`);
   }
   return state;
+}
+
+export type PullRequestOverview = {
+  state: PullRequestState;
+  authorLogin: string | null;
+  url: string;
+};
+
+/** State, author and URL of one PR (`gh pr view --json state,author,url`). */
+export async function getPullRequestOverview(
+  input: { repository: string; number: number },
+  run: CommandRunner = defaultRunner
+): Promise<PullRequestOverview> {
+  const output = await run([
+    "pr",
+    "view",
+    String(input.number),
+    "--repo",
+    input.repository,
+    "--json",
+    "state,author,url"
+  ]);
+
+  if (output.exitCode !== 0) {
+    if (isGhUnauthenticated(output.stderr)) {
+      throw new GhUnauthenticatedError(
+        "GitHub CLI sem autenticacao. Defina GH_TOKEN no .env ou execute `gh auth login`."
+      );
+    }
+    throw new GhCommandError(output.stderr || "Falha ao consultar a pull request");
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(output.stdout);
+  } catch {
+    throw new GhCommandError("Resposta inválida do gh pr view.");
+  }
+  const parsed = pullRequestOverviewResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new GhCommandError("Resposta inválida do gh pr view.");
+  }
+  return {
+    state: parsed.data.state,
+    authorLogin: parsed.data.author?.login ?? null,
+    url: parsed.data.url
+  };
 }
 
 export type PullRequestReviewRecord = {

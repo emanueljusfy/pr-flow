@@ -84,7 +84,7 @@ describe("send_private_message MCP tool", () => {
     const tool = tools.find((entry) => entry.name === "send_private_message");
     expect(tool).toBeDefined();
     const props = tool!.inputSchema.properties ?? {};
-    expect(Object.keys(props).sort()).toEqual(["dedupeKey", "text", "threadTs"].sort());
+    expect(Object.keys(props).sort()).toEqual(["buttons", "dedupeKey", "markdown", "text", "threadTs"].sort());
     expect(props).not.toHaveProperty("user");
     expect(props).not.toHaveProperty("userId");
     expect(props).not.toHaveProperty("channel");
@@ -126,6 +126,72 @@ describe("send_private_message MCP tool", () => {
     }
   });
 
+  it("passes markdown through to the service", async () => {
+    const client = await connectClient();
+    const cases: Array<{ args: Record<string, unknown>; expected: boolean | undefined }> = [
+      { args: { text: "| a |\n|---|\n| 1 |", markdown: true }, expected: true },
+      { args: { text: "plain", markdown: false }, expected: false },
+      { args: { text: "plain" }, expected: undefined }
+    ];
+    for (const testCase of cases) {
+      sendPrivateSlackMessage.mockClear();
+      const result = await client.callTool({ name: "send_private_message", arguments: testCase.args });
+      expect(result.isError, JSON.stringify(testCase.args)).toBeFalsy();
+      expect(sendPrivateSlackMessage.mock.calls[0]![0].markdown, JSON.stringify(testCase.args)).toBe(
+        testCase.expected
+      );
+    }
+  });
+
+  it("passes buttons through to the service", async () => {
+    const client = await connectClient();
+    const buttons = [
+      { text: "Decidir jusfy-lawsuit#555", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit&pr=555&ids=D1,D2" },
+      { text: "Abrir PR", url: "https://github.com/jusfy/jusfy-lawsuit/pull/555" }
+    ];
+    const cases: Array<{ args: Record<string, unknown>; expected: unknown }> = [
+      { args: { text: "decisões", buttons }, expected: buttons },
+      { args: { text: "decisões", markdown: true, buttons: [] }, expected: [] },
+      { args: { text: "decisões" }, expected: undefined }
+    ];
+    for (const testCase of cases) {
+      sendPrivateSlackMessage.mockClear();
+      const result = await client.callTool({ name: "send_private_message", arguments: testCase.args });
+      expect(result.isError, JSON.stringify(testCase.args)).toBeFalsy();
+      expect(sendPrivateSlackMessage.mock.calls[0]![0].buttons, JSON.stringify(testCase.args)).toEqual(
+        testCase.expected
+      );
+    }
+  });
+
+  it("rejects invalid buttons without calling the service", async () => {
+    const client = await connectClient();
+    const ok = { text: "Abrir", url: "https://example.com" };
+    const cases: Array<{ label: string; buttons: unknown }> = [
+      { label: "empty text", buttons: [{ text: "", url: "https://example.com" }] },
+      { label: "text over 75", buttons: [{ text: "x".repeat(76), url: "https://example.com" }] },
+      { label: "non-http url", buttons: [{ text: "x", url: "javascript:alert(1)" }] },
+      { label: "url over 3000", buttons: [{ text: "x", url: `https://example.com/${"a".repeat(3000)}` }] },
+      { label: "more than 25", buttons: Array.from({ length: 26 }, () => ok) },
+      { label: "missing url", buttons: [{ text: "x" }] }
+    ];
+    for (const testCase of cases) {
+      sendPrivateSlackMessage.mockClear();
+      let isError = false;
+      try {
+        const result = await client.callTool({
+          name: "send_private_message",
+          arguments: { text: "hi", buttons: testCase.buttons }
+        });
+        isError = Boolean(result.isError);
+      } catch {
+        isError = true;
+      }
+      expect(isError, testCase.label).toBe(true);
+      expect(sendPrivateSlackMessage, testCase.label).not.toHaveBeenCalled();
+    }
+  });
+
   it("surfaces owner config error as tool error", async () => {
     sendPrivateSlackMessage.mockRejectedValue(
       new SlackConfigError("Configure SLACK_OWNER_USER_ID no .env ou faça login no GitHub.")
@@ -160,9 +226,10 @@ describe("send_private_message MCP tool", () => {
     const { tools } = await client.listTools();
     const tool = tools.find((entry) => entry.name === "send_private_message");
     expect(tool?.description).toBe(SEND_PRIVATE_MESSAGE_DESCRIPTION);
-    expect(tool?.description).toBe(
-      "Sends a private Slack DM to the PR Flow owner only. Use for personal notices (pending decisions, routine summaries); never visible to the team."
+    expect(tool?.description).toMatch(
+      /^Sends a private Slack DM to the PR Flow owner only\. Use for personal notices \(pending decisions, routine summaries\); never visible to the team\./
     );
+    expect(tool?.description).toContain("/prs/decisoes?repo=<repo>&pr=<number>&ids=D1,D2");
 
     expect(PR_FLOW_MCP_INSTRUCTIONS).toContain("send_private_message");
     expect(PR_FLOW_MCP_INSTRUCTIONS).toMatch(/does not need confirmation before sending/);

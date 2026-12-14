@@ -6,6 +6,7 @@ import {
   postSlackMessage
 } from "@/modules/slack/lib/slack-client";
 import { SlackConfigError, getSlackOwnerUserIdFromEnv } from "@/modules/slack/lib/slack-config";
+import type { SlackLinkButton } from "@/modules/slack/lib/slack-message-blocks";
 import { resolveGithubLoginToSlackUserId } from "@/modules/slack/lib/slack-github-user-resolve";
 import {
   findSlackPrivateMessageDedupe,
@@ -18,6 +19,8 @@ export type SendPrivateSlackMessageInput = {
   text: string;
   threadTs?: string;
   dedupeKey?: string;
+  markdown?: boolean;
+  buttons?: SlackLinkButton[];
 };
 
 export type SendPrivateSlackMessageResult = {
@@ -73,6 +76,8 @@ export async function sendPrivateSlackMessage(
     channel,
     text: input.text,
     threadTs: input.threadTs,
+    markdown: input.markdown,
+    buttons: input.buttons,
     ...PRIVATE_MESSAGE_SLACK_OPTS
   });
 
