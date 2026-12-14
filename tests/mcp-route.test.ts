@@ -113,7 +113,10 @@ describe("/api/mcp", () => {
         "cancel_pr_review_reminder",
         "send_review_reminder_digest",
         "find_pr_in_slack",
-        "send_private_message"
+        "send_private_message",
+        "read_slack_channel",
+        "reply_in_slack_thread",
+        "add_slack_reaction"
       ])
     );
     expect(tools.map((tool) => tool.name)).not.toContain("start_local_review");

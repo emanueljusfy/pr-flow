@@ -2,6 +2,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerArtifactTools } from "@/modules/mcp/lib/tools/artifact-tools";
 import { registerPrTools } from "@/modules/mcp/lib/tools/pr-tools";
 import { registerPrivateMessageTools } from "@/modules/mcp/lib/tools/private-message-tools";
+import { registerSlackThreadTools } from "@/modules/mcp/lib/tools/slack-thread-tools";
 import { registerWhiteboardTools } from "@/modules/mcp/lib/tools/whiteboard-tools";
 
 export const PR_FLOW_MCP_SERVER_NAME = "pr-flow";
@@ -14,6 +15,7 @@ export const PR_FLOW_MCP_INSTRUCTIONS = [
   "To remind reviewers of several PRs, prefer one send_review_reminder_digest over many send_pr_review_reminder calls.",
   "reviewers.dismissed lists people whose approval was dismissed (e.g. by a new push); they are also in reviewers.pending.",
   "To check whether a PR was already posted in the Slack channel (even by hand), use find_pr_in_slack.",
+  "read_slack_channel, reply_in_slack_thread and add_slack_reaction only work on channels listed in SLACK_THREAD_TOOL_CHANNELS (default C0CCCPC3ALV / #squad-gdc-pr) and post as the PR Flow bot.",
   "The *_whiteboard_* tools edit the user's tldraw board (PR Flow /whiteboard), stored on the server; an open tab shows changes live. Read list_whiteboard_pages / list_whiteboard_shapes before editing. Coordinates are relative to the shape's parent; y grows downward.",
   "delete_whiteboard_page and clear_whiteboard_page erase the user's drawings: confirm with the user before calling them.",
   "To link a whiteboard page inside an artifact, write Markdown `[Page name](/whiteboard?page=<id>)` using the `url` from list_whiteboard_pages (or create/duplicate). The artifacts UI shows that link as a card; opening it goes to that page.",
@@ -32,6 +34,7 @@ export function createPrFlowMcpServer(): McpServer {
 
   registerPrTools(server);
   registerPrivateMessageTools(server);
+  registerSlackThreadTools(server);
   registerWhiteboardTools(server);
   registerArtifactTools(server);
 

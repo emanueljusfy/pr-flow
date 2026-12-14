@@ -1,5 +1,8 @@
 export const SLACK_PR_CHANNEL_DEFAULT = "squad-jornada-pr";
 
+/** Default allowlist for MCP thread tools (`read_slack_channel`, `reply_in_slack_thread`, `add_slack_reaction`). */
+export const SLACK_THREAD_TOOL_CHANNELS_DEFAULT = "C0CCCPC3ALV";
+
 export function getSlackBotToken(): string | null {
   const token = process.env.SLACK_BOT_OAUTH_TOKEN?.trim();
   return token ? token : null;
@@ -8,6 +11,20 @@ export function getSlackBotToken(): string | null {
 export function getSlackPrChannel(): string {
   const fromEnv = process.env.SLACK_PR_CHANNEL?.trim();
   return fromEnv || SLACK_PR_CHANNEL_DEFAULT;
+}
+
+/**
+ * Channel IDs allowed for the Slack thread MCP tools.
+ * From `SLACK_THREAD_TOOL_CHANNELS` (comma-separated); default is `#squad-gdc-pr`.
+ */
+export function getSlackThreadToolAllowedChannels(): string[] {
+  const raw = process.env.SLACK_THREAD_TOOL_CHANNELS?.trim();
+  const source = raw && raw.length > 0 ? raw : SLACK_THREAD_TOOL_CHANNELS_DEFAULT;
+  return [...new Set(source.split(",").map((id) => id.trim()).filter(Boolean))];
+}
+
+export function isSlackThreadToolChannelAllowed(channelId: string): boolean {
+  return getSlackThreadToolAllowedChannels().includes(channelId.trim());
 }
 
 export function isSlackConfigured(): boolean {

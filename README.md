@@ -230,9 +230,10 @@ Fuso padrão: `America/Sao_Paulo` (`SUMMARY_CRON_TZ`).
 | `PR_REVIEW_REMINDER_MESSAGE` | Não | Texto do lembrete na thread do Slack (sino em `/prs`). Use `{reviewers}` para os pendentes |
 | `PR_AI_REVIEW_AUTHORS` / `PR_AI_REVIEW_REPO_PATTERN` / `PR_AI_REVIEW_CWD` | Não | Padrões do Revisor IA (autores separados por vírgula, glob de repo, diretório absoluto). Mostrados como placeholder; valor editado na tela tem prioridade |
 | `SLACK_JUSTRACKER_USERGROUP_ID` | Não | ID do user group `@justracker` se a mensagem custom ainda marcar o time |
-| `SLACK_BOT_OAUTH_TOKEN` | Não | Bot com escopos `chat:write` e `im:write` (DM via `send_private_message`; reinstale o app se faltar `im:write`); `find_pr_in_slack` também precisa de `channels:read` e `channels:history` (`groups:*` se o canal for privado); a reação :rocket: em PR mergeada precisa de `reactions:write` |
+| `SLACK_BOT_OAUTH_TOKEN` | Não | Bot com escopos `chat:write` e `im:write` (DM via `send_private_message`; reinstale o app se faltar `im:write`); `find_pr_in_slack` também precisa de `channels:read` e `channels:history` (`groups:*` se o canal for privado); a reação :rocket: em PR mergeada precisa de `reactions:write`; `read_slack_channel` / `reply_in_slack_thread` / `add_slack_reaction` usam `channels:history`, `chat:write` e `reactions:write` |
 | `SLACK_PR_CHANNEL` | Não | Padrão `squad-jornada-pr` |
 | `SLACK_OWNER_USER_ID` | Não | ID Slack do dono (ex. `U093ERW57E0`) para `send_private_message`; se ausente, resolve pelo login GitHub |
+| `SLACK_THREAD_TOOL_CHANNELS` | Não | IDs de canal (vírgula) permitidos para `read_slack_channel`, `reply_in_slack_thread` e `add_slack_reaction`. Padrão `C0CCCPC3ALV` (`#squad-gdc-pr`) |
 | `GOOGLE_CALENDAR_ICAL_URL` | Não | Feed iCal secreto (não commitar) |
 | `PORT` | Não | Padrão **3847** |
 | `PR_FLOW_MCP_TOKEN` | Não | Se definido, `/api/mcp` exige `Authorization: Bearer <token>` |
@@ -257,6 +258,9 @@ O app expõe um servidor MCP (Streamable HTTP, stateless) em `/api/mcp`, com as 
 | `find_pr_in_slack` | Procura o link da PR no histórico do canal, inclusive posts feitos à mão; `recordAsShare` adota a thread para os lembretes |
 | `cancel_pr_review_reminder` | Cancela o lembrete recorrente |
 | `send_private_message` | DM só para o dono do PR Flow (avisos pessoais); não precisa confirmar antes de enviar |
+| `read_slack_channel` | Lê mensagens (e threads) de um canal permitido (`SLACK_THREAD_TOOL_CHANNELS`) |
+| `reply_in_slack_thread` | Responde numa thread do canal permitido (sem broadcast; como o bot) |
+| `add_slack_reaction` | Reage a uma mensagem no canal permitido (ex. 🚀); já existente não é erro |
 
 Registrar no Claude Code (com o app rodando):
 
