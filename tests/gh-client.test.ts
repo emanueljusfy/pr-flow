@@ -1,6 +1,7 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   collectOpenAuthorPrs,
+  collectOpenPrsFromRepos,
   GhCommandError,
   GhUnauthenticatedError,
   defaultRunner,
@@ -12,43 +13,55 @@ import {
 import { GhLogger } from "@/modules/prs/lib/gh-logger";
 import * as ghClientModule from "@/modules/prs/lib/gh-client";
 
+function graphqlOpenPrsPage(nodes: unknown[], pageInfo: { hasNextPage: boolean; endCursor: string | null }) {
+  return {
+    stdout: JSON.stringify({
+      data: {
+        repository: {
+          pullRequests: { pageInfo, nodes }
+        }
+      }
+    }),
+    stderr: "",
+    exitCode: 0
+  };
+}
+
 describe("collectOpenAuthorPrs", () => {
   it("consulta prs abertas do autor e normaliza retorno", async () => {
     const run = vi
       .fn()
       .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
       .mockResolvedValueOnce({ stdout: "rigon", stderr: "", exitCode: 0 })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          data: {
-            repository: {
-              pullRequests: {
-                nodes: [
-                  {
-                    id: "PR_1",
-                    number: 10,
-                    title: "feat: monitor",
-                    url: "https://github.com/acme/a/pull/10",
-                    createdAt: "2026-05-20T08:00:00Z",
-                    mergeStateStatus: "CLEAN",
-                    mergeable: "CONFLICTING",
-                    author: { login: "rigon" },
-                    reviewThreads: { nodes: [{ isResolved: false }] },
-                    reviewRequests: { nodes: [{ requestedReviewer: { login: "ana" } }] },
-                    reviews: { nodes: [{ author: { login: "ana" }, state: "APPROVED", submittedAt: "2026-05-28T10:00:00Z" }] }
-                  }
-                ]
+      .mockResolvedValueOnce(
+        graphqlOpenPrsPage(
+          [
+            {
+              id: "PR_1",
+              number: 10,
+              title: "feat: monitor",
+              url: "https://github.com/acme/a/pull/10",
+              createdAt: "2026-05-20T08:00:00Z",
+              mergeStateStatus: "CLEAN",
+              mergeable: "CONFLICTING",
+              author: { login: "rigon" },
+              reviewThreads: { nodes: [{ isResolved: false }] },
+              reviewRequests: { nodes: [{ requestedReviewer: { login: "ana" } }] },
+              reviews: {
+                nodes: [{ author: { login: "ana" }, state: "APPROVED", submittedAt: "2026-05-28T10:00:00Z" }]
               }
             }
-          }
-        }),
-        stderr: "",
-        exitCode: 0
-      });
+          ],
+          { hasNextPage: false, endCursor: null }
+        )
+      );
 
     const result = await collectOpenAuthorPrs(["acme/a"], run);
 
     expect(run).toHaveBeenCalledTimes(3);
+    expect(run.mock.calls[2]?.[0]).toEqual(
+      expect.arrayContaining(["-F", "after=null"])
+    );
     expect(result.githubLogin).toBe("rigon");
     expect(result.prs).toHaveLength(1);
     expect(result.prs[0].repository).toBe("acme/a");
@@ -76,24 +89,58 @@ describe("collectOpenAuthorPrs", () => {
       .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
       .mockResolvedValueOnce({ stdout: "", stderr: "unexpected end of JSON input", exitCode: 1 })
       .mockResolvedValueOnce({ stdout: JSON.stringify({ login: "rigon" }), stderr: "", exitCode: 0 })
-      .mockResolvedValueOnce({
-        stdout: JSON.stringify({
-          data: {
-            repository: {
-              pullRequests: {
-                nodes: []
-              }
-            }
-          }
-        }),
-        stderr: "",
-        exitCode: 0
-      });
+      .mockResolvedValueOnce(graphqlOpenPrsPage([], { hasNextPage: false, endCursor: null }));
 
     const result = await collectOpenAuthorPrs(["acme/a"], run);
     expect(result.prs).toEqual([]);
     expect(result.githubLogin).toBe("rigon");
     expect(run).toHaveBeenNthCalledWith(3, ["api", "user"]);
+  });
+});
+
+describe("collectOpenPrsFromRepos pagination", () => {
+  it("follows GraphQL pageInfo until all open PRs are collected", async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
+      .mockResolvedValueOnce({ stdout: "emanueljusfy", stderr: "", exitCode: 0 })
+      .mockResolvedValueOnce(
+        graphqlOpenPrsPage(
+          [
+            {
+              id: "PR_new",
+              number: 611,
+              title: "newer",
+              url: "https://github.com/jusfy/jusfy-lawsuit/pull/611",
+              author: { login: "renato-jusfy" },
+              reviewRequests: { nodes: [] },
+              reviews: { nodes: [] }
+            }
+          ],
+          { hasNextPage: true, endCursor: "cursor-page-1" }
+        )
+      )
+      .mockResolvedValueOnce(
+        graphqlOpenPrsPage(
+          [
+            {
+              id: "PR_507",
+              number: 507,
+              title: "older leo",
+              url: "https://github.com/jusfy/jusfy-lawsuit/pull/507",
+              author: { login: "leocaldeirajusfy" },
+              reviewRequests: { nodes: [{ requestedReviewer: { login: "emanueljusfy" } }] },
+              reviews: { nodes: [] }
+            }
+          ],
+          { hasNextPage: false, endCursor: null }
+        )
+      );
+
+    const result = await collectOpenPrsFromRepos(["jusfy/jusfy-lawsuit"], run);
+    expect(result.prs.map((pr) => pr.number)).toEqual([611, 507]);
+    expect(run.mock.calls[2]?.[0]).toEqual(expect.arrayContaining(["-F", "after=null"]));
+    expect(run.mock.calls[3]?.[0]).toEqual(expect.arrayContaining(["-F", "after=cursor-page-1"]));
   });
 });
 

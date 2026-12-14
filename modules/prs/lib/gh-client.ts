@@ -24,10 +24,18 @@ export class GhUnauthenticatedError extends Error {}
 
 export class GhCommandError extends Error {}
 
+/** Open PRs per GraphQL page (API max 100). Older PRs need pagination beyond the first page. */
+const OPEN_PRS_PAGE_SIZE = 100;
+const OPEN_PRS_MAX_PAGES = 20;
+
 const query = `
-query($owner: String!, $name: String!) {
+query($owner: String!, $name: String!, $after: String) {
   repository(owner: $owner, name: $name) {
-    pullRequests(first: 50, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}, headRefName: null) {
+    pullRequests(first: ${OPEN_PRS_PAGE_SIZE}, states: OPEN, orderBy: {field: CREATED_AT, direction: DESC}, headRefName: null, after: $after) {
+      pageInfo {
+        hasNextPage
+        endCursor
+      }
       nodes {
         id
         number
@@ -71,6 +79,24 @@ query($owner: String!, $name: String!) {
   }
 }
 `;
+
+type GraphqlPrNode = {
+  id: string;
+  number: number;
+  title: string;
+  url: string;
+  createdAt?: string;
+  baseRefName?: string;
+  headRefName?: string;
+  headRefOid?: string;
+  isDraft?: boolean;
+  mergeStateStatus?: string;
+  mergeable?: string;
+  author?: { login?: string };
+  reviewThreads?: { nodes?: Array<{ isResolved?: boolean }> };
+  reviewRequests?: { nodes?: Array<{ requestedReviewer?: { login?: string } }> };
+  reviews?: { nodes?: Array<{ state?: string; submittedAt?: string; author?: { login?: string } }> };
+};
 
 async function defaultRunner(args: string[]): Promise<CommandOutput> {
   const startTime = Date.now();
@@ -165,25 +191,7 @@ export interface CollectOpenPrsResult {
 
 export type CollectOpenAuthorPrsResult = CollectOpenPrsResult;
 
-function mapGraphqlPrNode(
-  pr: {
-    id: string;
-    number: number;
-    title: string;
-    url: string;
-    createdAt?: string;
-    baseRefName?: string;
-    headRefName?: string;
-    headRefOid?: string;
-    isDraft?: boolean;
-    mergeable?: string;
-    author?: { login?: string };
-    reviewThreads?: { nodes?: Array<{ isResolved?: boolean }> };
-    reviewRequests?: { nodes?: Array<{ requestedReviewer?: { login?: string } }> };
-    reviews?: { nodes?: Array<{ state?: string; submittedAt?: string; author?: { login?: string } }> };
-  },
-  repo: string
-): MonitoredPrRaw {
+function mapGraphqlPrNode(pr: GraphqlPrNode, repo: string): MonitoredPrRaw {
   const requestedReviewers =
     pr.reviewRequests?.nodes
       ?.map((node) => node.requestedReviewer?.login)
@@ -232,15 +240,30 @@ export async function collectOpenPrsFromRepos(
 
   const githubLogin = await getAuthenticatedLogin(run);
 
-  const fetchRepoPrs = async (repo: string): Promise<MonitoredPrRaw[]> => {
+  const fetchRepoPrsPage = async (repo: string, after: string | null): Promise<{
+    nodes: GraphqlPrNode[];
+    hasNextPage: boolean;
+    endCursor: string | null;
+  }> => {
     const { owner, name } = parseRepo(repo);
-    const output = await run(["api", "graphql", "-f", `query=${query}`, "-F", `owner=${owner}`, "-F", `name=${name}`]);
+    const output = await run([
+      "api",
+      "graphql",
+      "-f",
+      `query=${query}`,
+      "-F",
+      `owner=${owner}`,
+      "-F",
+      `name=${name}`,
+      "-F",
+      `after=${after ?? "null"}`
+    ]);
 
     if (output.exitCode !== 0) {
       if (isGhUnauthenticated(output.stderr)) {
         throw new GhUnauthenticatedError(
-      "GitHub CLI sem autenticacao. Defina GH_TOKEN no .env ou execute `gh auth login`."
-    );
+          "GitHub CLI sem autenticacao. Defina GH_TOKEN no .env ou execute `gh auth login`."
+        );
       }
       throw new GhCommandError(output.stderr || "Falha ao consultar GitHub GraphQL");
     }
@@ -254,7 +277,9 @@ export async function collectOpenPrsFromRepos(
       payload = JSON.parse(output.stdout) as { data?: unknown; errors?: unknown };
     } catch (error) {
       const parseError = error instanceof Error ? error.message : String(error);
-      throw new GhCommandError(`Falha ao parsear resposta GraphQL para ${repo}: ${parseError}. Resposta: ${output.stdout.substring(0, 200)}`);
+      throw new GhCommandError(
+        `Falha ao parsear resposta GraphQL para ${repo}: ${parseError}. Resposta: ${output.stdout.substring(0, 200)}`
+      );
     }
 
     if (payload.errors && Array.isArray(payload.errors) && payload.errors.length > 0) {
@@ -265,29 +290,34 @@ export async function collectOpenPrsFromRepos(
     const data = payload.data as {
       repository?: {
         pullRequests?: {
-          nodes?: Array<{
-            id: string;
-            number: number;
-            title: string;
-            url: string;
-            createdAt?: string;
-            baseRefName?: string;
-            headRefName?: string;
-            headRefOid?: string;
-            isDraft?: boolean;
-            mergeStateStatus?: string;
-            mergeable?: string;
-            author?: { login?: string };
-            reviewThreads?: { nodes?: Array<{ isResolved?: boolean }> };
-            reviewRequests?: { nodes?: Array<{ requestedReviewer?: { login?: string } }> };
-            reviews?: { nodes?: Array<{ state?: string; submittedAt?: string; author?: { login?: string } }> };
-          }>;
+          pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
+          nodes?: GraphqlPrNode[];
         };
       };
     } | undefined;
 
-    const prs = data?.repository?.pullRequests?.nodes ?? [];
-    return prs.map((pr) => mapGraphqlPrNode(pr, repo));
+    const pullRequests = data?.repository?.pullRequests;
+    return {
+      nodes: pullRequests?.nodes ?? [],
+      hasNextPage: Boolean(pullRequests?.pageInfo?.hasNextPage),
+      endCursor: pullRequests?.pageInfo?.endCursor ?? null
+    };
+  };
+
+  const fetchRepoPrs = async (repo: string): Promise<MonitoredPrRaw[]> => {
+    const collected: GraphqlPrNode[] = [];
+    let after: string | null = null;
+
+    for (let page = 0; page < OPEN_PRS_MAX_PAGES; page += 1) {
+      const { nodes, hasNextPage, endCursor } = await fetchRepoPrsPage(repo, after);
+      collected.push(...nodes);
+      if (!hasNextPage || !endCursor) {
+        break;
+      }
+      after = endCursor;
+    }
+
+    return collected.map((pr) => mapGraphqlPrNode(pr, repo));
   };
 
   // One gh process per repo, a few at a time instead of strictly in series.
