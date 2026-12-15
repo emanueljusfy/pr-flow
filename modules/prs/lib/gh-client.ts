@@ -5,7 +5,10 @@ import { mapPullRequestHistory } from "@/modules/prs/lib/core/pr-history-map";
 import { ghLogger } from "@/modules/prs/lib/gh-logger";
 import { pullRequestFilesResponseSchema } from "@/modules/prs/lib/pr-files-validation";
 import { pullRequestMergeStateResponseSchema } from "@/modules/prs/lib/pr-merge-state-validation";
-import { pullRequestOverviewResponseSchema } from "@/modules/prs/lib/pr-overview-validation";
+import {
+  pullRequestCommentResponseSchema,
+  pullRequestOverviewResponseSchema
+} from "@/modules/prs/lib/pr-overview-validation";
 import { prHistoryGraphqlResponseSchema } from "@/modules/prs/lib/pr-history-validation";
 
 const execFileAsync = promisify(execFile);
@@ -549,13 +552,21 @@ export async function getPullRequestState(
   return state;
 }
 
+export type PullRequestComment = {
+  authorLogin: string | null;
+  body: string;
+  url: string;
+  createdAt: string;
+};
+
 export type PullRequestOverview = {
   state: PullRequestState;
   authorLogin: string | null;
   url: string;
+  comments: PullRequestComment[];
 };
 
-/** State, author and URL of one PR (`gh pr view --json state,author,url`). */
+/** State, author, URL and conversation comments of one PR (`gh pr view --json state,author,url,comments`). */
 export async function getPullRequestOverview(
   input: { repository: string; number: number },
   run: CommandRunner = defaultRunner
@@ -567,7 +578,7 @@ export async function getPullRequestOverview(
     "--repo",
     input.repository,
     "--json",
-    "state,author,url"
+    "state,author,url,comments"
   ]);
 
   if (output.exitCode !== 0) {
@@ -589,10 +600,23 @@ export async function getPullRequestOverview(
   if (!parsed.success) {
     throw new GhCommandError("Resposta inválida do gh pr view.");
   }
+  const comments: PullRequestComment[] = [];
+  for (const raw of parsed.data.comments ?? []) {
+    const comment = pullRequestCommentResponseSchema.safeParse(raw);
+    if (comment.success) {
+      comments.push({
+        authorLogin: comment.data.author?.login ?? null,
+        body: comment.data.body,
+        url: comment.data.url,
+        createdAt: comment.data.createdAt
+      });
+    }
+  }
   return {
     state: parsed.data.state,
     authorLogin: parsed.data.author?.login ?? null,
-    url: parsed.data.url
+    url: parsed.data.url,
+    comments
   };
 }
 

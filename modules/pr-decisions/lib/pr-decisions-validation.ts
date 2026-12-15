@@ -119,7 +119,10 @@ export const cuidarPrsStateSchema = z.object({
     z
       .object({
         decisoes: z
-          .object({ itens: z.array(z.unknown()).catch([]) })
+          .object({
+            itens: z.array(z.unknown()).catch([]),
+            desde: z.string().optional().catch(undefined)
+          })
           .nullish()
           .catch(null)
       })

@@ -31,6 +31,13 @@ export const ptBR = {
     commentLink: "Ver comentário",
     postedNoLink: "Comentário postado (o gh não devolveu o link).",
     invalidQuery: (message: string) => `Link inválido: ${message}`,
+    answered: "Já respondida no PR",
+    closed: "Já tratada pela rotina",
+    answerLink: "Ver resposta",
+    lockedHint: "Decisão já respondida não muda mais por aqui.",
+    allLocked: "Todas as decisões deste link já foram respondidas; não tem o que mudar.",
+    checkUnavailable: (detail: string) =>
+      `Não deu pra conferir as respostas no PR (${detail}); o envio confere de novo antes de comentar.`,
     validation: {
       repoInvalid: "Repositório inválido: use só letras, números, ponto, hífen e sublinhado.",
       prInvalid: "Número do PR inválido.",
@@ -51,6 +58,8 @@ export const ptBR = {
         `O PR ${label} é de ${author}, não de ${login}; só dá para decidir em PR seu.`,
       ghFailed: (label: string, detail: string) =>
         detail ? `Falha no gh para ${label}: ${detail}` : `Falha no gh para ${label}.`,
+      alreadyDecided: (label: string, ids: string) =>
+        `Já respondida em ${label}: ${ids}. Recarregue a página; decisão respondida não muda mais.`,
       unexpected: "Não foi possível comentar no PR.",
       network: "Não foi possível falar com o PR Flow."
     }

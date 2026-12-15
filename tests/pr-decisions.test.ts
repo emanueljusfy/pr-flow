@@ -2,10 +2,18 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { readCuidarPrsDecisionItems } from "@/modules/pr-decisions/lib/cuidar-prs-state";
+import {
+  readCuidarPrsDecisionItems,
+  type CuidarPrsDecisionLookup
+} from "@/modules/pr-decisions/lib/cuidar-prs-state";
+import {
+  decidedIdsInComment,
+  resolvePrDecisionStatuses
+} from "@/modules/pr-decisions/lib/pr-decisions-answered";
 import { buildPrDecisionComment } from "@/modules/pr-decisions/lib/pr-decisions-comment";
 import {
   PrDecisionsError,
+  loadPrDecisionsView,
   postPrDecisionsComment
 } from "@/modules/pr-decisions/lib/pr-decisions-service";
 import {
@@ -118,7 +126,12 @@ describe("buildPrDecisionComment", () => {
 
 type GhCall = string[];
 
-function fakeRunner(overview: { state: string; author: string | null }, commentStdout = "") {
+type FakeComment = { author: string; body: string; createdAt?: string; url?: string };
+
+function fakeRunner(
+  overview: { state: string; author: string | null; comments?: FakeComment[] },
+  commentStdout = ""
+) {
   const calls: GhCall[] = [];
   const run = async (args: string[]): Promise<CommandOutput> => {
     calls.push(args);
@@ -127,7 +140,13 @@ function fakeRunner(overview: { state: string; author: string | null }, commentS
         stdout: JSON.stringify({
           state: overview.state,
           author: overview.author ? { login: overview.author } : null,
-          url: "https://github.com/jusfy/jusfy-lawsuit/pull/555"
+          url: "https://github.com/jusfy/jusfy-lawsuit/pull/555",
+          comments: (overview.comments ?? []).map((comment) => ({
+            author: { login: comment.author },
+            body: comment.body,
+            createdAt: comment.createdAt ?? "2026-12-14T12:00:00Z",
+            url: comment.url ?? "https://github.com/jusfy/jusfy-lawsuit/pull/555#issuecomment-9"
+          }))
         }),
         stderr: "",
         exitCode: 0
@@ -141,20 +160,30 @@ function fakeRunner(overview: { state: string; author: string | null }, commentS
   return { run, calls };
 }
 
+const openState = async (): Promise<CuidarPrsDecisionLookup> => ({
+  status: "ok",
+  items: ["D1", "D2", "D3", "D4"].map((id) => ({ id, o_que: `item ${id}` })),
+  since: "2026-12-14T10:00:00Z"
+});
+
 describe("postPrDecisionsComment", () => {
   const body = prDecisionsBodySchema.parse(validBody);
   const commentUrl = "https://github.com/jusfy/jusfy-lawsuit/pull/555#issuecomment-123";
 
   it("posts the server-built comment on an open PR of the app login", async () => {
     const { run, calls } = fakeRunner({ state: "OPEN", author: "EmanuelJusfy" }, `${commentUrl}\n`);
-    const result = await postPrDecisionsComment(body, { run, getLogin: async () => "emanueljusfy" });
+    const result = await postPrDecisionsComment(body, {
+      run,
+      getLogin: async () => "emanueljusfy",
+      readState: openState
+    });
 
     expect(result).toEqual({
       commentUrl,
       prUrl: "https://github.com/jusfy/jusfy-lawsuit/pull/555",
       body: "aceito D1 D3\nrecuso D2\nD4: manter o gate no runbook"
     });
-    expect(calls[0]).toEqual(["pr", "view", "555", "--repo", "jusfy/jusfy-lawsuit", "--json", "state,author,url"]);
+    expect(calls[0]).toEqual(["pr", "view", "555", "--repo", "jusfy/jusfy-lawsuit", "--json", "state,author,url,comments"]);
     expect(calls[1]).toEqual([
       "pr",
       "comment",
@@ -183,12 +212,67 @@ describe("postPrDecisionsComment", () => {
     ];
     for (const testCase of cases) {
       const { run, calls } = fakeRunner({ state: testCase.state, author: testCase.author }, commentUrl);
-      const promise = postPrDecisionsComment(body, { run, getLogin: async () => testCase.login });
+      const promise = postPrDecisionsComment(body, {
+        run,
+        getLogin: async () => testCase.login,
+        readState: openState
+      });
       await expect(promise, testCase.label).rejects.toBeInstanceOf(PrDecisionsError);
       await expect(promise, testCase.label).rejects.toMatchObject({ code: testCase.code });
       await expect(promise, testCase.label).rejects.toThrow(testCase.message);
       expect(calls.some((args) => args[1] === "comment"), testCase.label).toBe(false);
     }
+  });
+
+  it("refuses without posting when a decision was already answered or handled", async () => {
+    const cases: Array<{
+      label: string;
+      comments?: FakeComment[];
+      readState?: () => Promise<CuidarPrsDecisionLookup>;
+      locked: RegExp;
+    }> = [
+      {
+        label: "owner already commented D2",
+        comments: [{ author: "EmanuelJusfy", body: "recuso D2" }],
+        locked: /: D2\. Recarregue/
+      },
+      {
+        label: "owner accepted everything after the batch opened",
+        comments: [{ author: "emanueljusfy", body: "aceito tudo", createdAt: "2026-12-14T11:00:00Z" }],
+        locked: /: D1, D2, D3, D4\. Recarregue/
+      },
+      {
+        label: "routine removed D3 from the state",
+        readState: async () => ({
+          status: "ok",
+          items: [{ id: "D1" }, { id: "D2" }, { id: "D4" }]
+        }),
+        locked: /: D3\. Recarregue/
+      }
+    ];
+    for (const testCase of cases) {
+      const { run, calls } = fakeRunner({ state: "OPEN", author: "emanueljusfy", comments: testCase.comments }, commentUrl);
+      const promise = postPrDecisionsComment(body, {
+        run,
+        getLogin: async () => "emanueljusfy",
+        readState: testCase.readState ?? openState
+      });
+      await expect(promise, testCase.label).rejects.toMatchObject({ code: "already_decided" });
+      await expect(promise, testCase.label).rejects.toThrow(testCase.locked);
+      expect(calls.some((args) => args[1] === "comment"), testCase.label).toBe(false);
+    }
+  });
+
+  it("still posts when only other people, the routine or an old 'tudo' mention the IDs", async () => {
+    const comments: FakeComment[] = [
+      { author: "leo", body: "aceito D1" },
+      { author: "emanueljusfy", body: "D1: feito em abc.\nResposta da rotina de PRs do Emanuel." },
+      { author: "emanueljusfy", body: "aceito tudo", createdAt: "2026-12-13T09:00:00Z" },
+      { author: "emanueljusfy", body: "valeu, vou olhar o D1 amanhã" }
+    ];
+    const { run, calls } = fakeRunner({ state: "OPEN", author: "emanueljusfy", comments }, commentUrl);
+    await postPrDecisionsComment(body, { run, getLogin: async () => "emanueljusfy", readState: openState });
+    expect(calls.some((args) => args[1] === "comment")).toBe(true);
   });
 
   it("maps gh failures to gh_failed", async () => {
@@ -200,6 +284,73 @@ describe("postPrDecisionsComment", () => {
     await expect(
       postPrDecisionsComment(body, { run, getLogin: async () => "emanueljusfy" })
     ).rejects.toMatchObject({ code: "gh_failed" });
+  });
+});
+
+describe("decidedIdsInComment", () => {
+  it("reads the same commands as the routine", () => {
+    const all = ["D1", "D2", "D3"];
+    const cases: Array<{ text: string; ids: string[] }> = [
+      { text: "aceito D1 D3", ids: ["D1", "D3"] },
+      { text: "Recuso d02", ids: ["D2"] },
+      { text: "aceitar todas", ids: all },
+      { text: "D4: manter o gate\nrecusa D1", ids: ["D4", "D1"] },
+      { text: "acho que o D1 tá certo", ids: [] },
+      { text: "D5:", ids: [] },
+      { text: "aceitoD1", ids: [] }
+    ];
+    for (const testCase of cases) {
+      expect(decidedIdsInComment(testCase.text, all), testCase.text).toEqual(testCase.ids);
+    }
+  });
+});
+
+describe("resolvePrDecisionStatuses", () => {
+  it("prefers the answer link, then the state file, and trusts nothing when the state is unreadable", () => {
+    const comments = [
+      {
+        authorLogin: "emanueljusfy",
+        body: "aceito D1",
+        url: "https://github.com/jusfy/x/pull/1#issuecomment-5",
+        createdAt: "2026-12-14T12:00:00Z"
+      }
+    ];
+    const ids = ["D1", "D2", "D3"];
+    const ok = resolvePrDecisionStatuses({
+      ids,
+      lookup: { status: "ok", items: [{ id: "D1" }, { id: "D2" }] },
+      comments,
+      ownerLogin: "EmanuelJusfy"
+    });
+    expect(Object.fromEntries(ok)).toEqual({
+      D1: { state: "answered", commentUrl: "https://github.com/jusfy/x/pull/1#issuecomment-5" },
+      D2: { state: "open" },
+      D3: { state: "closed" }
+    });
+
+    const missing = resolvePrDecisionStatuses({ ids, lookup: { status: "missing", items: [] }, comments: [], ownerLogin: "" });
+    expect([...missing.values()].every((status) => status.state === "open")).toBe(true);
+  });
+});
+
+describe("loadPrDecisionsView", () => {
+  it("falls back to the state file when gh fails, and to it alone without login", async () => {
+    const failing = async (): Promise<CommandOutput> => ({ stdout: "", stderr: "boom", exitCode: 1 });
+    const state = async (): Promise<CuidarPrsDecisionLookup> => ({ status: "ok", items: [{ id: "D1" }] });
+
+    const view = await loadPrDecisionsView(
+      { repo: "jusfy-lawsuit", pr: 555, ids: ["D1", "D2"] },
+      { run: failing, getLogin: async () => "emanueljusfy", readState: state }
+    );
+    expect(view.checkError).toBe("boom");
+    expect(Object.fromEntries(view.statuses)).toEqual({ D1: { state: "open" }, D2: { state: "closed" } });
+
+    const noLogin = await loadPrDecisionsView(
+      { repo: "jusfy-lawsuit", pr: 555, ids: ["D1"] },
+      { run: failing, getLogin: async () => null, readState: state }
+    );
+    expect(noLogin.checkError).toMatch(/login do GitHub/);
+    expect(noLogin.statuses.get("D1")).toEqual({ state: "open" });
   });
 });
 
@@ -224,6 +375,7 @@ describe("readCuidarPrsDecisionItems", () => {
           "jusfy-lawsuit#555": {
             sha: "abc",
             decisoes: {
+              desde: "2026-12-14T10:00:00Z",
               itens: [
                 { id: "D1", o_que: "Migration", proposta: "Manter", link: "https://github.com/x#discussion_r1", extra: 1 },
                 { id: "D2", o_que: "Link ruim", link: "javascript:alert(1)" },
@@ -244,6 +396,7 @@ describe("readCuidarPrsDecisionItems", () => {
 
     const lookup = await readCuidarPrsDecisionItems("jusfy-lawsuit", 555, good);
     expect(lookup.status).toBe("ok");
+    expect(lookup.since).toBe("2026-12-14T10:00:00Z");
     expect(lookup.items).toEqual([
       { id: "D1", o_que: "Migration", proposta: "Manter", link: "https://github.com/x#discussion_r1" },
       { id: "D2", o_que: "Link ruim", link: undefined }

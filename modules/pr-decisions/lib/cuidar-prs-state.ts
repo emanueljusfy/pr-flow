@@ -13,6 +13,7 @@ export type CuidarPrsStateStatus = "ok" | "missing" | "invalid";
 export type CuidarPrsDecisionLookup = {
   status: CuidarPrsStateStatus;
   items: CuidarPrsDecisionItem[];
+  since?: string;
 };
 
 /** `CUIDAR_PRS_STATE_PATH` or `~/.local/state/cuidar-prs/estado.json`. */
@@ -55,5 +56,6 @@ export async function readCuidarPrsDecisionItems(
     }
   }
 
-  return { status: "ok", items };
+  const since = entry?.decisoes?.desde;
+  return since ? { status: "ok", items, since } : { status: "ok", items };
 }

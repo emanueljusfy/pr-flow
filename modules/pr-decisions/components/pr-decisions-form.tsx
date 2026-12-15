@@ -24,6 +24,8 @@ export type PrDecisionsFormItem = {
   what: string | null;
   proposal: string | null;
   link: string | null;
+  status: "open" | "answered" | "closed";
+  answerUrl: string | null;
 };
 
 type PostedResult = { commentUrl: string | null; prUrl: string };
@@ -40,14 +42,14 @@ export function PrDecisionsForm({
   pr,
   prUrl,
   prLabel,
-  stateNotice,
+  notices,
   items
 }: {
   repo: string;
   pr: number;
   prUrl: string;
   prLabel: string;
-  stateNotice: string | null;
+  notices: string[];
   items: PrDecisionsFormItem[];
 }) {
   const [choices, setChoices] = useState<Record<string, Choice>>({});
@@ -56,10 +58,13 @@ export function PrDecisionsForm({
   const [posted, setPosted] = useState<PostedResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const openItems = useMemo(() => items.filter((item) => item.status === "open"), [items]);
+  const allLocked = openItems.length === 0;
+
   const { decisions, missingText } = useMemo(() => {
     const list: PrDecision[] = [];
     const missing: string[] = [];
-    for (const item of items) {
+    for (const item of openItems) {
       const choice = choices[item.id] ?? "none";
       if (choice === "accept" || choice === "reject") {
         list.push({ id: item.id, action: choice });
@@ -73,7 +78,7 @@ export function PrDecisionsForm({
       }
     }
     return { decisions: list, missingText: missing };
-  }, [choices, items, texts]);
+  }, [choices, openItems, texts]);
 
   const preview = buildPrDecisionComment(decisions);
   const canSubmit = !posted && !submitting && decisions.length > 0 && missingText.length === 0;
@@ -83,7 +88,7 @@ export function PrDecisionsForm({
   }
 
   function acceptAll() {
-    setChoices(Object.fromEntries(items.map((item) => [item.id, "accept" as const])));
+    setChoices(Object.fromEntries(openItems.map((item) => [item.id, "accept" as const])));
   }
 
   async function submit() {
@@ -131,24 +136,32 @@ export function PrDecisionsForm({
           {copy.prLink(prLabel)}
           <ExternalLink className="size-3.5" aria-hidden />
         </a>
-        <Button variant="outline" size="sm" onClick={acceptAll} disabled={Boolean(posted)}>
+        <Button variant="outline" size="sm" onClick={acceptAll} disabled={Boolean(posted) || allLocked}>
           {copy.acceptAll}
         </Button>
       </div>
 
-      {stateNotice ? (
-        <p className="text-xs text-[var(--app-text-muted)]">{stateNotice}</p>
-      ) : null}
+      {notices.map((notice) => (
+        <p key={notice} className="text-xs text-[var(--app-text-muted)]">
+          {notice}
+        </p>
+      ))}
 
       <ul className="flex flex-col gap-3">
         {items.map((item) => {
           const choice = choices[item.id] ?? "none";
+          const locked = item.status !== "open";
           return (
             <li key={item.id}>
-              <Surface className="flex flex-col gap-3 p-4">
+              <Surface className={cn("flex flex-col gap-3 p-4", locked && "opacity-70")}>
                 <div className="flex flex-col gap-1">
                   <div className="flex items-baseline gap-2">
                     <span className="text-sm font-semibold text-[var(--app-text)]">{item.id}</span>
+                    {locked ? (
+                      <span className="text-xs font-medium text-[var(--app-text-muted)]">
+                        {item.status === "answered" ? copy.answered : copy.closed}
+                      </span>
+                    ) : null}
                     {item.link ? (
                       <a
                         href={item.link}
@@ -173,22 +186,39 @@ export function PrDecisionsForm({
                   ) : null}
                 </div>
 
-                <div role="group" aria-label={copy.actionsAriaLabel(item.id)} className="flex flex-wrap gap-2">
-                  {CHOICES.map((option) => (
-                    <Button
-                      key={option.value}
-                      size="sm"
-                      variant={choice === option.value ? "default" : "outline"}
-                      aria-pressed={choice === option.value}
-                      disabled={Boolean(posted)}
-                      onClick={() => choose(item.id, option.value)}
-                    >
-                      {option.label}
-                    </Button>
-                  ))}
-                </div>
+                {locked ? (
+                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--app-text-muted)]">
+                    <span>{copy.lockedHint}</span>
+                    {item.answerUrl ? (
+                      <a
+                        href={item.answerUrl}
+                        target="_blank"
+                        rel="noreferrer"
+                        className="inline-flex items-center gap-1 text-[var(--app-link)] hover:underline"
+                      >
+                        {copy.answerLink}
+                        <ExternalLink className="size-3" aria-hidden />
+                      </a>
+                    ) : null}
+                  </div>
+                ) : (
+                  <div role="group" aria-label={copy.actionsAriaLabel(item.id)} className="flex flex-wrap gap-2">
+                    {CHOICES.map((option) => (
+                      <Button
+                        key={option.value}
+                        size="sm"
+                        variant={choice === option.value ? "default" : "outline"}
+                        aria-pressed={choice === option.value}
+                        disabled={Boolean(posted)}
+                        onClick={() => choose(item.id, option.value)}
+                      >
+                        {option.label}
+                      </Button>
+                    ))}
+                  </div>
+                )}
 
-                {choice === "other" ? (
+                {!locked && choice === "other" ? (
                   <Input
                     value={texts[item.id] ?? ""}
                     maxLength={PR_DECISION_TEXT_MAX}
@@ -249,6 +279,8 @@ export function PrDecisionsForm({
             {copy.prLink(prLabel)}
           </a>
         </Surface>
+      ) : allLocked ? (
+        <p className="text-sm text-[var(--app-text-muted)]">{copy.allLocked}</p>
       ) : (
         <div>
           <Button onClick={submit} disabled={!canSubmit}>

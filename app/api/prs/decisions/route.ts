@@ -16,6 +16,7 @@ const STATUS_BY_CODE: Record<PrDecisionsErrorCode, number> = {
   no_login: 503,
   not_open: 409,
   not_author: 403,
+  already_decided: 409,
   unauthenticated: 401,
   gh_failed: 502
 };

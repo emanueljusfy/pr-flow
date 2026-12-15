@@ -31,7 +31,7 @@ Implementação dos tokens: `app/globals.css` (`.dark`).
 |------|--------|
 | `/dashboard` | Hub + férias + eventos do dia (iCal Google) + deck de atalhos + streak do journal + briefing (IA, horária) |
 | `/prs` | Minhas pull requests (monitor completo) |
-| `/prs/decisoes?repo=&pr=&ids=D1,D2` | Atalho (aberto pelo botão da DM do cuidar-prs) para montar e postar no PR `jusfy/<repo>` o comentário de decisões (`aceito D1`, `recuso D2`, `D4: texto`); POST em `/api/prs/decisions`, módulo `modules/pr-decisions/` |
+| `/prs/decisoes?repo=&pr=&ids=D1,D2` | Atalho (aberto pelo botão da DM do cuidar-prs) para montar e postar no PR `jusfy/<repo>` o comentário de decisões (`aceito D1`, `recuso D2`, `D4: texto`); POST em `/api/prs/decisions`, módulo `modules/pr-decisions/`. Decisão já respondida (comando seu no PR ou item que a rotina já tirou do estado) fica só leitura e o POST recusa com 409 |
 | `/prs/reviews` | PRs em que sou revisor + Revisor IA (agente local revisa a fila filtrada e reage ✅/💬 no anúncio do canal) |
 | `/journal` | Notas markdown por dia |
 | `/jira` | Tickets Jira atribuídos ao usuário |
