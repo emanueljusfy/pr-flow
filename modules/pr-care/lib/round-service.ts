@@ -20,6 +20,15 @@ import {
   type CareRoundTrigger,
   type CareState
 } from "@/modules/pr-care/lib/domain";
+import {
+  buildCareAgentGraph,
+  emptyCareLiveGraph,
+  setCareAgentStatus,
+  setCareLivePhase,
+  type CareLiveGraph,
+  type CareOrchestratorPhase
+} from "@/modules/pr-care/lib/live-graph";
+import { getCareLiveMemory, publishCareLiveGraph } from "@/modules/pr-care/lib/live-hub";
 import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
 import { planCareLanes } from "@/modules/pr-care/lib/lanes";
 import { readLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
@@ -59,6 +68,9 @@ export type CareRoundDeps = {
   listCards?: typeof listUnreportedCareCards;
   markCards?: typeof markCareCardsReported;
   baseUrl?: string;
+  /** When set, the round publishes coarse live-graph updates for the flowchart. */
+  roundId?: string;
+  publishLive?: typeof publishCareLiveGraph;
 };
 
 export type CareRoundOutcome = { summary: string; attention: number; agents: number; changed: boolean };
@@ -161,6 +173,16 @@ export async function executeCareRound(
   const jira = (deps.jiraConfigured ?? isJiraConfigured)();
   const slack = (deps.slackConfigured ?? isSlackConfigured)();
   const notes: string[] = [];
+  const publish = deps.publishLive ?? publishCareLiveGraph;
+  let graph: CareLiveGraph = emptyCareLiveGraph("collect");
+  const pushLive = async (phase: CareOrchestratorPhase, next?: CareLiveGraph) => {
+    if (!deps.roundId) {
+      return;
+    }
+    graph = setCareLivePhase(next ?? graph, phase);
+    await publish({ roundId: deps.roundId, status: "running", graph }).catch(() => undefined);
+  };
+  await pushLive("collect");
 
   let state = await loadCareState();
   const raws = await (deps.collect ?? collectCarePrs)(login);
@@ -171,6 +193,7 @@ export async function executeCareRound(
   const classified = new Map<string, boolean>();
   const toClassify = [...new Set(collection.prs.filter((pr) => pr.pending.includes("classify") && pr.ft).map((pr) => pr.ft!))];
   if (toClassify.length > 0) {
+    await pushLive("classify");
     if (!jira) {
       notes.push(`Jira não configurado no PR Flow: ${toClassify.join(", ")} sem contexto`);
     } else {
@@ -197,6 +220,7 @@ export async function executeCareRound(
   let lanes: CareLanePlan | null = null;
   let lanesChecked = false;
   if (collection.laneDaily || prs.some((pr) => pr.pending.includes("lane"))) {
+    await pushLive("lanes");
     if (!jira) {
       notes.push("Jira não configurado no PR Flow: raias não conferidas");
     } else {
@@ -222,11 +246,15 @@ export async function executeCareRound(
   }
 
   const targets = prs.filter(needsAgent);
+  const chains = careAgentChains(targets);
+  await pushLive("agents", buildCareAgentGraph(graph, chains));
   const runAgent = deps.runAgent ?? runCareAgent;
   const readCard = deps.readCard ?? defaultReadCard;
-  await runPool(careAgentChains(targets), CARE_AGENT_CONCURRENCY, async (chain) => {
+  await runPool(chains, CARE_AGENT_CONCURRENCY, async (chain) => {
     for (const pr of chain) {
       log(`agente em ${pr.key} (${pr.pending.join(", ")})`);
+      graph = setCareAgentStatus(graph, pr.key, "running");
+      await pushLive("agents");
       let card: string | null = null;
       if (jira && pr.ft) {
         card = await readCard(pr.ft).catch(() => null);
@@ -234,11 +262,14 @@ export async function executeCareRound(
       const outcome = await runAgent({ pr, agentId: config.agentId, model: config.model, card });
       if (outcome.ok) {
         results.set(pr.key, outcome.result);
+        graph = setCareAgentStatus(graph, pr.key, "succeeded", { summary: outcome.result.summary || undefined });
         log(`${pr.key}: ${outcome.result.summary || "sem resumo"}`);
       } else {
         notes.push(`agente falhou em [${pr.key}](${pr.url}): ${outcome.error}; tento de novo na próxima rodada`);
+        graph = setCareAgentStatus(graph, pr.key, "failed", { error: outcome.error });
         log(`${pr.key}: agente falhou (${outcome.error})`);
       }
+      await pushLive("agents");
     }
   });
 
@@ -266,6 +297,7 @@ export async function executeCareRound(
     }
   }
 
+  await pushLive("hygiene");
   for (const pr of prs.filter((item) => !item.draft && item.pending.includes("hygiene"))) {
     const reviewers = !needsReviewer(pr) ? [] : pr.context === "gdc" ? [CARE_GDC_REVIEWER] : [...CARE_JUSTRACKER_REVIEWERS];
     const assignee = pr.assignees.includes(login) ? null : login;
@@ -282,6 +314,7 @@ export async function executeCareRound(
   let channel: CareChannelOutcome | null = null;
   let channelState = state.global.channel;
   if (slack) {
+    await pushLive("channel");
     try {
       const due = collection.attention.length > 0 || (await (deps.channelDue ?? isCareChannelDue)(channelState, now));
       if (due) {
@@ -316,6 +349,7 @@ export async function executeCareRound(
     baseUrl: deps.baseUrl ?? careBaseUrl(),
     now
   });
+  await pushLive("dm");
   if (slack) {
     try {
       const send = deps.sendDm ?? sendPrivateSlackMessage;
@@ -334,6 +368,10 @@ export async function executeCareRound(
   }
 
   await saveCareState(after);
+  if (deps.roundId) {
+    graph = setCareLivePhase(graph, "done");
+    await publish({ roundId: deps.roundId, status: "succeeded", graph }).catch(() => undefined);
+  }
   const fixed = [...results.values()].filter((result) => result.commits.length > 0 || result.pushed).length;
   return {
     summary: `${raws.length} PR(s), ${collection.attention.length} com pendência, ${targets.length} agente(s), ${fixed} com commit${notes.length > 0 ? `, ${notes.length} aviso(s)` : ""}`,
@@ -380,11 +418,13 @@ export async function startCareRound(trigger: CareRoundTrigger, deps: CareRoundD
 
   const done = (async () => {
     try {
-      const outcome = await executeCareRound(deps, log);
+      const outcome = await executeCareRound({ ...deps, roundId }, log);
       await updateCareRound(roundId, { status: "succeeded", summary: outcome.summary, log: lines.join("\n"), finishedAt: new Date() });
       return outcome;
     } catch (error) {
       lines.push(`erro: ${message(error)}`);
+      const failedGraph = setCareLivePhase(getCareLiveMemory().graph ?? emptyCareLiveGraph("failed"), "failed");
+      await publishCareLiveGraph({ roundId, status: "failed", graph: failedGraph }).catch(() => undefined);
       await updateCareRound(roundId, {
         status: "failed",
         summary: message(error),

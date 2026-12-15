@@ -1,0 +1,170 @@
+import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emptyCareLiveGraph, setCareLivePhase, type CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
+import { ptBR } from "@/modules/messages/pt-BR";
+
+vi.mock("@xyflow/react", async () => {
+  const React = await import("react");
+  return {
+    ReactFlowProvider: ({ children }: { children: React.ReactNode }) => children,
+    ReactFlow: ({ nodes }: { nodes: Array<{ id: string; data: Record<string, unknown> }> }) => (
+      <div data-testid="rf-nodes">
+        {nodes.map((node) => (
+          <div key={node.id} data-testid={`rf-node-${node.id}`}>
+            {String(node.data.label ?? node.id)}
+            {node.data.phase ? ` · ${String(node.data.phase)}` : ""}
+          </div>
+        ))}
+      </div>
+    ),
+    Background: () => null,
+    Controls: () => null,
+    useNodesState: (initial: unknown[]) => React.useState(initial),
+    useEdgesState: (initial: unknown[]) => React.useState(initial),
+    Handle: () => null,
+    Position: { Top: "top", Bottom: "bottom" }
+  };
+});
+
+vi.mock("@xyflow/react/dist/style.css", () => ({}));
+
+import { PrCareAgentFlow } from "@/modules/pr-care/components/pr-care-agent-flow";
+
+class FakeEventSource {
+  static instances: FakeEventSource[] = [];
+  private listeners = new Map<string, Set<(event: { data: string }) => void>>();
+  closed = false;
+  onerror: (() => void) | null = null;
+
+  constructor(readonly url: string) {
+    FakeEventSource.instances.push(this);
+  }
+
+  addEventListener(type: string, listener: (event: { data: string }) => void) {
+    const set = this.listeners.get(type) ?? new Set();
+    set.add(listener);
+    this.listeners.set(type, set);
+  }
+
+  close() {
+    this.closed = true;
+  }
+
+  emit(type: string, data: unknown = {}) {
+    for (const listener of this.listeners.get(type) ?? []) {
+      listener({ data: JSON.stringify(data) });
+    }
+  }
+
+  static get current(): FakeEventSource {
+    return FakeEventSource.instances.filter((source) => !source.closed).at(-1)!;
+  }
+
+  static reset() {
+    FakeEventSource.instances = [];
+  }
+}
+
+const copy = ptBR.prCare.flow;
+
+function snapshot(partial: Partial<CareLiveSnapshot> = {}): CareLiveSnapshot {
+  return {
+    roundId: "r1",
+    status: "succeeded",
+    graph: setCareLivePhase(emptyCareLiveGraph("done"), "done"),
+    ...partial
+  };
+}
+
+describe("PrCareAgentFlow empty and frozen", () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    vi.stubGlobal("EventSource", FakeEventSource);
+  });
+  afterEach(() => {
+    cleanup();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("shows empty copy when never had a graph", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(JSON.stringify({ roundId: null, status: null, graph: null }), { status: 200 }))
+    );
+    render(<PrCareAgentFlow />);
+    await waitFor(() => expect(screen.getByTestId("pr-care-flow-empty")).toHaveTextContent(copy.empty));
+    FakeEventSource.current.emit("ready", { roundId: null, status: null, graph: null });
+    expect(screen.getByTestId("pr-care-flow-empty")).toHaveTextContent(copy.empty);
+  });
+
+  it("shows frozen last graph when idle with graph", async () => {
+    const frozen = snapshot({ status: "succeeded" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(frozen), { status: 200 })));
+    render(<PrCareAgentFlow />);
+    await waitFor(() => expect(screen.getByTestId("pr-care-flow-canvas")).toBeInTheDocument());
+    expect(screen.getByTestId("pr-care-flow-status")).toHaveTextContent(copy.frozen);
+    expect(screen.getByText(/Orquestrador/)).toBeInTheDocument();
+  });
+});
+
+describe("PrCareAgentFlow reconnect", () => {
+  beforeEach(() => {
+    FakeEventSource.reset();
+    vi.stubGlobal("EventSource", FakeEventSource);
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+  });
+  afterEach(() => {
+    cleanup();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it("refetches snapshot after SSE drop without inventing nodes", async () => {
+    const firstGraph = setCareLivePhase(emptyCareLiveGraph("agents"), "agents");
+    firstGraph.agents = [
+      {
+        id: "agent:repo#1",
+        prKey: "repo#1",
+        repo: "repo",
+        number: 1,
+        pending: ["ci"],
+        status: "running"
+      }
+    ];
+    const afterGraph = setCareLivePhase(emptyCareLiveGraph("hygiene"), "hygiene");
+    afterGraph.agents = [
+      {
+        id: "agent:repo#1",
+        prKey: "repo#1",
+        repo: "repo",
+        number: 1,
+        pending: ["ci"],
+        status: "succeeded",
+        summary: "ok"
+      }
+    ];
+    const first = snapshot({ status: "running", graph: firstGraph });
+    const afterDrop = snapshot({ status: "running", graph: afterGraph });
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(first), { status: 200 }))
+      .mockResolvedValue(new Response(JSON.stringify(afterDrop), { status: 200 }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    render(<PrCareAgentFlow />);
+    await waitFor(() => expect(screen.getByTestId("rf-node-agent:repo#1")).toBeInTheDocument());
+    expect(screen.getByTestId("pr-care-flow-status")).toHaveTextContent(copy.live);
+
+    const firstSource = FakeEventSource.current;
+    firstSource.onerror?.();
+
+    await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2));
+    await waitFor(() => expect(screen.getByText(/hygiene/)).toBeInTheDocument());
+    expect(screen.getByTestId("rf-node-orchestrator")).toBeInTheDocument();
+    expect(screen.getByTestId("rf-node-agent:repo#1")).toBeInTheDocument();
+    expect(screen.queryByTestId("rf-node-agent:invented")).not.toBeInTheDocument();
+    expect(screen.getAllByTestId(/^rf-node-/)).toHaveLength(2);
+  });
+});

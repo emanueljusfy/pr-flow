@@ -508,6 +508,30 @@ export const ptBR = {
       failed: (detail: string) => `Não consegui abrir o card no Jira (${detail}).`,
       origin: (id: string, prUrl: string) => `Aberto pela rotina de PRs do Emanuel a partir da decisão ${id} do PR ${prUrl}.`,
       dm: (card: string, summary: string, id: string, pr: string) => `🎫 Abri o card ${card} — ${summary}. Saiu da decisão ${id} que você aceitou em ${pr}.`
+    },
+    flow: {
+      title: "Agentes da rodada",
+      empty: "Nenhuma rodada com grafo ainda. Rode a rotina pra ver o orquestrador e os agentes.",
+      live: "Ao vivo",
+      frozen: "Última rodada",
+      loadError: "Não deu pra carregar o grafo.",
+      phase: (phase: string) =>
+        (
+          {
+            collect: "Coletando PRs",
+            classify: "Classificando no Jira",
+            lanes: "Conferindo raias",
+            agents: "Agentes por PR",
+            hygiene: "Higiene (assignee/revisor)",
+            channel: "Canal de merges",
+            dm: "Montando a DM",
+            done: "Concluída",
+            failed: "Falhou"
+          } as Record<string, string>
+        )[phase] ?? phase,
+      agentStatus: (status: string) =>
+        ({ queued: "na fila", running: "rodando", succeeded: "ok", failed: "falhou" } as Record<string, string>)[status] ??
+        status
     }
   },
   aiReview: {

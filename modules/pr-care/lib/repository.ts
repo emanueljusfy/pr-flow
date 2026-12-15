@@ -13,6 +13,7 @@ import {
   type PrCareConfigDto,
   type PrCareRoundDto
 } from "@/modules/pr-care/lib/domain";
+import type { CareLiveGraph, CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
 import { prCareCards, prCareConfig, prCarePrs, prCareRounds, type PrCareConfigRow, type PrCareRoundRow } from "@/modules/pr-care/lib/schema";
 
 function parseJson<T>(raw: string, fallback: T): T {
@@ -141,9 +142,27 @@ export async function insertCareRound(trigger: CareRoundTrigger, startedAt: Date
 
 export async function updateCareRound(
   id: string,
-  patch: Partial<{ status: CareRoundStatus; summary: string; log: string; finishedAt: Date }>
+  patch: Partial<{ status: CareRoundStatus; summary: string; log: string; finishedAt: Date; graph: string | null }>
 ): Promise<void> {
   await getDb().update(prCareRounds).set(patch).where(eq(prCareRounds.id, id));
+}
+
+export async function updateCareRoundGraph(id: string, graph: CareLiveGraph): Promise<void> {
+  await updateCareRound(id, { graph: JSON.stringify(graph) });
+}
+
+/** Latest round that has a graph JSON, or the latest round with null graph when none published yet. */
+export async function getLatestCareRoundSnapshot(): Promise<CareLiveSnapshot | null> {
+  const rows = await getDb().select().from(prCareRounds).orderBy(desc(prCareRounds.startedAt)).limit(1);
+  const row = rows[0];
+  if (!row) {
+    return null;
+  }
+  return {
+    roundId: row.id,
+    status: row.status as CareRoundStatus,
+    graph: row.graph ? parseJson<CareLiveGraph | null>(row.graph, null) : null
+  };
 }
 
 export async function listCareRounds(limit = 30): Promise<PrCareRoundDto[]> {

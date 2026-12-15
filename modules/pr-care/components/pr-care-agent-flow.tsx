@@ -1,0 +1,185 @@
+"use client";
+
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  Background,
+  Controls,
+  ReactFlow,
+  ReactFlowProvider,
+  useEdgesState,
+  useNodesState,
+  type Edge,
+  type Node,
+  type NodeTypes
+} from "@xyflow/react";
+import "@xyflow/react/dist/style.css";
+import { Surface } from "@/components/ui/surface";
+import { ptBR } from "@/modules/messages/pt-BR";
+import { CareAgentNode, CareOrchestratorNode } from "@/modules/pr-care/components/pr-care-flow-nodes";
+import type { CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
+import {
+  careGraphToFlowElements,
+  type CareAgentFlowNodeData,
+  type CareOrchestratorNodeData
+} from "@/modules/pr-care/lib/to-flow-elements";
+
+type CareFlowNode = Node<CareOrchestratorNodeData | CareAgentFlowNodeData>;
+
+const copy = ptBR.prCare.flow;
+
+const nodeTypes: NodeTypes = {
+  careOrchestrator: CareOrchestratorNode,
+  careAgent: CareAgentNode
+};
+
+function applySnapshot(
+  snapshot: CareLiveSnapshot,
+  setNodes: (nodes: CareFlowNode[]) => void,
+  setEdges: (edges: Edge[]) => void
+): void {
+  if (!snapshot.graph) {
+    setNodes([]);
+    setEdges([]);
+    return;
+  }
+  const { nodes, edges } = careGraphToFlowElements(snapshot.graph);
+  setNodes(nodes);
+  setEdges(edges);
+}
+
+function PrCareAgentFlowCanvas() {
+  const [snapshot, setSnapshot] = useState<CareLiveSnapshot | null>(null);
+  const [loadError, setLoadError] = useState(false);
+  const [nodes, setNodes, onNodesChange] = useNodesState<CareFlowNode>([]);
+  const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
+
+  const ingest = useCallback(
+    (next: CareLiveSnapshot) => {
+      setSnapshot(next);
+      setLoadError(false);
+      applySnapshot(next, setNodes, setEdges);
+    },
+    [setNodes, setEdges]
+  );
+
+  const fetchLive = useCallback(async () => {
+    try {
+      const response = await fetch("/api/prs/care/live", { cache: "no-store" });
+      if (!response.ok) {
+        setLoadError(true);
+        return;
+      }
+      ingest((await response.json()) as CareLiveSnapshot);
+    } catch {
+      setLoadError(true);
+    }
+  }, [ingest]);
+
+  useEffect(() => {
+    void fetchLive();
+  }, [fetchLive]);
+
+  useEffect(() => {
+    let source: EventSource | null = null;
+    let cancelled = false;
+    let retryTimer: number | undefined;
+
+    const connect = () => {
+      if (cancelled) {
+        return;
+      }
+      source?.close();
+      source = new EventSource("/api/prs/care/events");
+      source.addEventListener("ready", (event) => {
+        try {
+          ingest(JSON.parse((event as MessageEvent).data) as CareLiveSnapshot);
+        } catch {
+          void fetchLive();
+        }
+      });
+      source.addEventListener("graph", (event) => {
+        try {
+          ingest(JSON.parse((event as MessageEvent).data) as CareLiveSnapshot);
+        } catch {
+          // keep last good snapshot
+        }
+      });
+      source.onerror = () => {
+        source?.close();
+        source = null;
+        // Re-fetch snapshot then reconnect so we never invent nodes.
+        void fetchLive().finally(() => {
+          if (!cancelled) {
+            retryTimer = window.setTimeout(connect, 1_500);
+          }
+        });
+      };
+    };
+
+    connect();
+    return () => {
+      cancelled = true;
+      if (retryTimer) {
+        window.clearTimeout(retryTimer);
+      }
+      source?.close();
+    };
+  }, [fetchLive, ingest]);
+
+  const empty = !snapshot?.graph;
+  const live = snapshot?.status === "running";
+
+  const statusLabel = useMemo(() => {
+    if (loadError) {
+      return copy.loadError;
+    }
+    if (empty) {
+      return copy.empty;
+    }
+    return live ? copy.live : copy.frozen;
+  }, [empty, live, loadError]);
+
+  return (
+    <Surface className="flex flex-col gap-2 p-4">
+      <div className="flex items-baseline justify-between gap-2">
+        <h2 className="text-sm font-medium text-[var(--app-text)]">{copy.title}</h2>
+        <p className="text-xs text-[var(--app-text-muted)]" data-testid="pr-care-flow-status">
+          {statusLabel}
+        </p>
+      </div>
+      {empty ? (
+        <p className="py-10 text-center text-sm text-[var(--app-text-muted)]" data-testid="pr-care-flow-empty">
+          {copy.empty}
+        </p>
+      ) : (
+        <div className="h-[360px] w-full overflow-hidden rounded-md border border-[var(--app-border)]" data-testid="pr-care-flow-canvas">
+          <ReactFlow
+            nodes={nodes}
+            edges={edges}
+            onNodesChange={onNodesChange}
+            onEdgesChange={onEdgesChange}
+            nodeTypes={nodeTypes}
+            fitView
+            proOptions={{ hideAttribution: true }}
+            nodesDraggable={false}
+            nodesConnectable={false}
+            elementsSelectable={false}
+            minZoom={0.4}
+            maxZoom={1.5}
+          >
+            <Background gap={16} size={1} color="var(--app-border)" />
+            <Controls showInteractive={false} />
+          </ReactFlow>
+        </div>
+      )}
+    </Surface>
+  );
+}
+
+export function PrCareAgentFlow() {
+  return (
+    <ReactFlowProvider>
+      <PrCareAgentFlowCanvas />
+    </ReactFlowProvider>
+  );
+}

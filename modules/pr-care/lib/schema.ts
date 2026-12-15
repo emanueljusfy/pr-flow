@@ -29,6 +29,8 @@ export const prCareRounds = sqliteTable("pr_care_rounds", {
   status: text("status").notNull(),
   summary: text("summary").notNull().default(""),
   log: text("log").notNull().default(""),
+  /** JSON `CareLiveGraph` for the agent flowchart; null on rounds that never published one. */
+  graph: text("graph"),
   startedAt: integer("started_at", { mode: "timestamp_ms" }).notNull(),
   finishedAt: integer("finished_at", { mode: "timestamp_ms" })
 });
