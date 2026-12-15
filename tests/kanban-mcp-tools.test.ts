@@ -89,14 +89,18 @@ describe("kanban MCP tools", () => {
   it("surfaces not found as tool error", () =>
     withKanbanTestDb(async () => {
       const client = await connectClient();
-      const message = await callError(client, "rename_kanban_column", { id: "missing", name: "X" });
-      expect(message).toMatch(/não encontrad/i);
+      const columnMessage = await callError(client, "rename_kanban_column", { id: "missing", name: "X" });
+      expect(columnMessage).toMatch(/não encontrad/i);
+      const cardMessage = await callError(client, "update_kanban_card", { id: "missing-card", title: "X" });
+      expect(cardMessage).toMatch(/não encontrad/i);
     }));
 
   it("instructions require confirm before destructive kanban deletes", () => {
     expect(PR_FLOW_MCP_INSTRUCTIONS).toMatch(/\*_kanban_\*/);
-    expect(PR_FLOW_MCP_INSTRUCTIONS).toMatch(/delete_kanban_column/);
-    expect(PR_FLOW_MCP_INSTRUCTIONS).toMatch(/delete_kanban_card/);
-    expect(PR_FLOW_MCP_INSTRUCTIONS.toLowerCase()).toMatch(/confirm/);
+    const kanbanDeleteLine = PR_FLOW_MCP_INSTRUCTIONS.split("\n").find(
+      (line) => line.includes("delete_kanban_column") && line.includes("delete_kanban_card")
+    );
+    expect(kanbanDeleteLine).toBeDefined();
+    expect(kanbanDeleteLine!.toLowerCase()).toMatch(/confirm/);
   });
 });
