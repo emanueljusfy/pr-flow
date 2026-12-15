@@ -23,7 +23,11 @@ import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
 import { Textarea } from "@/components/ui/textarea";
 import { ptBR } from "@/modules/messages/pt-BR";
+import { moveColumnIdToTargetIndex } from "@/modules/kanban/lib/column-order";
 import type { KanbanBoard, KanbanCard, KanbanColumn } from "@/modules/kanban/lib/kanban-service";
+
+const COLUMN_MIME = "text/kanban-column";
+const CARD_MIME = "text/kanban-card";
 
 type LoadState = "loading" | "ready" | "error";
 
@@ -223,6 +227,40 @@ export function KanbanPage() {
     });
   }
 
+  async function handleDropColumn(draggedId: string, targetId: string) {
+    if (!board) {
+      return;
+    }
+    const currentIds = board.columns.map((column) => column.id);
+    const nextIds = moveColumnIdToTargetIndex(currentIds, draggedId, targetId);
+    if (!nextIds) {
+      return;
+    }
+    const byId = new Map(board.columns.map((column) => [column.id, column]));
+    const optimistic: KanbanBoard = {
+      columns: nextIds.map((id, position) => {
+        const column = byId.get(id)!;
+        return { ...column, position };
+      })
+    };
+    setBoard(optimistic);
+    const response = await fetch("/api/kanban/column-order", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ clientId: clientIdRef.current, columnIds: nextIds })
+    });
+    if (!response.ok) {
+      await loadBoardQuiet();
+      return;
+    }
+    const body = (await readJson(response)) as { board?: KanbanBoard } | undefined;
+    if (body?.board) {
+      setBoard(body.board);
+    } else {
+      await loadBoardQuiet();
+    }
+  }
+
   if (state === "loading" && !board) {
     return (
       <Surface variant="dashed" className="flex flex-1 items-center justify-center p-6 text-sm text-[var(--app-text-muted)]">
@@ -273,6 +311,7 @@ export function KanbanPage() {
       >
         {board.columns.map((column) => {
           const draft = cardDrafts[column.id] ?? { title: "", description: "" };
+          const renaming = renamingColumnId === column.id;
           return (
             <Surface
               key={column.id}
@@ -281,16 +320,37 @@ export function KanbanPage() {
               onDragOver={(event) => event.preventDefault()}
               onDrop={(event) => {
                 event.preventDefault();
-                const cardId = event.dataTransfer.getData("text/kanban-card");
+                const draggedColumnId = event.dataTransfer.getData(COLUMN_MIME);
+                if (draggedColumnId) {
+                  void handleDropColumn(draggedColumnId, column.id);
+                  return;
+                }
+                const cardId = event.dataTransfer.getData(CARD_MIME);
                 if (!cardId) {
                   return;
                 }
                 void handleDropCard(cardId, column.id, column.cards.length);
               }}
             >
-              <div className="flex items-start gap-2">
+              <div
+                className={
+                  renaming
+                    ? "flex items-start gap-2"
+                    : "flex cursor-grab items-start gap-2 active:cursor-grabbing"
+                }
+                draggable={!renaming}
+                aria-label={ptBR.kanban.columnHeaderAriaLabel(column.name)}
+                onDragStart={(event) => {
+                  if (renaming) {
+                    event.preventDefault();
+                    return;
+                  }
+                  event.dataTransfer.setData(COLUMN_MIME, column.id);
+                  event.dataTransfer.effectAllowed = "move";
+                }}
+              >
                 <Columns3 className="mt-0.5 size-4 shrink-0 text-[var(--app-text-muted)]" />
-                {renamingColumnId === column.id ? (
+                {renaming ? (
                   <Input
                     value={renameValue}
                     autoFocus
@@ -319,6 +379,7 @@ export function KanbanPage() {
                         variant="ghost"
                         size="icon-sm"
                         aria-label={`${ptBR.kanban.renameColumn} ${column.name}`}
+                        onPointerDown={(event) => event.stopPropagation()}
                       />
                     }
                   >
@@ -351,7 +412,7 @@ export function KanbanPage() {
                     className="cursor-grab p-2 active:cursor-grabbing"
                     draggable
                     onDragStart={(event) => {
-                      event.dataTransfer.setData("text/kanban-card", card.id);
+                      event.dataTransfer.setData(CARD_MIME, card.id);
                       event.dataTransfer.setData("text/kanban-from-column", column.id);
                       event.dataTransfer.setData("text/kanban-from-index", String(index));
                       event.dataTransfer.effectAllowed = "move";
@@ -360,7 +421,7 @@ export function KanbanPage() {
                     onDrop={(event) => {
                       event.preventDefault();
                       event.stopPropagation();
-                      const cardId = event.dataTransfer.getData("text/kanban-card");
+                      const cardId = event.dataTransfer.getData(CARD_MIME);
                       if (!cardId) {
                         return;
                       }

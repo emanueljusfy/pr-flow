@@ -812,6 +812,7 @@ export const ptBR = {
     emptyColumn: "Nenhum card nesta coluna",
     boardAriaLabel: "Board kanban",
     columnAriaLabel: (name: string) => `Coluna ${name}`,
+    columnHeaderAriaLabel: (name: string) => `Mover coluna ${name}`,
     errors: {
       columnNotFound: (id: string) => `Coluna não encontrada: ${id}.`,
       cardNotFound: (id: string) => `Card não encontrado: ${id}.`,
