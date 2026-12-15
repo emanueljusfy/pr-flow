@@ -37,8 +37,9 @@ Implementação dos tokens: `app/globals.css` (`.dark`).
 | `/journal` | Notas markdown por dia |
 | `/jira` | Tickets Jira atribuídos ao usuário |
 | `/whiteboard` | Quadro (tldraw) salvo no SQLite (`whiteboard_records`); a aba sincroniza por `/api/whiteboard*` (SSE) e agentes editam pelo MCP (`*_whiteboard_*`); preset de cores em `modules/whiteboard/` |
+| `/kanban` | Board singleton de colunas/cards (SQLite); UI + SSE em `/api/kanban*`; agentes editam pelo MCP (`*_kanban_*`); módulo `modules/kanban/` |
 | `/settings/*` | Configurações em abas: `alerts`, `crons` (forçar execução com confirmação manual), `repositories`, `local-docker` |
-| `/api/mcp` | Servidor MCP (PRs + Slack + DM ao dono + quadro) — ferramentas em `modules/mcp/lib/tools/` |
+| `/api/mcp` | Servidor MCP (PRs + Slack + DM ao dono + quadro + kanban) — ferramentas em `modules/mcp/lib/tools/` |
 
 Redirect `/` → `/dashboard`.
 

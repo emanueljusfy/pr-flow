@@ -1,5 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerArtifactTools } from "@/modules/mcp/lib/tools/artifact-tools";
+import { registerKanbanTools } from "@/modules/mcp/lib/tools/kanban-tools";
 import { registerPrTools } from "@/modules/mcp/lib/tools/pr-tools";
 import { registerPrivateMessageTools } from "@/modules/mcp/lib/tools/private-message-tools";
 import { registerSlackThreadTools } from "@/modules/mcp/lib/tools/slack-thread-tools";
@@ -22,6 +23,8 @@ export const PR_FLOW_MCP_INSTRUCTIONS = [
   "The *_artifact_* tools manage the user's artifacts (PR Flow /artifacts): documents split into tabs, each tab is Markdown (GFM tables, `- [ ]` checklists, fenced code). An open page follows your writes live.",
   "Call get_artifact before edit_artifact: old_str must match the tab's text exactly and occur once. Use update_artifact only to rewrite a whole tab; every write is saved as a version the user can restore.",
   "delete_artifact erases the document with its tabs and versions: confirm with the user before calling it.",
+  "The *_kanban_* tools manage the user's singleton kanban board (PR Flow /kanban): columns and cards with title, short description, and order. An open /kanban tab follows writes live.",
+  "Call get_kanban before mutating. delete_kanban_column and delete_kanban_card are destructive: confirm with the user before calling them. A column with cards or the last column cannot be deleted.",
   "Messages and errors returned by the tools are in Brazilian Portuguese; answer the user in the language they use."
 ].join("\n");
 
@@ -37,6 +40,7 @@ export function createPrFlowMcpServer(): McpServer {
   registerSlackThreadTools(server);
   registerWhiteboardTools(server);
   registerArtifactTools(server);
+  registerKanbanTools(server);
 
   return server;
 }

@@ -106,6 +106,13 @@
       "when": 1793300000000,
       "tag": "0014_pr_care_round_graph",
       "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "6",
+      "when": 1793400000000,
+      "tag": "0015_kanban",
+      "breakpoints": true
     }
   ]
 }

@@ -783,6 +783,46 @@ export const ptBR = {
       reorderMismatch: "tabIds precisa conter exatamente as abas do artefato, sem repetir nem faltar.",
       invalidBody: (message: string) => `Requisição inválida: ${message}`
     }
+  },
+  kanban: {
+    navTitle: "Kanban",
+    pageTitle: "Kanban",
+    pageHelp:
+      "Board de colunas e cards pra organizar trabalho. Fica salvo no PR Flow e agentes mexem pelo MCP.",
+    loading: "Carregando kanban…",
+    loadError: "Não foi possível carregar o kanban.",
+    retry: "Tentar novamente",
+    addColumn: "Nova coluna",
+    addCard: "Novo card",
+    columnNameLabel: "Nome da coluna",
+    cardTitleLabel: "Título do card",
+    cardDescriptionLabel: "Descrição",
+    renameColumn: "Renomear coluna",
+    deleteColumn: "Excluir coluna",
+    deleteColumnTitle: "Excluir coluna?",
+    deleteColumnBody: (name: string) =>
+      `A coluna "${name}" será excluída. Só dá pra excluir se estiver vazia.`,
+    editCard: "Editar card",
+    deleteCard: "Excluir card",
+    deleteCardTitle: "Excluir card?",
+    deleteCardBody: (title: string) => `O card "${title}" será excluído.`,
+    confirmDelete: "Excluir",
+    cancel: "Cancelar",
+    save: "Salvar",
+    emptyColumn: "Nenhum card nesta coluna",
+    boardAriaLabel: "Board kanban",
+    columnAriaLabel: (name: string) => `Coluna ${name}`,
+    errors: {
+      columnNotFound: (id: string) => `Coluna não encontrada: ${id}.`,
+      cardNotFound: (id: string) => `Card não encontrado: ${id}.`,
+      columnNameInvalid: (max: number) => `O nome da coluna precisa ter de 1 a ${max} caracteres.`,
+      cardTitleInvalid: (max: number) => `O título do card precisa ter de 1 a ${max} caracteres.`,
+      descriptionInvalid: (max: number) => `A descrição passa de ${max} caracteres.`,
+      columnNotEmpty: "Não dá para excluir uma coluna que ainda tem cards.",
+      lastColumn: "Não dá para excluir a única coluna do board.",
+      columnOrderInvalid: "columnIds precisa conter exatamente as colunas do board, sem repetir nem faltar.",
+      invalidBody: (message: string) => `Requisição inválida: ${message}`
+    }
   }
 } as const;
 

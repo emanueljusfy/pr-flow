@@ -2,7 +2,16 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BookOpen, FileText, GitPullRequest, LayoutDashboard, PenTool, Settings, Ticket } from "lucide-react";
+import {
+  BookOpen,
+  Columns3,
+  FileText,
+  GitPullRequest,
+  LayoutDashboard,
+  PenTool,
+  Settings,
+  Ticket
+} from "lucide-react";
 import {
   Sidebar,
   SidebarContent,
@@ -49,6 +58,11 @@ const navItems = [
     title: ptBR.artifacts.navTitle,
     href: "/artifacts",
     icon: FileText
+  },
+  {
+    title: ptBR.kanban.navTitle,
+    href: "/kanban",
+    icon: Columns3
   }
 ] as const;
 

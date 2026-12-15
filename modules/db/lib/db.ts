@@ -17,6 +17,7 @@ import { prAiReviewConfig, prAiReviewRuns } from "@/modules/pr-ai-review/lib/sch
 import { summaries } from "@/modules/dashboard/lib/dashboard-briefing-schema";
 import { whiteboardMeta, whiteboardRecords } from "@/modules/whiteboard/lib/schema";
 import { artifactTabs, artifactVersions, artifacts } from "@/modules/artifacts/lib/schema";
+import { kanbanCards, kanbanColumns } from "@/modules/kanban/lib/schema";
 import { slackPrivateMessageDedupe } from "@/modules/slack/lib/schema";
 import { prCareCards, prCareConfig, prCarePrs, prCareRounds } from "@/modules/pr-care/lib/schema";
 import { openNodeSqlite, type NodeSqliteClient } from "@/modules/db/lib/node-sqlite";
@@ -37,6 +38,8 @@ const schema = {
   artifacts,
   artifactTabs,
   artifactVersions,
+  kanbanColumns,
+  kanbanCards,
   slackPrivateMessageDedupe,
   prCareCards,
   prCareConfig,
