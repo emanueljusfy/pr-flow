@@ -7,7 +7,7 @@ export const ptBR = {
   prDecisions: {
     title: "Decisões do PR",
     description:
-      "Monte e poste no PR o comentário que a rotina cuidar-prs lê: uma linha por comando (aceito, recuso ou Dn: texto).",
+      "Escolha o que fazer em cada item. O comentário sai no PR descrevendo o que vai ser feito, e a rotina cuida do resto.",
     prLink: (label: string) => `Abrir ${label} no GitHub`,
     stateMissing: "Arquivo de estado do cuidar-prs não encontrado; mostrando só os IDs.",
     stateInvalid: "Arquivo de estado do cuidar-prs em formato inesperado; mostrando só os IDs.",
@@ -15,7 +15,8 @@ export const ptBR = {
     decidedLabel: {
       accept: "Você já aceitou",
       reject: "Você já recusou",
-      other: "Você já respondeu"
+      other: "Você já respondeu",
+      done: "Você já marcou como feito"
     },
     decidedHint: "A rotina aplica na próxima rodada.",
     closed: "Decisão já fechada pela rotina; não tem mais o que responder.",
@@ -28,7 +29,9 @@ export const ptBR = {
     accept: "Aceitar",
     reject: "Recusar",
     other: "Outra",
+    done: "Já fiz",
     none: "Sem decisão",
+    manualHint: "Só você consegue fazer isso; a rotina não tem permissão.",
     acceptAll: "Aceitar tudo",
     otherPlaceholder: "Decisão em uma linha",
     otherAriaLabel: (id: string) => `Texto da decisão ${id}`,
@@ -530,8 +533,52 @@ export const ptBR = {
           } as Record<string, string>
         )[phase] ?? phase,
       agentStatus: (status: string) =>
-        ({ queued: "na fila", running: "rodando", succeeded: "ok", failed: "falhou" } as Record<string, string>)[status] ??
-        status
+        (
+          {
+            queued: "na fila",
+            running: "rodando",
+            succeeded: "ok",
+            failed: "falhou",
+            ready: "pronta",
+            watching: "aberta",
+            merged: "mergeada"
+          } as Record<string, string>
+        )[status] ?? status,
+      readyBadge: "pronta p/ merge",
+      pending: (kind: string) =>
+        (
+          {
+            classify: "classificar",
+            no_ft: "sem FT",
+            conflict: "conflito",
+            ci: "CI",
+            comments: "comentários",
+            decision: "decisão",
+            lane: "raia",
+            remind_decision: "lembrar",
+            changes_requested: "mudanças",
+            hygiene: "higiene",
+            notify_ready: "avisar"
+          } as Record<string, string>
+        )[kind] ?? kind,
+      ticketNoFt: "Sem FT",
+      ticketMeta: (agents: number, prs: number, ready = 0) => {
+        const agentLabel = agents === 1 ? "1 agente" : agents > 1 ? `${agents} agentes` : null;
+        const readyLabel = ready === 1 ? "1 pronta" : ready > 1 ? `${ready} prontas` : null;
+        const prLabel = prs === 1 ? "1 PR" : `${prs} PRs`;
+        if (agentLabel && readyLabel) {
+          return `${agentLabel} · ${readyLabel} · ${prLabel}`;
+        }
+        if (agentLabel) {
+          return `${agentLabel} · ${prLabel}`;
+        }
+        if (readyLabel) {
+          return readyLabel;
+        }
+        return prLabel;
+      },
+      openTicketAria: (ft: string) => `Abrir ${ft} no Jira`,
+      openPrAria: (prKey: string) => `Abrir ${prKey} no GitHub`
     }
   },
   aiReview: {
@@ -810,6 +857,7 @@ export const ptBR = {
     cancel: "Cancelar",
     save: "Salvar",
     emptyColumn: "Nenhum card nesta coluna",
+    openCardAriaLabel: (title: string) => `Abrir card ${title}`,
     boardAriaLabel: "Board kanban",
     columnAriaLabel: (name: string) => `Coluna ${name}`,
     columnHeaderAriaLabel: (name: string) => `Mover coluna ${name}`,

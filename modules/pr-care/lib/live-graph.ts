@@ -1,4 +1,10 @@
-import type { CarePending, CarePr, CareRoundStatus } from "@/modules/pr-care/lib/domain";
+import {
+  CARE_MERGED_DASH_MS,
+  type CarePending,
+  type CarePr,
+  type CareRoundStatus,
+  type CareState
+} from "@/modules/pr-care/lib/domain";
 
 export const CARE_ORCHESTRATOR_ID = "orchestrator";
 
@@ -25,18 +31,38 @@ export const CARE_ORCHESTRATOR_PHASES: readonly CareOrchestratorPhase[] = [
   "failed"
 ];
 
-export type CareAgentNodeStatus = "queued" | "running" | "succeeded" | "failed";
+export type CareAgentNodeStatus =
+  | "queued"
+  | "running"
+  | "succeeded"
+  | "failed"
+  | "ready"
+  | "watching"
+  | "merged";
+
+/** Statuses that are not active agent work (excluded from ticket agentCount). */
+export const CARE_AGENT_NON_WORK_STATUSES: ReadonlySet<CareAgentNodeStatus> = new Set([
+  "ready",
+  "watching",
+  "merged"
+]);
 
 export type CareLiveAgentNode = {
   id: string;
   prKey: string;
   repo: string;
   number: number;
+  /** Jira ticket key when known; null groups under "Sem FT" in the flowchart. */
+  ft: string | null;
   pending: CarePending[];
   status: CareAgentNodeStatus;
   summary?: string;
   error?: string;
 };
+
+export function careTicketNodeId(ft: string | null): string {
+  return ft ? `ticket:${ft}` : "ticket:none";
+}
 
 export type CareLiveEdgeKind = "dispatch" | "chain";
 
@@ -78,39 +104,152 @@ export function setCareLivePhase(graph: CareLiveGraph, phase: CareOrchestratorPh
   };
 }
 
-/** Builds agent nodes (queued) plus orchestrator dispatch edges and chain edges between stacked PRs. */
-export function buildCareAgentGraph(graph: CareLiveGraph, chains: readonly (readonly CarePr[])[]): CareLiveGraph {
+/** Card fields for a PR that left the open set but still sits on the dash. */
+export type CareMergedDashPr = {
+  key: string;
+  repo: string;
+  number: number;
+  ft: string | null;
+};
+
+function parseCarePrKey(key: string): { repo: string; number: number } | null {
+  const match = /^(.+)#(\d+)$/.exec(key);
+  if (!match) {
+    return null;
+  }
+  return { repo: match[1], number: Number(match[2]) };
+}
+
+/**
+ * PRs that left the open set within CARE_MERGED_DASH_MS (plus keys just closed this round).
+ * Used so merge cards stay on the dash for 5 minutes.
+ */
+export function careRecentlyMergedForDash(
+  state: CareState,
+  now: Date,
+  justClosed: readonly string[] = []
+): CareMergedDashPr[] {
+  const cutoff = now.getTime() - CARE_MERGED_DASH_MS;
+  const keys = new Set<string>(justClosed);
+  for (const [key, seen] of Object.entries(state.prs)) {
+    if (!seen.closed || !seen.closedAt) {
+      continue;
+    }
+    const closedAt = Date.parse(seen.closedAt);
+    if (Number.isNaN(closedAt) || closedAt < cutoff) {
+      continue;
+    }
+    keys.add(key);
+  }
+
+  const out: CareMergedDashPr[] = [];
+  for (const key of keys) {
+    const parsed = parseCarePrKey(key);
+    if (!parsed) {
+      continue;
+    }
+    const seen = state.prs[key];
+    out.push({
+      key,
+      repo: parsed.repo,
+      number: parsed.number,
+      ft: seen?.ft ?? null
+    });
+  }
+  return out;
+}
+
+/** Pending shown on the card: keep conflict visible while the PR is still CONFLICTING. */
+function displayPending(pr: CarePr): CarePending[] {
+  const pending = [...pr.pending];
+  if (pr.mergeable === "CONFLICTING" && !pending.includes("conflict")) {
+    pending.unshift("conflict");
+  }
+  return pending;
+}
+
+function toLiveAgentNode(pr: CarePr, status: CareAgentNodeStatus): CareLiveAgentNode {
+  return {
+    id: careAgentNodeId(pr.key),
+    prKey: pr.key,
+    repo: pr.repo,
+    number: pr.number,
+    ft: pr.ft,
+    pending: displayPending(pr),
+    status
+  };
+}
+
+function toMergedAgentNode(pr: CareMergedDashPr): CareLiveAgentNode {
+  return {
+    id: careAgentNodeId(pr.key),
+    prKey: pr.key,
+    repo: pr.repo,
+    number: pr.number,
+    ft: pr.ft,
+    pending: [],
+    status: "merged"
+  };
+}
+
+function pushDispatch(edges: CareLiveEdge[], prKey: string): void {
+  edges.push({
+    id: `dispatch:${prKey}`,
+    source: CARE_ORCHESTRATOR_ID,
+    target: careAgentNodeId(prKey),
+    kind: "dispatch"
+  });
+}
+
+/**
+ * Builds agent nodes for stacked chains (queued), every other open PR (ready or watching),
+ * and recently merged PRs (merged, 5 min grace). Orchestrator dispatch edges stay per PR;
+ * the UI collapses them onto ticket groups.
+ */
+export function buildCareAgentGraph(
+  graph: CareLiveGraph,
+  chains: readonly (readonly CarePr[])[],
+  openPrs: readonly CarePr[] = [],
+  recentlyMerged: readonly CareMergedDashPr[] = []
+): CareLiveGraph {
   const agents: CareLiveAgentNode[] = [];
   const edges: CareLiveEdge[] = [];
+  const seen = new Set<string>();
 
   for (const chain of chains) {
     let previous: CarePr | null = null;
     for (const pr of chain) {
-      const id = careAgentNodeId(pr.key);
-      agents.push({
-        id,
-        prKey: pr.key,
-        repo: pr.repo,
-        number: pr.number,
-        pending: [...pr.pending],
-        status: "queued"
-      });
-      edges.push({
-        id: `dispatch:${pr.key}`,
-        source: CARE_ORCHESTRATOR_ID,
-        target: id,
-        kind: "dispatch"
-      });
+      agents.push(toLiveAgentNode(pr, "queued"));
+      seen.add(pr.key);
+      pushDispatch(edges, pr.key);
       if (previous) {
         edges.push({
           id: `chain:${previous.key}->${pr.key}`,
           source: careAgentNodeId(previous.key),
-          target: id,
+          target: careAgentNodeId(pr.key),
           kind: "chain"
         });
       }
       previous = pr;
     }
+  }
+
+  for (const pr of openPrs) {
+    if (seen.has(pr.key)) {
+      continue;
+    }
+    agents.push(toLiveAgentNode(pr, pr.ready ? "ready" : "watching"));
+    seen.add(pr.key);
+    pushDispatch(edges, pr.key);
+  }
+
+  for (const pr of recentlyMerged) {
+    if (seen.has(pr.key)) {
+      continue;
+    }
+    agents.push(toMergedAgentNode(pr));
+    seen.add(pr.key);
+    pushDispatch(edges, pr.key);
   }
 
   return {
@@ -138,6 +277,35 @@ export function setCareAgentStatus(
         status,
         summary: detail?.summary ?? agent.summary,
         error: detail?.error ?? (status === "failed" ? agent.error : undefined)
+      };
+    })
+  };
+}
+
+/**
+ * Rebuilds open/merged membership from scratch, then keeps succeeded/failed outcomes
+ * from `previous` so the done snapshot still shows what the round did.
+ */
+export function refreshCareAgentGraph(
+  previous: CareLiveGraph,
+  chains: readonly (readonly CarePr[])[],
+  openPrs: readonly CarePr[],
+  recentlyMerged: readonly CareMergedDashPr[] = []
+): CareLiveGraph {
+  const built = buildCareAgentGraph(previous, chains, openPrs, recentlyMerged);
+  const prior = new Map(previous.agents.map((agent) => [agent.prKey, agent]));
+  return {
+    ...built,
+    agents: built.agents.map((agent) => {
+      const was = prior.get(agent.prKey);
+      if (!was || (was.status !== "succeeded" && was.status !== "failed")) {
+        return agent;
+      }
+      return {
+        ...agent,
+        status: was.status,
+        summary: was.summary,
+        error: was.error
       };
     })
   };

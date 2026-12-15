@@ -104,7 +104,7 @@ export function PrCarePanel() {
   const agents = payload?.agents ?? [];
 
   return (
-    <div className="flex max-w-4xl flex-col gap-4">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.85fr)]">
       <Surface className="flex flex-col gap-4 p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <p className="text-xs text-[var(--app-text-muted)]">
@@ -117,7 +117,7 @@ export function PrCarePanel() {
         </div>
 
         {config ? (
-          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
             <div className="flex items-center gap-2 text-xs text-[var(--app-text)]">
               <Checkbox
                 checked={config.enabled}
@@ -198,12 +198,12 @@ export function PrCarePanel() {
         ) : null}
       </Surface>
 
-      <Surface className="flex flex-col gap-3 p-4">
-        <h2 className="text-sm font-semibold text-[var(--app-text)]">{copy.roundsTitle}</h2>
+      <Surface className="flex max-h-[360px] min-h-[220px] flex-col gap-3 overflow-hidden p-4">
+        <h2 className="shrink-0 text-sm font-semibold text-[var(--app-text)]">{copy.roundsTitle}</h2>
         {rounds.length === 0 ? (
           <p className="text-sm text-[var(--app-text-muted)]">{copy.roundsEmpty}</p>
         ) : (
-          <ul className="flex flex-col gap-2">
+          <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
             {rounds.map((round) => (
               <li key={round.id} className="text-sm text-[var(--app-text)]">
                 <details>

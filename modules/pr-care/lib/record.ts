@@ -1,6 +1,7 @@
 import { careIsoSeconds, careLocalDay } from "@/modules/pr-care/lib/care-time";
 import type {
   CareDecisionItem,
+  CarePr,
   CarePrState,
   CareResult,
   CareState
@@ -29,6 +30,36 @@ export function assignDecisionIds(
     const reused = known.get(`${item.link ?? ""}\u0000${item.what}`);
     return { ...item, id: reused ?? `D${next++}` };
   });
+}
+
+const SETTLED_MAX = 20;
+
+/**
+ * Takes out of a result the items that reopen a settled subject: new ones that point at a comment or
+ * review older than the last decision, in a round where nobody said anything new.
+ */
+export function splitReopenedItems(
+  pr: CarePr,
+  result: CareResult
+): { result: CareResult; reopened: NonNullable<CareResult["needsYou"]> } {
+  const settledAt = pr.settled.map((item) => item.at).sort().at(-1);
+  if (!result.needsYou || !settledAt || pr.commands.length > 0 || pr.newConversation.length > 0) {
+    return { result, reopened: [] };
+  }
+  const openIds = new Set(pr.decisions.map((item) => item.id));
+  const openLinks = new Set(pr.decisions.map((item) => item.link));
+  const saidAt = new Map([
+    ...pr.conversation.map((comment) => [comment.url, comment.version] as const),
+    ...pr.history.map((entry) => [entry.url, entry.at] as const)
+  ]);
+  const isReopened = (item: { id?: string; link?: string }) => {
+    const at = item.link ? saidAt.get(item.link) : undefined;
+    return !(item.id && openIds.has(item.id)) && !openLinks.has(item.link) && at !== undefined && at <= settledAt;
+  };
+  return {
+    result: { ...result, needsYou: result.needsYou.filter((item) => !isReopened(item)) },
+    reopened: result.needsYou.filter(isReopened)
+  };
 }
 
 function prState(state: CareState, key: string): CarePrState {
@@ -65,6 +96,9 @@ export function applyCareRound(input: {
   }
 
   for (const pr of collection.prs) {
+    const seen = prState(state, pr.key);
+    seen.url = pr.url;
+    seen.ft = pr.ft;
     const result = results.get(pr.key);
     if (!result) {
       continue;
@@ -75,8 +109,6 @@ export function applyCareRound(input: {
     if (pr.ft && result.inEpic === false && !state.global.outsideFts.includes(pr.ft)) {
       state.global.outsideFts.push(pr.ft);
     }
-    const seen = prState(state, pr.key);
-    seen.url = pr.url;
     seen.sha = pr.sha;
     for (const thread of pr.threads) {
       if (thread.id in result.threads) {
@@ -105,14 +137,37 @@ export function applyCareRound(input: {
     }
     if (result.needsYou) {
       const previous = seen.decisions;
-      const items = assignDecisionIds(result.needsYou, previous?.items ?? [], previous?.lastId ?? 0);
+      const lastId = Math.max(previous?.lastId ?? 0, seen.lastDecisionId ?? 0);
+      const items = assignDecisionIds(result.needsYou, previous?.items ?? [], lastId);
+      const usedId = Math.max(lastId, ...items.map((item) => idNumber(item.id)));
+      if (usedId > 0) {
+        seen.lastDecisionId = usedId;
+      }
+      const settled = pr.commands.flatMap((command) => {
+        const item = pr.decisions.find((decision) => decision.id === command.id);
+        return item && !items.some((open) => open.id === command.id)
+          ? [{
+              id: item.id,
+              action: command.action,
+              what: item.task ?? item.what,
+              text: command.text,
+              link: item.link,
+              commentUrl: command.commentUrl,
+              at: careIsoSeconds(now)
+            }]
+          : [];
+      });
+      if (settled.length > 0) {
+        const ids = new Set(settled.map((item) => item.id));
+        seen.settled = [...(seen.settled ?? []).filter((item) => !ids.has(item.id)), ...settled].slice(-SETTLED_MAX);
+      }
       if (items.length > 0) {
         const hadItems = (previous?.items.length ?? 0) > 0;
         seen.decisions = {
           items,
           since: hadItems ? (previous?.since ?? null) : careIsoSeconds(now),
           remindedOn: hadItems ? (previous?.remindedOn ?? null) : today,
-          lastId: Math.max(previous?.lastId ?? 0, ...items.map((item) => idNumber(item.id)))
+          lastId: usedId
         };
       } else {
         delete seen.decisions;
@@ -122,7 +177,11 @@ export function applyCareRound(input: {
   }
 
   for (const key of collection.closed) {
-    prState(state, key).closed = true;
+    const seen = prState(state, key);
+    if (!seen.closed) {
+      seen.closedAt = now.toISOString();
+    }
+    seen.closed = true;
   }
   return state;
 }

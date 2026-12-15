@@ -1,57 +1,337 @@
 import type { Edge, Node } from "@xyflow/react";
+import { getJiraBrowseUrl } from "@/modules/jira-issue-key";
+import { ptBR } from "@/modules/messages/pt-BR";
+import { CARE_ORG } from "@/modules/pr-care/lib/domain";
 import {
+  CARE_AGENT_NON_WORK_STATUSES,
   CARE_ORCHESTRATOR_ID,
+  careTicketNodeId,
   type CareLiveAgentNode,
   type CareLiveGraph,
   type CareOrchestratorPhase
 } from "@/modules/pr-care/lib/live-graph";
 
-export type CareOrchestratorNodeData = { phase: CareOrchestratorPhase; label: string };
+/** GitHub PR URL for a care agent card (org is always jusfy). */
+export function carePrGithubUrl(repo: string, number: number): string {
+  return `https://github.com/${CARE_ORG}/${repo}/pull/${number}`;
+}
+
+/** Jira browse URL for a ticket group; null when there is no FT. */
+export function careTicketBrowseUrl(ft: string | null | undefined): string | null {
+  if (!ft || !ft.trim()) {
+    return null;
+  }
+  return getJiraBrowseUrl(ft.trim());
+}
+
+export type CareOrchestratorNodeData = {
+  phase: CareOrchestratorPhase;
+  label: string;
+  /** True while the live round is running — drives the dashed border animation. */
+  busy?: boolean;
+};
 export type CareAgentFlowNodeData = CareLiveAgentNode & { label: string };
+export type CareTicketFlowNodeData = {
+  ft: string | null;
+  label: string;
+  agentCount: number;
+  readyCount: number;
+  prCount: number;
+};
 
-const AGENT_GAP_X = 240;
-const AGENT_Y = 180;
+/** Fixed card width + gutter so agent nodes stay evenly spaced inside a ticket group. */
+export const CARE_AGENT_CARD_WIDTH = 220;
+export const CARE_AGENT_CARD_GAP = 16;
+export const CARE_AGENT_CARD_GAP_Y = 16;
+/** Max agent cards per row inside a ticket — wraps into vertical stacks after this. */
+export const CARE_AGENT_COLS = 3;
+export const CARE_TICKET_PAD_X = 16;
+/** Clears the ticket header (icon + FT label + meta) so agent cards do not cover it. */
+export const CARE_TICKET_PAD_TOP = 58;
+export const CARE_TICKET_PAD_BOTTOM = 16;
+export const CARE_AGENT_CARD_MIN_HEIGHT = 118;
+export const CARE_TICKET_GAP_X = 32;
+export const CARE_TICKET_GAP_Y = 40;
+/** Soft wrap width for ticket rows so many FTs use vertical space instead of one long line. */
+export const CARE_LAYOUT_MAX_ROW_WIDTH = 1120;
 const ORCH_Y = 24;
+const TICKET_START_Y = 130;
+const ORCH_HALF_WIDTH = 90;
 
-/** Positions the orchestrator above a row of agent nodes; edges keep their kind in `data`. */
-export function careGraphToFlowElements(graph: CareLiveGraph): {
-  nodes: Array<Node<CareOrchestratorNodeData | CareAgentFlowNodeData>>;
+export function careAgentGridCols(prCount: number): number {
+  return Math.min(Math.max(prCount, 1), CARE_AGENT_COLS);
+}
+
+export function careAgentGridRows(prCount: number): number {
+  return Math.ceil(Math.max(prCount, 1) / CARE_AGENT_COLS);
+}
+
+export function careTicketGroupWidth(prCount: number): number {
+  const cols = careAgentGridCols(prCount);
+  return CARE_TICKET_PAD_X * 2 + cols * CARE_AGENT_CARD_WIDTH + (cols - 1) * CARE_AGENT_CARD_GAP;
+}
+
+export function careTicketGroupHeight(prCount: number): number {
+  const rows = careAgentGridRows(prCount);
+  return (
+    CARE_TICKET_PAD_TOP +
+    rows * CARE_AGENT_CARD_MIN_HEIGHT +
+    (rows - 1) * CARE_AGENT_CARD_GAP_Y +
+    CARE_TICKET_PAD_BOTTOM
+  );
+}
+
+type FlowNodeData = CareOrchestratorNodeData | CareAgentFlowNodeData | CareTicketFlowNodeData;
+
+function ticketKey(ft: string | null | undefined): string {
+  return ft && ft.trim() ? ft.trim() : "";
+}
+
+function groupAgentsByTicket(agents: readonly CareLiveAgentNode[]): Array<{
+  ft: string | null;
+  id: string;
+  agents: CareLiveAgentNode[];
+}> {
+  const order: string[] = [];
+  const buckets = new Map<string, CareLiveAgentNode[]>();
+  for (const agent of agents) {
+    const key = ticketKey(agent.ft);
+    if (!buckets.has(key)) {
+      order.push(key);
+      buckets.set(key, []);
+    }
+    buckets.get(key)!.push(agent);
+  }
+  return order.map((key) => {
+    const ft = key || null;
+    return { ft, id: careTicketNodeId(ft), agents: buckets.get(key)! };
+  });
+}
+
+function countChainRoots(
+  agents: readonly CareLiveAgentNode[],
+  chainTargets: ReadonlySet<string>
+): number {
+  const work = agents.filter((agent) => !CARE_AGENT_NON_WORK_STATUSES.has(agent.status));
+  if (work.length === 0) {
+    return 0;
+  }
+  return Math.max(
+    work.filter((agent) => !chainTargets.has(agent.id)).length,
+    1
+  );
+}
+
+type TicketLayout = {
+  id: string;
+  ft: string | null;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  agents: CareLiveAgentNode[];
+  agentCount: number;
+  readyCount: number;
+};
+
+/** Pack ticket boxes left-to-right, wrapping onto new rows past CARE_LAYOUT_MAX_ROW_WIDTH. */
+export function packTicketRows(
+  tickets: Array<{ id: string; width: number; height: number }>,
+  maxRowWidth = CARE_LAYOUT_MAX_ROW_WIDTH
+): Array<Array<{ id: string; width: number; height: number; x: number; y: number }>> {
+  const rows: Array<Array<{ id: string; width: number; height: number }>> = [];
+  let current: Array<{ id: string; width: number; height: number }> = [];
+  let currentWidth = 0;
+
+  for (const ticket of tickets) {
+    const nextWidth =
+      current.length === 0 ? ticket.width : currentWidth + CARE_TICKET_GAP_X + ticket.width;
+    if (current.length > 0 && nextWidth > maxRowWidth) {
+      rows.push(current);
+      current = [ticket];
+      currentWidth = ticket.width;
+    } else {
+      current.push(ticket);
+      currentWidth = nextWidth;
+    }
+  }
+  if (current.length > 0) {
+    rows.push(current);
+  }
+
+  const rowWidths = rows.map((row) =>
+    row.reduce((sum, ticket, index) => sum + ticket.width + (index > 0 ? CARE_TICKET_GAP_X : 0), 0)
+  );
+  const contentWidth = Math.max(...rowWidths, careTicketGroupWidth(1));
+
+  let y = TICKET_START_Y;
+  return rows.map((row, rowIndex) => {
+    const rowWidth = rowWidths[rowIndex]!;
+    const rowHeight = Math.max(...row.map((ticket) => ticket.height));
+    let x = (contentWidth - rowWidth) / 2;
+    const placed = row.map((ticket) => {
+      const next = { ...ticket, x, y };
+      x += ticket.width + CARE_TICKET_GAP_X;
+      return next;
+    });
+    y += rowHeight + CARE_TICKET_GAP_Y;
+    return placed;
+  });
+}
+
+/** Positions orchestrator → ticket groups → nested agent cards; edges keep their kind in `data`. */
+export function careGraphToFlowElements(
+  graph: CareLiveGraph,
+  options: { busy?: boolean } = {}
+): {
+  nodes: Array<Node<FlowNodeData>>;
   edges: Edge[];
 } {
-  const width = Math.max(graph.agents.length, 1) * AGENT_GAP_X;
-  const orchX = width / 2 - 90;
+  const groups = groupAgentsByTicket(graph.agents);
+  const chainTargets = new Set(
+    graph.edges.filter((edge) => edge.kind === "chain").map((edge) => edge.target)
+  );
 
-  const nodes: Array<Node<CareOrchestratorNodeData | CareAgentFlowNodeData>> = [
+  const sized = groups.map((group) => ({
+    id: group.id,
+    ft: group.ft,
+    width: careTicketGroupWidth(group.agents.length),
+    height: careTicketGroupHeight(group.agents.length),
+    agents: group.agents,
+    agentCount: countChainRoots(group.agents, chainTargets),
+    readyCount: group.agents.filter((agent) => agent.status === "ready").length
+  }));
+
+  const packedRows = packTicketRows(sized);
+  const ticketLayouts: TicketLayout[] = packedRows.flatMap((row) =>
+    row.map((placed) => {
+      const source = sized.find((ticket) => ticket.id === placed.id)!;
+      return {
+        id: source.id,
+        ft: source.ft,
+        x: placed.x,
+        y: placed.y,
+        width: placed.width,
+        height: placed.height,
+        agents: source.agents,
+        agentCount: source.agentCount,
+        readyCount: source.readyCount
+      };
+    })
+  );
+
+  const contentWidth = Math.max(
+    ...ticketLayouts.map((ticket) => ticket.x + ticket.width),
+    careTicketGroupWidth(1)
+  );
+  const orchX = contentWidth / 2 - ORCH_HALF_WIDTH;
+
+  const nodes: Array<Node<FlowNodeData>> = [
     {
       id: CARE_ORCHESTRATOR_ID,
       type: "careOrchestrator",
       position: { x: orchX, y: ORCH_Y },
-      data: { phase: graph.orchestrator.phase, label: "Orquestrador" },
+      data: {
+        phase: graph.orchestrator.phase,
+        label: "Orquestrador",
+        busy: Boolean(options.busy)
+      },
       draggable: false,
       selectable: false
     }
   ];
 
-  graph.agents.forEach((agent, index) => {
+  for (const ticket of ticketLayouts) {
     nodes.push({
-      id: agent.id,
-      type: "careAgent",
-      position: { x: index * AGENT_GAP_X, y: AGENT_Y },
-      data: { ...agent, label: agent.prKey },
+      id: ticket.id,
+      type: "careTicket",
+      position: { x: ticket.x, y: ticket.y },
+      data: {
+        ft: ticket.ft,
+        label: ticket.ft ?? ptBR.prCare.flow.ticketNoFt,
+        agentCount: ticket.agentCount,
+        readyCount: ticket.readyCount,
+        prCount: ticket.agents.length
+      },
+      // none on the group shell so nested agent cards receive clicks; header link opts back in.
+      style: { width: ticket.width, height: ticket.height, pointerEvents: "none" },
       draggable: false,
       selectable: false
     });
-  });
 
-  const edges: Edge[] = graph.edges.map((edge) => ({
-    id: edge.id,
-    source: edge.source,
-    target: edge.target,
-    type: "smoothstep",
-    animated: edge.kind === "dispatch",
-    label: edge.kind === "chain" ? "chain" : undefined,
-    data: { kind: edge.kind }
-  }));
+    ticket.agents.forEach((agent, index) => {
+      const col = index % CARE_AGENT_COLS;
+      const row = Math.floor(index / CARE_AGENT_COLS);
+      nodes.push({
+        id: agent.id,
+        type: "careAgent",
+        parentId: ticket.id,
+        extent: "parent",
+        position: {
+          x: CARE_TICKET_PAD_X + col * (CARE_AGENT_CARD_WIDTH + CARE_AGENT_CARD_GAP),
+          y: CARE_TICKET_PAD_TOP + row * (CARE_AGENT_CARD_MIN_HEIGHT + CARE_AGENT_CARD_GAP_Y)
+        },
+        data: { ...agent, label: agent.prKey },
+        // React Flow sets pointer-events:none when the node is not selectable/draggable.
+        style: { width: CARE_AGENT_CARD_WIDTH, pointerEvents: "all" },
+        draggable: false,
+        selectable: false
+      });
+    });
+  }
+
+  const ticketByAgentId = new Map<string, string>();
+  for (const ticket of ticketLayouts) {
+    for (const agent of ticket.agents) {
+      ticketByAgentId.set(agent.id, ticket.id);
+    }
+  }
+
+  const edges: Edge[] = [];
+  const seenDispatchTickets = new Set<string>();
+
+  for (const edge of graph.edges) {
+    if (edge.kind === "dispatch") {
+      const ticketId = ticketByAgentId.get(edge.target);
+      if (!ticketId || seenDispatchTickets.has(ticketId)) {
+        continue;
+      }
+      seenDispatchTickets.add(ticketId);
+      edges.push({
+        id: `dispatch:${ticketId}`,
+        source: CARE_ORCHESTRATOR_ID,
+        target: ticketId,
+        type: "smoothstep",
+        animated: true,
+        data: { kind: "dispatch" }
+      });
+      continue;
+    }
+
+    edges.push({
+      id: edge.id,
+      source: edge.source,
+      target: edge.target,
+      type: "smoothstep",
+      animated: false,
+      label: edge.kind === "chain" ? "pilha" : undefined,
+      data: { kind: edge.kind }
+    });
+  }
+
+  // Graphs without stored dispatch edges still need orch → ticket links.
+  if (edges.every((edge) => edge.data?.kind !== "dispatch")) {
+    for (const ticket of ticketLayouts) {
+      edges.push({
+        id: `dispatch:${ticket.id}`,
+        source: CARE_ORCHESTRATOR_ID,
+        target: ticket.id,
+        type: "smoothstep",
+        animated: true,
+        data: { kind: "dispatch" }
+      });
+    }
+  }
 
   return { nodes, edges };
 }

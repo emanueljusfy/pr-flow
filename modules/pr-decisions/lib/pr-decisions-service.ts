@@ -138,7 +138,16 @@ export async function postPrDecisionsComment(
       }
     }
 
-    const body = buildPrDecisionComment(input.decisions);
+    const body = buildPrDecisionComment(
+      input.decisions,
+      lookup.items.map((item) => ({
+        id: item.id,
+        task: item.fazer,
+        proposal: item.proposta,
+        what: item.o_que,
+        link: item.link
+      }))
+    );
     const commentUrl = await commentOnPullRequest({ repository, number: input.pr, body }, run);
     return { commentUrl, prUrl: overview.url, body };
   } catch (error) {

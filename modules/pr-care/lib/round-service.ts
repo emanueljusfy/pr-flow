@@ -14,6 +14,7 @@ import {
   careBaseUrl,
   type CareChannelOutcome,
   type CareOpenedCard,
+  type CareRelatedWork,
   type CareLanePlan,
   type CarePr,
   type CareResult,
@@ -22,7 +23,9 @@ import {
 } from "@/modules/pr-care/lib/domain";
 import {
   buildCareAgentGraph,
+  careRecentlyMergedForDash,
   emptyCareLiveGraph,
+  refreshCareAgentGraph,
   setCareAgentStatus,
   setCareLivePhase,
   type CareLiveGraph,
@@ -33,12 +36,13 @@ import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/
 import { planCareLanes } from "@/modules/pr-care/lib/lanes";
 import { readLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import { buildCareCollection, needsReviewer, type CareCollection } from "@/modules/pr-care/lib/pending";
-import { applyCareRound, markCareNotified } from "@/modules/pr-care/lib/record";
+import { applyCareRound, markCareNotified, splitReopenedItems } from "@/modules/pr-care/lib/record";
 import {
   failOrphanCareRounds,
   getCareConfig,
   hasRunningCareRound,
   insertCareRound,
+  listCareCards,
   listUnreportedCareCards,
   loadCareState,
   markCareCardsReported,
@@ -66,6 +70,7 @@ export type CareRoundDeps = {
   sendDm?: typeof sendPrivateSlackMessage;
   readLegacy?: typeof readLegacyCareState;
   listCards?: typeof listUnreportedCareCards;
+  listAllCards?: typeof listCareCards;
   markCards?: typeof markCareCardsReported;
   baseUrl?: string;
   /** When set, the round publishes coarse live-graph updates for the flowchart. */
@@ -144,6 +149,27 @@ export function careAgentChains(prs: readonly CarePr[]): CarePr[][] {
   return [...chains.values()].map((chain) => [...chain].sort((a, b) => depth(a) - depth(b)));
 }
 
+/** Cards opened by decisions of this PR (with the PRs that serve them) and PRs stacked on it. */
+export function careRelatedWork(
+  pr: CarePr,
+  prs: readonly CarePr[],
+  cards: readonly CareOpenedCard[]
+): CareRelatedWork {
+  return {
+    cards: cards
+      .filter((card) => card.prKey === pr.key)
+      .map((card) => ({
+        ft: card.jiraKey,
+        decisionId: card.decisionId,
+        summary: card.summary,
+        prs: prs.filter((other) => other.key !== pr.key && other.ft === card.jiraKey).map((other) => other.url)
+      })),
+    stacked: prs
+      .filter((other) => other.key !== pr.key && other.repo === pr.repo && other.base === pr.branch)
+      .map((other) => ({ url: other.url, title: other.title, ft: other.ft }))
+  };
+}
+
 async function runPool<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
   let next = 0;
   await Promise.all(
@@ -174,7 +200,11 @@ export async function executeCareRound(
   const slack = (deps.slackConfigured ?? isSlackConfigured)();
   const notes: string[] = [];
   const publish = deps.publishLive ?? publishCareLiveGraph;
-  let graph: CareLiveGraph = emptyCareLiveGraph("collect");
+  // Keep the previous dash cards while collect/classify/lanes run — do not flash an empty graph.
+  const previousGraph = getCareLiveMemory().graph;
+  let graph: CareLiveGraph = previousGraph
+    ? setCareLivePhase(structuredClone(previousGraph), "collect")
+    : emptyCareLiveGraph("collect");
   const pushLive = async (phase: CareOrchestratorPhase, next?: CareLiveGraph) => {
     if (!deps.roundId) {
       return;
@@ -247,9 +277,11 @@ export async function executeCareRound(
 
   const targets = prs.filter(needsAgent);
   const chains = careAgentChains(targets);
-  await pushLive("agents", buildCareAgentGraph(graph, chains));
+  const recentlyMerged = careRecentlyMergedForDash(state, now, collection.closed);
+  await pushLive("agents", buildCareAgentGraph(graph, chains, prs, recentlyMerged));
   const runAgent = deps.runAgent ?? runCareAgent;
   const readCard = deps.readCard ?? defaultReadCard;
+  const openedCards = targets.length > 0 ? await (deps.listAllCards ?? listCareCards)().catch(() => []) : [];
   await runPool(chains, CARE_AGENT_CONCURRENCY, async (chain) => {
     for (const pr of chain) {
       log(`agente em ${pr.key} (${pr.pending.join(", ")})`);
@@ -259,9 +291,13 @@ export async function executeCareRound(
       if (jira && pr.ft) {
         card = await readCard(pr.ft).catch(() => null);
       }
-      const outcome = await runAgent({ pr, agentId: config.agentId, model: config.model, card });
+      const outcome = await runAgent({ pr, agentId: config.agentId, model: config.model, card, related: careRelatedWork(pr, prs, openedCards) });
       if (outcome.ok) {
-        results.set(pr.key, outcome.result);
+        const { result, reopened } = splitReopenedItems(pr, outcome.result);
+        results.set(pr.key, result);
+        for (const item of reopened) {
+          notes.push(`não reabri em [${pr.key}](${pr.url}) um assunto que você já decidiu: ${(item.task ?? item.what).slice(0, 200)}`);
+        }
         graph = setCareAgentStatus(graph, pr.key, "succeeded", { summary: outcome.result.summary || undefined });
         log(`${pr.key}: ${outcome.result.summary || "sem resumo"}`);
       } else {
@@ -369,7 +405,8 @@ export async function executeCareRound(
 
   await saveCareState(after);
   if (deps.roundId) {
-    graph = setCareLivePhase(graph, "done");
+    const mergedForDash = careRecentlyMergedForDash(after, now, collection.closed);
+    graph = setCareLivePhase(refreshCareAgentGraph(graph, chains, prs, mergedForDash), "done");
     await publish({ roundId: deps.roundId, status: "succeeded", graph }).catch(() => undefined);
   }
   const fixed = [...results.values()].filter((result) => result.commits.length > 0 || result.pushed).length;

@@ -14,6 +14,13 @@ import {
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
 import {
+  Dialog,
+  DialogContent,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle
+} from "@/components/ui/dialog";
+import {
   DropdownMenu,
   DropdownMenuContent,
   DropdownMenuItem,
@@ -45,6 +52,7 @@ async function readJson(response: Response): Promise<unknown> {
 
 export function KanbanPage() {
   const clientIdRef = useRef(newClientId());
+  const cardDraggedRef = useRef(false);
   const [state, setState] = useState<LoadState>("loading");
   const [board, setBoard] = useState<KanbanBoard | null>(null);
   const [draftColumnName, setDraftColumnName] = useState("");
@@ -57,6 +65,12 @@ export function KanbanPage() {
   const [renamingColumnId, setRenamingColumnId] = useState<string | null>(null);
   const [renameValue, setRenameValue] = useState("");
   const boardLabelId = useId();
+
+  function openCardModal(card: KanbanCard) {
+    setEditingCard(card);
+    setEditTitle(card.title);
+    setEditDescription(card.description);
+  }
 
   const loadBoard = useCallback(async (options?: { showLoading?: boolean }) => {
     if (options?.showLoading) {
@@ -409,9 +423,11 @@ export function KanbanPage() {
                   <Surface
                     key={card.id}
                     variant="inset"
-                    className="cursor-grab p-2 active:cursor-grabbing"
+                    aria-label={ptBR.kanban.openCardAriaLabel(card.title)}
+                    className="cursor-pointer p-2 active:cursor-grabbing"
                     draggable
                     onDragStart={(event) => {
+                      cardDraggedRef.current = true;
                       event.dataTransfer.setData(CARD_MIME, card.id);
                       event.dataTransfer.setData("text/kanban-from-column", column.id);
                       event.dataTransfer.setData("text/kanban-from-index", String(index));
@@ -427,16 +443,21 @@ export function KanbanPage() {
                       }
                       void handleDropCard(cardId, column.id, index);
                     }}
+                    onClick={() => {
+                      if (cardDraggedRef.current) {
+                        cardDraggedRef.current = false;
+                        return;
+                      }
+                      openCardModal(card);
+                    }}
                   >
                     <div className="flex items-start gap-1">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-medium text-[var(--app-text)]">{card.title}</p>
-                        {card.description ? (
-                          <p className="mt-1 whitespace-pre-wrap text-xs text-[var(--app-text-muted)]">
-                            {card.description}
-                          </p>
-                        ) : null}
-                      </div>
+                      <p
+                        className="min-w-0 flex-1 truncate text-sm font-medium text-[var(--app-text)]"
+                        title={card.title}
+                      >
+                        {card.title}
+                      </p>
                       <DropdownMenu>
                         <DropdownMenuTrigger
                           render={
@@ -445,19 +466,15 @@ export function KanbanPage() {
                               variant="ghost"
                               size="icon-sm"
                               aria-label={`${ptBR.kanban.editCard} ${card.title}`}
+                              onClick={(event) => event.stopPropagation()}
+                              onPointerDown={(event) => event.stopPropagation()}
                             />
                           }
                         >
                           <MoreHorizontal className="size-3.5" />
                         </DropdownMenuTrigger>
                         <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            onClick={() => {
-                              setEditingCard(card);
-                              setEditTitle(card.title);
-                              setEditDescription(card.description);
-                            }}
-                          >
+                          <DropdownMenuItem onClick={() => openCardModal(card)}>
                             {ptBR.kanban.editCard}
                           </DropdownMenuItem>
                           <DropdownMenuItem onClick={() => setPendingDeleteCard(card)}>
@@ -504,12 +521,11 @@ export function KanbanPage() {
         })}
       </div>
 
-      <AlertDialog open={Boolean(editingCard)} onOpenChange={(open) => !open && setEditingCard(null)}>
-        <AlertDialogContent>
-          <AlertDialogHeader>
-            <AlertDialogTitle>{ptBR.kanban.editCard}</AlertDialogTitle>
-            <AlertDialogDescription className="sr-only">{ptBR.kanban.editCard}</AlertDialogDescription>
-          </AlertDialogHeader>
+      <Dialog open={Boolean(editingCard)} onOpenChange={(open) => !open && setEditingCard(null)}>
+        <DialogContent className="sm:max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{ptBR.kanban.editCard}</DialogTitle>
+          </DialogHeader>
           <div className="flex flex-col gap-2">
             <Input
               value={editTitle}
@@ -519,16 +535,20 @@ export function KanbanPage() {
             <Textarea
               value={editDescription}
               aria-label={ptBR.kanban.cardDescriptionLabel}
-              rows={4}
+              rows={8}
               onChange={(event) => setEditDescription(event.target.value)}
             />
           </div>
-          <AlertDialogFooter>
-            <AlertDialogCancel>{ptBR.kanban.cancel}</AlertDialogCancel>
-            <AlertDialogAction onClick={() => void handleSaveCard()}>{ptBR.kanban.save}</AlertDialogAction>
-          </AlertDialogFooter>
-        </AlertDialogContent>
-      </AlertDialog>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setEditingCard(null)}>
+              {ptBR.kanban.cancel}
+            </Button>
+            <Button type="button" onClick={() => void handleSaveCard()}>
+              {ptBR.kanban.save}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <AlertDialog
         open={Boolean(pendingDeleteColumn)}

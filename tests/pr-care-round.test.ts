@@ -4,6 +4,8 @@ import { applyCareHygiene, collectCarePrs, ghJson } from "@/modules/pr-care/lib/
 import type { CareResult } from "@/modules/pr-care/lib/domain";
 import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
+import type { CareLiveGraph, CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
+import { resetCareLiveHubForTests } from "@/modules/pr-care/lib/live-hub";
 import {
   getCareConfig,
   insertCareRound,
@@ -74,7 +76,10 @@ async function runRound(deps: CareRoundDeps) {
 }
 
 describe("PR care round", () => {
-  afterEach(() => resetCareRoundLockForTests());
+  afterEach(() => {
+    resetCareRoundLockForTests();
+    resetCareLiveHubForTests();
+  });
 
   it("classifies, moves the lane, runs the agent, applies hygiene, sends the DM and records it all", async () => {
     await withAiReviewTestDb(async () => {
@@ -167,6 +172,35 @@ describe("PR care round", () => {
     });
   });
 
+  it("tells the owner when an agent tried to reopen a settled subject", async () => {
+    await withAiReviewTestDb(async () => {
+      const said = { id: "conversa:2", author: "leocaldeirajusfy", text: "🔴", version: "2026-12-15T13:00:00Z", url: "https://c/2" };
+      const raw = rawPr({ mergeable: "CONFLICTING", conversation: [said] });
+      await saveCareState(
+        careState({
+          [raw.key]: {
+            threads: {},
+            conversation: { "conversa:2": said.version },
+            lastDecisionId: 1,
+            settled: [{ id: "D1", action: "accept", what: "Eventos", commentUrl: "u", at: "2026-12-15T13:10:00Z" }]
+          }
+        })
+      );
+      const { deps, sent } = harness({
+        collect: async () => [raw],
+        runAgent: async ({ pr }) => ({
+          ok: true,
+          result: { key: pr.key, threads: {}, commits: [], pushed: false, waiting: "", summary: "ok", needsYou: [{ what: "🔴 de novo", link: said.url }] }
+        })
+      });
+
+      await runRound(deps);
+
+      expect((await loadCareState()).prs[raw.key].decisions).toBeUndefined();
+      expect(sent[0].text).toContain("um assunto que você já decidiu: 🔴 de novo");
+    });
+  });
+
   it("does not mark the reminder when the DM fails, and survives a Slack-less setup", async () => {
     await withAiReviewTestDb(async () => {
       const ready = rawPr({ review: "APPROVED" });
@@ -193,6 +227,40 @@ describe("PR care round", () => {
       await runRound(ok.deps);
       expect(ok.sent[0].text).toContain("| ✅ Pronto para merge |");
       expect((await loadCareState()).prs[ready.key].readySha).toBe("sha1");
+    });
+  });
+
+  it("keeps every open PR on the live graph when the round finishes with no agent work", async () => {
+    await withAiReviewTestDb(async () => {
+      const quiet = rawPr({ review: "" });
+      await saveCareState(
+        careState(
+          { [quiet.key]: { threads: {}, conversation: {}, laneSeen: "FT-6161|false", hygieneSha: "sha1" } },
+          { laneDay: "2026-12-15" }
+        )
+      );
+      await updateCareConfig({ legacyImportedAt: NOW });
+
+      const graphs: CareLiveGraph[] = [];
+      const { deps } = harness({
+        collect: async () => [quiet],
+        publishLive: async (input) => {
+          graphs.push(structuredClone(input.graph));
+          const snapshot: CareLiveSnapshot = {
+            roundId: input.roundId,
+            status: input.status,
+            graph: structuredClone(input.graph)
+          };
+          return snapshot;
+        }
+      });
+
+      await runRound(deps);
+
+      const done = graphs.at(-1);
+      expect(done?.orchestrator.phase).toBe("done");
+      expect(done?.agents.map((agent) => agent.prKey)).toEqual([quiet.key]);
+      expect(done?.agents[0]?.status).toBe("watching");
     });
   });
 
@@ -318,7 +386,15 @@ describe("PR care GitHub and Jira calls", () => {
             { databaseId: 1, updatedAt: "v1", author: { login: "leo", __typename: "User" }, body: "re-review", url: "c1" },
             { databaseId: 2, updatedAt: "v2", author: { login: "coderabbitai", __typename: "Bot" }, body: "bot", url: "c2" },
             { databaseId: 3, updatedAt: "v3", author: { login: AUTHOR }, body: "ok. Resposta da rotina de PRs do Emanuel.", url: "c3" },
-            { databaseId: 4, updatedAt: "v4", author: { login: AUTHOR }, body: "aceito D1", url: "c4" }
+            { databaseId: 4, updatedAt: "v4", author: { login: AUTHOR }, body: "aceito D1", url: "c4" },
+            { databaseId: 5, updatedAt: "v5", author: { login: AUTHOR }, url: "c5",
+              body: `**Vou fazer:** ${"x".repeat(5000)} Resposta da rotina de PRs do Emanuel. <!-- pr-flow:decisao D2 aceito -->` }
+          ] },
+          reviews: { nodes: [
+            { state: "APPROVED", submittedAt: "v2", author: { login: "leo", __typename: "User" }, body: "liberado pelo card", url: "r1" },
+            { state: "APPROVED", submittedAt: "v2", author: { login: "leo", __typename: "User" }, body: "", url: "r2" },
+            { state: "COMMENTED", submittedAt: "v2", author: { login: "coderabbitai", __typename: "Bot" }, body: "bot", url: "r3" },
+            { state: "PENDING", submittedAt: null, author: { login: AUTHOR }, body: "rascunho", url: "r4" }
           ] }
         } } }
       });
@@ -335,7 +411,14 @@ describe("PR care GitHub and Jira calls", () => {
     expect(pr.threads).toEqual([
       expect.objectContaining({ id: "T1", bot: true, outdated: true, lastId: 7, awaitsReply: false, line: null })
     ]);
-    expect(pr.conversation.map((item) => item.id)).toEqual(["conversa:1", "conversa:4"]);
+    expect(pr.conversation.map((item) => item.id)).toEqual(["conversa:1", "conversa:4", "conversa:5"]);
+    expect(pr.conversation[2].text).toMatch(/pr-flow:decisao D2 aceito -->$/);
+    expect(pr.history.map((entry) => [entry.kind, entry.state, entry.url])).toEqual([
+      ["review", "APPROVED", "r1"],
+      ["routine", undefined, "c3"],
+      ["owner", undefined, "c4"],
+      ["owner", undefined, "c5"]
+    ]);
   });
 
   it("retries a GitHub 5xx and gives up on other errors", async () => {

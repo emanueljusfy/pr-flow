@@ -9,6 +9,7 @@ import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { buildPrDecisionComment } from "@/modules/pr-decisions/lib/pr-decisions-comment";
+import { withoutPrDecisionMarkers } from "@/modules/pr-decisions/lib/pr-decisions-commands";
 import type { PrDecisionStatus } from "@/modules/pr-decisions/lib/pr-decisions-status";
 import {
   PR_DECISION_TEXT_MAX,
@@ -24,6 +25,9 @@ export type PrDecisionsFormItem = {
   id: string;
   what: string | null;
   proposal: string | null;
+  task: string | null;
+  /** Only the owner can do it: offers "done" in place of "accept". */
+  manual: boolean;
   link: string | null;
   status: PrDecisionStatus;
 };
@@ -34,6 +38,12 @@ const CHOICES: Array<{ value: Choice; label: string }> = [
   { value: "accept", label: copy.accept },
   { value: "reject", label: copy.reject },
   { value: "other", label: copy.other },
+  { value: "none", label: copy.none }
+];
+
+const MANUAL_CHOICES: typeof CHOICES = [
+  { value: "done", label: copy.done },
+  { value: "reject", label: copy.reject },
   { value: "none", label: copy.none }
 ];
 
@@ -60,12 +70,14 @@ export function PrDecisionsForm({
 
   const openItems = useMemo(() => items.filter((item) => item.status.state === "open"), [items]);
 
+  const acceptable = useMemo(() => openItems.filter((item) => !item.manual), [openItems]);
+
   const { decisions, missingText } = useMemo(() => {
     const list: PrDecision[] = [];
     const missing: string[] = [];
     for (const item of openItems) {
       const choice = choices[item.id] ?? "none";
-      if (choice === "accept" || choice === "reject") {
+      if (choice === "accept" || choice === "reject" || choice === "done") {
         list.push({ id: item.id, action: choice });
       } else if (choice === "other") {
         const text = (texts[item.id] ?? "").replace(/[\r\n]+/g, " ").trim();
@@ -79,7 +91,7 @@ export function PrDecisionsForm({
     return { decisions: list, missingText: missing };
   }, [choices, openItems, texts]);
 
-  const preview = buildPrDecisionComment(decisions);
+  const preview = withoutPrDecisionMarkers(buildPrDecisionComment(decisions, openItems));
   const canSubmit = !posted && !submitting && decisions.length > 0 && missingText.length === 0;
 
   function choose(id: string, choice: Choice) {
@@ -87,7 +99,10 @@ export function PrDecisionsForm({
   }
 
   function acceptAll() {
-    setChoices(Object.fromEntries(openItems.map((item) => [item.id, "accept" as const])));
+    setChoices((current) => ({
+      ...current,
+      ...Object.fromEntries(acceptable.map((item) => [item.id, "accept" as const]))
+    }));
   }
 
   async function submit() {
@@ -135,7 +150,7 @@ export function PrDecisionsForm({
           {copy.prLink(prLabel)}
           <ExternalLink className="size-3.5" aria-hidden />
         </a>
-        <Button variant="outline" size="sm" onClick={acceptAll} disabled={Boolean(posted) || openItems.length === 0}>
+        <Button variant="outline" size="sm" onClick={acceptAll} disabled={Boolean(posted) || acceptable.length === 0}>
           {copy.acceptAll}
         </Button>
       </div>
@@ -175,6 +190,9 @@ export function PrDecisionsForm({
                       <span className="font-medium">{copy.proposal}:</span> {item.proposal}
                     </p>
                   ) : null}
+                  {item.manual ? (
+                    <p className="text-xs text-[var(--app-text-muted)]">{copy.manualHint}</p>
+                  ) : null}
                 </div>
 
                 {item.status.state === "decided" ? (
@@ -195,7 +213,7 @@ export function PrDecisionsForm({
                   <p className="text-sm text-[var(--app-text-muted)]">{copy.closed}</p>
                 ) : (
                   <div role="group" aria-label={copy.actionsAriaLabel(item.id)} className="flex flex-wrap gap-2">
-                    {CHOICES.map((option) => (
+                    {(item.manual ? MANUAL_CHOICES : CHOICES).map((option) => (
                       <Button
                         key={option.value}
                         size="sm"

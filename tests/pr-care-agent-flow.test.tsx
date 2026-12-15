@@ -129,6 +129,7 @@ describe("PrCareAgentFlow reconnect", () => {
         prKey: "repo#1",
         repo: "repo",
         number: 1,
+        ft: "FT-1",
         pending: ["ci"],
         status: "running"
       }
@@ -140,6 +141,7 @@ describe("PrCareAgentFlow reconnect", () => {
         prKey: "repo#1",
         repo: "repo",
         number: 1,
+        ft: "FT-1",
         pending: ["ci"],
         status: "succeeded",
         summary: "ok"
@@ -163,8 +165,9 @@ describe("PrCareAgentFlow reconnect", () => {
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(screen.getByText(/hygiene/)).toBeInTheDocument());
     expect(screen.getByTestId("rf-node-orchestrator")).toBeInTheDocument();
+    expect(screen.getByTestId("rf-node-ticket:FT-1")).toBeInTheDocument();
     expect(screen.getByTestId("rf-node-agent:repo#1")).toBeInTheDocument();
     expect(screen.queryByTestId("rf-node-agent:invented")).not.toBeInTheDocument();
-    expect(screen.getAllByTestId(/^rf-node-/)).toHaveLength(2);
+    expect(screen.getAllByTestId(/^rf-node-/)).toHaveLength(3);
   });
 });

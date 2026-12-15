@@ -28,6 +28,7 @@ export function rawPr(overrides: Partial<CareRawPr> = {}): CareRawPr {
     reviews: {},
     threads: [],
     conversation: [],
+    history: [],
     ...overrides
   };
 }

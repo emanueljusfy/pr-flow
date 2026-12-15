@@ -7,8 +7,8 @@ import type { CareResult } from "@/modules/pr-care/lib/domain";
 import { planCareLanes } from "@/modules/pr-care/lib/lanes";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import { buildCareCollection, computeCarePr, summarizeChecks } from "@/modules/pr-care/lib/pending";
-import { applyCareRound, assignDecisionIds, markCareNotified } from "@/modules/pr-care/lib/record";
-import { careAgentChains } from "@/modules/pr-care/lib/round-service";
+import { applyCareRound, assignDecisionIds, markCareNotified, splitReopenedItems } from "@/modules/pr-care/lib/record";
+import { careAgentChains, careRelatedWork } from "@/modules/pr-care/lib/round-service";
 import { AUTHOR, NOW, careState, rawPr, thread } from "./pr-care-fixtures";
 
 const decision = { id: "D1", what: "Eventos Segment", link: "https://github.com/x#issuecomment-1", proposal: "Sugiro (b)" };
@@ -173,8 +173,15 @@ describe("applyCareRound", () => {
       decisions: { items: [{ id: "D1", what: "decide" }], since: "2026-12-15T13:30:00Z", remindedOn: "2026-12-15", lastId: 1 }
     });
     expect(next.global).toMatchObject({ outsideFts: ["FT-9"], laneDay: "2026-12-15" });
-    expect(next.prs[other.key]).toEqual({ threads: {}, conversation: {}, laneSeen: "FT-6161|false" });
+    expect(next.prs[other.key]).toEqual({
+      threads: {},
+      conversation: {},
+      url: other.url,
+      ft: other.ft,
+      laneSeen: "FT-6161|false"
+    });
     expect(next.prs["old#1"].closed).toBe(true);
+    expect(next.prs["old#1"].closedAt).toBe(NOW.toISOString());
     expect(state.prs["old#1"].closed).toBeUndefined();
   });
 
@@ -192,6 +199,50 @@ describe("applyCareRound", () => {
     expect(kept.global.laneDay).toBeNull();
     expect(run([]).prs[raw.key].decisions).toBeUndefined();
     expect(run(undefined).prs[raw.key].decisions?.items).toEqual([decision]);
+  });
+
+  it("remembers a decision the owner took and never gives its number to another subject", () => {
+    const raw = rawPr({ conversation: [comment(3, AUTHOR, "aceito D1", "2026-12-15T13:26:24Z")] });
+    const state = withDecision();
+    const decided = applyCareRound({
+      state,
+      collection: buildCareCollection([raw], state, AUTHOR, NOW),
+      lanesChecked: false,
+      now: NOW,
+      results: new Map([[raw.key, result({ threads: { "conversa:3": "resolvida" }, needsYou: [] })]])
+    });
+    expect(decided.prs[raw.key]).toMatchObject({
+      lastDecisionId: 1,
+      settled: [{ id: "D1", action: "accept", what: "Eventos Segment", link: decision.link, commentUrl: comment(3, "", "", "").url, at: "2026-12-15T13:30:00Z" }]
+    });
+
+    const later = applyCareRound({
+      state: decided,
+      collection: buildCareCollection([raw], decided, AUTHOR, NOW),
+      lanesChecked: false,
+      now: NOW,
+      results: new Map([[raw.key, result({ needsYou: [{ what: "outro assunto" }] })]])
+    });
+    expect(later.prs[raw.key].decisions).toMatchObject({ items: [{ id: "D2" }], lastId: 2 });
+  });
+
+  it("does not reopen a settled subject in a round where nobody said anything new", () => {
+    const review = comment(2, "leocaldeirajusfy", "🔴 sem evento Segment", "2026-12-15T13:00:00Z");
+    const settled = [{ id: "D1", action: "accept" as const, what: "Eventos", commentUrl: "u", at: "2026-12-15T13:10:00Z" }];
+    const seen = { threads: {}, conversation: { "conversa:2": review.version }, settled, lastDecisionId: 1 };
+    const raw = rawPr({ mergeable: "CONFLICTING", conversation: [review] });
+    const reopen = { what: "🔴 do Leo segue bloqueando", link: review.url };
+    const conflict = { what: "Conflito em migration", link: raw.url };
+    const split = (pr: typeof raw, prState: object = seen) =>
+      splitReopenedItems(computeCarePr(pr, careState({ [raw.key]: { ...seen, ...prState } }), AUTHOR, NOW), result({ needsYou: [reopen, conflict] }));
+
+    expect(split(raw).reopened).toEqual([reopen]);
+    expect(split(raw).result.needsYou).toEqual([conflict]);
+
+    const insisted = { ...review, version: "2026-12-15T13:20:00Z" };
+    expect(split({ ...raw, conversation: [insisted] }).reopened).toEqual([]);
+    expect(split(raw, { settled: undefined }).reopened).toEqual([]);
+    expect(split(raw, { decisions: { items: [{ id: "D2", ...reopen }], since: null, remindedOn: null, lastId: 2 } }).reopened).toEqual([]);
   });
 
   it("marks the reminder and the ready notice only after the DM", () => {
@@ -386,6 +437,17 @@ describe("buildCareDm", () => {
     ]);
   });
 
+  it("asks for a done mark, not an acceptance, on a manual item", () => {
+    const after = withDecision({
+      decisions: { items: [{ ...decision, manual: true }], since: null, remindedOn: "2026-12-14", lastId: 1 }
+    });
+    const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
+    const text = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() }).thread[0].text;
+    expect(text).toContain("**Só você consegue fazer:** Sugiro (b)");
+    expect(text).toContain("`feito D1`");
+    expect(text).not.toContain("aceito D1");
+  });
+
   it("repeats waiting decisions on the daily reminder and reports unknown commands", () => {
     const state = withDecision({ decisions: { items: [decision], since: "2026-12-10T12:00:00Z", remindedOn: "2026-12-14", lastId: 1 } });
     const raw = rawPr({ conversation: [comment(3, AUTHOR, "recuso D9", "2026-12-15T13:26:24Z")] });
@@ -434,13 +496,16 @@ describe("agent contract", () => {
     const parsed = careAgentResultSchema.parse({
       repo: "x", numero: 1, conflito: "resolvido", ci: "inventado", threads: { T1: "resolvida" },
       commits: [{ url: "https://c", descricao: "merge" }, { url: "" }], empurrou: true,
-      precisa_de_voce: [{ id: "d2", o_que: "a", link: "", proposta: null }, { id: "ruim", o_que: "b" }],
+      precisa_de_voce: [{ id: "d2", o_que: "a", link: "", proposta: null, fazer: "fechar o PR", tipo: "manual" }, { id: "ruim", o_que: "b" }],
       resumo: " ok "
     });
     expect(parsed).toEqual({
       conflict: "resolved", ci: undefined, threads: { T1: "resolvida" },
       commits: [{ url: "https://c", description: "merge" }], pushed: true,
-      needsYou: [{ id: "D2", what: "a", link: undefined, proposal: undefined }, { id: undefined, what: "b", link: undefined, proposal: undefined }],
+      needsYou: [
+        { id: "D2", what: "a", link: undefined, proposal: undefined, task: "fechar o PR", manual: true },
+        { id: undefined, what: "b", link: undefined, proposal: undefined, task: undefined, manual: undefined }
+      ],
       waiting: "", summary: "ok"
     });
     expect(careAgentResultSchema.parse({}).needsYou).toBeUndefined();
@@ -463,6 +528,35 @@ describe("agent contract", () => {
     expect(prompt).toContain('"o_que": "Eventos Segment"');
     expect(prompt).toContain(`curl -s -X POST http://app/api/prs/care/cards`);
     expect(prompt).toContain('"repo":"jusfy-lawsuit-front","pr":256,"ft":"FT-6161"');
+  });
+
+  it("shows the agent what was already said, decided and started elsewhere", () => {
+    const parent = rawPr({
+      history: [{ kind: "review", author: "leocaldeirajusfy", state: "APPROVED", text: "Liberado pelo FT-6213", at: "2026-12-15T13:20:00Z", url: "https://r/1" }]
+    });
+    const child = rawPr({ number: 258, ft: "FT-6213", base: parent.branch, branch: "feat/FT-6213", title: "FT-6213 eventos" });
+    const state = careState({
+      [parent.key]: { threads: {}, conversation: {}, settled: [{ id: "D1", action: "accept", what: "Abrir card", commentUrl: "u", at: "2026-12-15T13:10:00Z" }] }
+    });
+    const prs = buildCareCollection([parent, child], state, AUTHOR, NOW).prs;
+    const related = careRelatedWork(prs[0], prs, [
+      { prKey: parent.key, decisionId: "D1", jiraKey: "FT-6213", summary: "Eventos Segment" },
+      { prKey: "outro#1", decisionId: "D1", jiraKey: "FT-1", summary: "x" }
+    ]);
+    expect(related).toEqual({
+      cards: [{ ft: "FT-6213", decisionId: "D1", summary: "Eventos Segment", prs: [child.url] }],
+      stacked: [{ url: child.url, title: "FT-6213 eventos", ft: "FT-6213" }]
+    });
+    const prompt = buildCareAgentPrompt({
+      pr: prs[0], card: null, related, paths: { reposRoot: "/r", workDir: "/w", resultFile: "/w/x.json", baseUrl: "http://app" }
+    });
+    const input = JSON.parse(prompt.split("```json\n").at(-1)!.replace(/\n```$/, ""));
+    expect(input.historico).toEqual([expect.objectContaining({ tipo: "review", estado: "APPROVED", texto: "Liberado pelo FT-6213" })]);
+    expect(input.decididas).toEqual([expect.objectContaining({ id: "D1", acao: "aceito", o_que: "Abrir card" })]);
+    expect(input.relacionados).toEqual({
+      cards: [{ ft: "FT-6213", decisao: "D1", titulo: "Eventos Segment", prs: [child.url] }],
+      prs_empilhados: [{ url: child.url, titulo: "FT-6213 eventos", ft: "FT-6213" }]
+    });
   });
 
   it("chains stacked PRs base first and keeps the rest apart", () => {

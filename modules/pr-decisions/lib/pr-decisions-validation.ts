@@ -26,7 +26,7 @@ export const prDecisionsPrNumberSchema = z.coerce
 
 export const prDecisionIdSchema = z.string().regex(DECISION_ID_PATTERN, copy.idInvalid);
 
-export const prDecisionActionSchema = z.enum(["accept", "reject", "other"]);
+export const prDecisionActionSchema = z.enum(["accept", "reject", "other", "done"]);
 
 export const prDecisionTextSchema = z
   .string()
@@ -107,6 +107,10 @@ export const cuidarPrsDecisionItemSchema = z.object({
   id: z.string().trim().toUpperCase().pipe(prDecisionIdSchema),
   o_que: z.string().optional(),
   proposta: z.string().optional(),
+  /** One sentence on what gets done, published on the PR. */
+  fazer: z.string().optional(),
+  /** Something only the owner can do (close a PR, change another repo). */
+  manual: z.boolean().optional(),
   link: z.string().optional()
 });
 

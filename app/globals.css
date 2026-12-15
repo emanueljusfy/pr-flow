@@ -2982,6 +2982,47 @@ button.pr-review-reminder-icon:hover {
   }
 }
 
+/* PR Care orchestrator: soft dashed ember ring crawls while the round is live. */
+@property --care-orch-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
+@keyframes care-orch-busy-spin {
+  to {
+    --care-orch-angle: 360deg;
+  }
+}
+
+.care-orch-busy-ring {
+  position: absolute;
+  inset: -1px;
+  border-radius: 7px;
+  padding: 1px;
+  pointer-events: none;
+  background: repeating-conic-gradient(
+    from var(--care-orch-angle),
+    color-mix(in oklab, var(--brand) 55%, transparent) 0deg 14deg,
+    transparent 14deg 36deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: care-orch-busy-spin 5.5s linear infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .care-orch-busy-ring {
+    animation: none;
+    background: repeating-conic-gradient(
+      from 0deg,
+      color-mix(in oklab, var(--brand) 45%, transparent) 0deg 14deg,
+      transparent 14deg 36deg
+    );
+  }
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;

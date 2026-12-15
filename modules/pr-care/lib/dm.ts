@@ -97,8 +97,10 @@ function decisionReply(pr: CarePr, item: CareDecisionItem, baseUrl: string): Car
   const text = [
     `**${item.id}** · ${prLink(pr)} · ${pr.ft ?? "—"}`,
     item.link ? `${item.what} ([thread](${item.link}))` : item.what,
-    `**Recomendação:** ${item.proposal ?? "a confirmar"}`,
-    `_Ou comente no PR: \`aceito ${item.id}\`, \`recuso ${item.id}\` ou \`${item.id}: <o que fazer>\`._`
+    `**${item.manual ? "Só você consegue fazer" : "Recomendação"}:** ${item.proposal ?? "a confirmar"}`,
+    item.manual
+      ? `_Quando fizer, marque "Já fiz" no botão ou comente no PR: \`feito ${item.id}\`._`
+      : `_Ou comente no PR: \`aceito ${item.id}\`, \`recuso ${item.id}\` ou \`${item.id}: <o que fazer>\`._`
   ].join("\n");
   const button = { text: `Decidir ${item.id} · ${pr.repo}#${pr.number}`.slice(0, 75), url: decideUrl(baseUrl, pr, [item.id]) };
   const chunks = splitMessage(text);

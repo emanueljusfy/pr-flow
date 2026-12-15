@@ -20,6 +20,8 @@ export const CARE_AGENT_TIMEOUT_MS = 50 * 60_000;
 export const CARE_AGENT_CONCURRENCY = 5;
 export const CARE_INTERVAL_PRESETS = [5, 10, 15, 30, 60] as const;
 export const CARE_SLACK_MESSAGE_MAX = 4000;
+/** Keep a merged PR card on the care dash for this long after it leaves the open set. */
+export const CARE_MERGED_DASH_MS = 5 * 60_000;
 
 export type CareContext = "justracker" | "gdc" | "other";
 
@@ -72,6 +74,17 @@ export type CareComment = {
   url: string;
 };
 
+/** What people and the routine already said on the PR, so an agent does not reopen a settled subject. */
+export type CareHistoryEntry = {
+  kind: "review" | "routine" | "owner";
+  author: string;
+  /** Review state (`APPROVED`, `DISMISSED`…); only on reviews. */
+  state?: string;
+  text: string;
+  at: string;
+  url: string;
+};
+
 /** One open PR as GitHub reports it, before the routine state is applied. */
 export type CareRawPr = {
   key: string;
@@ -94,9 +107,31 @@ export type CareRawPr = {
   reviews: Record<string, string>;
   threads: CareThread[];
   conversation: CareComment[];
+  /** Oldest first. */
+  history: CareHistoryEntry[];
 };
 
-export type CareDecisionItem = { id: string; what: string; link?: string; proposal?: string };
+export type CareDecisionItem = {
+  id: string;
+  what: string;
+  link?: string;
+  proposal?: string;
+  /** One sentence on what gets done: published on the PR when the owner decides. */
+  task?: string;
+  /** Only the owner can do it (close a PR, change another repo or PR, act on stg). */
+  manual?: boolean;
+};
+
+/** A decision the owner took and the routine closed. */
+export type CareSettledDecision = {
+  id: string;
+  action: CareCommand["action"];
+  what: string;
+  text?: string;
+  link?: string;
+  commentUrl: string;
+  at: string;
+};
 
 export type CareDecisions = {
   items: CareDecisionItem[];
@@ -110,9 +145,14 @@ export type CareDecisions = {
 export type CarePrState = {
   url?: string;
   sha?: string;
+  /** Last known Jira FT while the PR was open — used for the post-merge dash grace. */
+  ft?: string | null;
   threads: Record<string, number>;
   conversation: Record<string, string>;
   decisions?: CareDecisions;
+  /** Highest `D<n>` ever used; outlives `decisions`, so a number never names two subjects. */
+  lastDecisionId?: number;
+  settled?: CareSettledDecision[];
   ciSeen?: { sha: string; failures: string[] };
   conflictSha?: string;
   changesRequestedSha?: string;
@@ -122,6 +162,8 @@ export type CarePrState = {
   laneSeen?: string;
   last?: string;
   closed?: boolean;
+  /** ISO timestamp when the PR first left the open set (merge/close). */
+  closedAt?: string;
 };
 
 export type CareChannelState = { marked: string[]; tracked: string[]; lastReadAt: number };
@@ -137,7 +179,7 @@ export type CareState = { global: CareGlobalState; prs: Record<string, CarePrSta
 
 export type CareCommand = {
   id: string;
-  action: "accept" | "reject" | "other";
+  action: "accept" | "reject" | "other" | "done";
   text?: string;
   commentUrl: string;
   known: boolean;
@@ -157,6 +199,7 @@ export type CarePr = CareRawPr & {
   context: CareContext | null;
   decisions: CareDecisionItem[];
   decisionsSince: string | null;
+  settled: CareSettledDecision[];
   openComments: CareOpenComment[];
   newConversation: string[];
   commands: CareCommand[];
@@ -193,6 +236,13 @@ export type CareChannelOutcome = { marked: CareChannelMerge[]; partial: CareChan
 
 /** A Jira card opened for an accepted decision. */
 export type CareOpenedCard = { prKey: string; decisionId: string; jiraKey: string; summary: string };
+
+/** Other work already under way for the same subject, as the agent sees it. */
+export type CareRelatedWork = {
+  cards: Array<{ ft: string; decisionId: string; summary: string; prs: string[] }>;
+  /** Open PRs whose base is this PR's branch. */
+  stacked: Array<{ url: string; title: string; ft: string | null }>;
+};
 
 export type CareRoundTrigger = "cron" | "manual";
 export type CareRoundStatus = "running" | "succeeded" | "failed";

@@ -1,4 +1,4 @@
-import { CARE_GDC_REVIEWER, CARE_JUSTRACKER_REVIEWERS, CARE_SIGNATURE, type CarePr } from "@/modules/pr-care/lib/domain";
+import { CARE_GDC_REVIEWER, CARE_JUSTRACKER_REVIEWERS, CARE_SIGNATURE, type CarePr, type CareRelatedWork } from "@/modules/pr-care/lib/domain";
 
 export type CareAgentPaths = {
   /** Folder that holds one checkout per repo (`<reposRoot>/<repo>`). */
@@ -26,6 +26,8 @@ const HARD_RULES = `## Regras duras
 - Nada no checkout principal: use o worktree indicado e remova no fim.
 - Jira é só leitura, com uma exceção: abrir card pelo PR Flow no passo 5b, nunca pelo MCP nem pela API do Jira. Slack: não mande nada. Nada em produção, SSM ou Unleash. No \`.context\`, só o que a correção exigir no próprio card do PR; não rodar \`cp-review --record\`.
 - **Nenhum PR vai para merge com comentário em aberto**: todo comentário de review termina resolvido por você (quando está no seu escopo) ou listado em \`precisa_de_voce\`/\`threads\`.
+- **Não reabrir o que já foi decidido.** Antes de pôr um item em \`precisa_de_voce\`, ler \`decididas\`, \`historico\` (em ordem de data: reviews, decisões do Emanuel e respostas da rotina) e \`relacionados\`. Um 🔴 antigo em \`conversa\` só vale se nada posterior no \`historico\` o resolveu ou liberou. Assunto decidido só volta com comentário do revisor posterior à decisão, e aí \`o_que\` cita os dois.
+- Tratar só o que está em \`pendencias\`. Sem \`comentarios\`, \`decisao\` nem \`mudancas_pedidas\`, não reclassificar comentário antigo: \`precisa_de_voce\` é o que já estava em \`decisoes\` mais o que a pendência desta rodada criou.
 - O que não foi conferido fica escrito como "a confirmar". Ao citar PR ou thread, sempre com link.
 - As referências \`[[slug]]\` são notas em \`/home/rigon/Meu Cofre/jusfy/memoria/<slug>.md\`.`;
 
@@ -70,6 +72,8 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
    - Pergunta factual de pessoa respondida: não resolver.
    - Item que virou "precisa de você": não resolver.
 5b. **Decidir pelo PR**, se \`pendencias\` tem \`decisao\`. \`comandos\` traz \`{id, acao, texto?, comentario, conhecido}\`. Para cada um, com o item de mesmo \`id\` em \`decisoes\`:
+   - Antes de aplicar, ver \`relacionados\`: se um card ou PR listado já faz a mesma coisa, não duplicar. O item continua em \`precisa_de_voce\`, com o link do outro PR e a pergunta de qual fica.
+   - \`feito\`: o Emanuel já fez a ação manual. Conferir o que der só com leitura e tirar o item de \`precisa_de_voce\`; se a conferência mostrar que não foi feito, manter o item e dizer o que viu.
    - \`aceito\`: aplicar a \`proposta\` do item como item mecânico (código, teste, commit). Proposta com opções ("(a)… (b)…") sem "Sugiro" é ambígua: não aplicar; o item continua em \`precisa_de_voce\` pedindo \`D<n>: (a)\` ou \`(b)\`. Com "Sugiro (x)", vale a sugerida.
    - \`outra\`: aplicar o \`texto\` do Emanuel no lugar da proposta, com o mesmo cuidado.
    - \`recuso\`: não mexer no código. Responder na thread do item que fica como está, citando a decisão do Emanuel.
@@ -88,11 +92,15 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
  "conflito":"nao_havia|resolvido|abortado","ci":"ok|corrigido|rerun|base|precisa_de_voce",
  "threads":{"<id da thread ou conversa:<id>>":"resolvida|respondida|precisa_de_voce"},
  "commits":[{"url":"","descricao":""}],"empurrou":false,
- "precisa_de_voce":[{"id":"D1","o_que":"","link":"","proposta":""}],
+ "precisa_de_voce":[{"id":"D1","o_que":"","link":"","proposta":"","fazer":"","tipo":"decisao|manual"}],
  "esperando":"","resumo":"<uma linha>"}
 \`\`\`
 
 Item que já estava em \`decisoes\` mantém o \`id\`; item novo vai sem \`id\`. \`precisa_de_voce\` é a lista **completa** do que segue com o Emanuel neste PR depois da rodada: os itens de \`decisoes\` que continuam abertos mais os novos. Lista vazia (\`[]\`) significa que não sobrou decisão. Item que o revisor deu como resolvido ou que o Emanuel decidiu sai da lista. Em cada item, \`o_que\` e \`proposta\` vêm completos (a proposta de mudança e a de resposta já escritas) e \`link\` aponta a thread ou o comentário.
+
+\`fazer\` é obrigatório: uma frase curta, começando por verbo no infinitivo, que diz o que vai ser feito se ele aceitar (ex.: "abrir um card só para os eventos Segment do Confronto e citar aqui"). É o texto que sai publicado no PR quando o Emanuel decide, então quem lê é o revisor: sem \`D<n>\`, sem opções, sem a resposta pronta e sem a assinatura da rotina.
+
+\`tipo\` é \`manual\` quando você não pode executar nem com o aceite: fechar ou mergear PR, mexer em outro PR ou repo, comentar ou mover card no Jira, agir em stg ou prd. O resto é \`decisao\`. Nunca pedir aceite para uma ação manual.
 
 Toda thread lida entra em \`threads\`, inclusive as \`precisa_de_voce\`; o mesmo vale para os comentários da conversa, pela chave \`conversa:<id>\`: é isso que impede a rodada seguinte de tratá-los de novo. Sem o arquivo gravado, a rodada conta como não feita e o PR volta na próxima.`;
 }
@@ -111,10 +119,12 @@ const PENDING_LABEL: Record<string, string> = {
   notify_ready: "avisar_pronto"
 };
 
-const ACTION_LABEL = { accept: "aceito", reject: "recuso", other: "outra" } as const;
+const ACTION_LABEL = { accept: "aceito", reject: "recuso", other: "outra", done: "feito" } as const;
+
+const HISTORY_LABEL = { review: "review", routine: "resposta_da_rotina", owner: "emanuel" } as const;
 
 /** The PR as the agent prompt names its fields. */
-export function toAgentPr(pr: CarePr): Record<string, unknown> {
+export function toAgentPr(pr: CarePr, related: CareRelatedWork = { cards: [], stacked: [] }): Record<string, unknown> {
   return {
     chave: pr.key,
     repo: pr.repo,
@@ -149,10 +159,32 @@ export function toAgentPr(pr: CarePr): Record<string, unknown> {
       id: comment.id,
       autor: comment.author,
       texto: comment.text,
+      data: comment.version,
       url: comment.url
     })),
+    historico: pr.history.map((entry) => ({
+      tipo: HISTORY_LABEL[entry.kind],
+      autor: entry.author,
+      estado: entry.state,
+      data: entry.at,
+      texto: entry.text,
+      url: entry.url
+    })),
     conversa_nova: pr.newConversation,
-    decisoes: pr.decisions.map((item) => ({ id: item.id, o_que: item.what, link: item.link, proposta: item.proposal })),
+    decisoes: pr.decisions.map((item) => ({ id: item.id, o_que: item.what, link: item.link, proposta: item.proposal, fazer: item.task, tipo: item.manual ? "manual" : "decisao" })),
+    decididas: pr.settled.map((item) => ({
+      id: item.id,
+      acao: ACTION_LABEL[item.action],
+      o_que: item.what,
+      texto: item.text,
+      link: item.link,
+      comentario: item.commentUrl,
+      data: item.at
+    })),
+    relacionados: {
+      cards: related.cards.map((card) => ({ ft: card.ft, decisao: card.decisionId, titulo: card.summary, prs: card.prs })),
+      prs_empilhados: related.stacked.map((other) => ({ url: other.url, titulo: other.title, ft: other.ft }))
+    },
     comandos: pr.commands.map((command) => ({
       id: command.id,
       acao: ACTION_LABEL[command.action],
@@ -163,7 +195,7 @@ export function toAgentPr(pr: CarePr): Record<string, unknown> {
   };
 }
 
-export function buildCareAgentPrompt(input: { pr: CarePr; paths: CareAgentPaths; card: string | null }): string {
+export function buildCareAgentPrompt(input: { pr: CarePr; paths: CareAgentPaths; card: string | null; related?: CareRelatedWork }): string {
   const { pr, paths } = input;
   return [
     `Você é a rotina que cuida dos PRs abertos do Emanuel (autor do PR) até ficarem prontos para merge: resolve conflito com a base, conserta CI e trata comentários de review. Trate só o PR ${pr.url} e termine.`,
@@ -171,7 +203,7 @@ export function buildCareAgentPrompt(input: { pr: CarePr; paths: CareAgentPaths;
     HARD_RULES,
     steps(paths, pr),
     input.card ? `## Card ${pr.ft}\n\n${input.card}` : "",
-    `## O PR\n\n\`\`\`json\n${JSON.stringify(toAgentPr(pr), null, 1)}\n\`\`\``
+    `## O PR\n\n\`\`\`json\n${JSON.stringify(toAgentPr(pr, input.related), null, 1)}\n\`\`\``
   ]
     .filter(Boolean)
     .join("\n\n");

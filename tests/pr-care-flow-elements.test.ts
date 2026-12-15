@@ -1,0 +1,230 @@
+import { describe, expect, it } from "vitest";
+import {
+  CARE_ORCHESTRATOR_ID,
+  careTicketNodeId,
+  emptyCareLiveGraph,
+  type CareLiveGraph
+} from "@/modules/pr-care/lib/live-graph";
+import {
+  CARE_AGENT_CARD_WIDTH,
+  CARE_AGENT_CARD_GAP,
+  CARE_AGENT_CARD_GAP_Y,
+  CARE_AGENT_CARD_MIN_HEIGHT,
+  CARE_AGENT_COLS,
+  CARE_LAYOUT_MAX_ROW_WIDTH,
+  CARE_TICKET_GAP_Y,
+  CARE_TICKET_PAD_TOP,
+  CARE_TICKET_PAD_X,
+  careGraphToFlowElements,
+  carePrGithubUrl,
+  careTicketBrowseUrl,
+  careTicketGroupHeight,
+  careTicketGroupWidth,
+  packTicketRows
+} from "@/modules/pr-care/lib/to-flow-elements";
+import { ptBR } from "@/modules/messages/pt-BR";
+
+function graphWithAgents(
+  agents: Array<{
+    prKey: string;
+    ft: string | null;
+    status?: "queued" | "running" | "succeeded" | "failed" | "ready" | "watching" | "merged";
+    chainedFrom?: string;
+  }>
+): CareLiveGraph {
+  const graph = emptyCareLiveGraph("agents");
+  graph.agents = agents.map((agent, index) => ({
+    id: `agent:${agent.prKey}`,
+    prKey: agent.prKey,
+    repo: agent.prKey.split("#")[0]!,
+    number: index + 1,
+    ft: agent.ft,
+    pending: agent.status === "ready" ? ["notify_ready"] : ["conflict"],
+    status: agent.status ?? "succeeded",
+    summary: "x".repeat(40 + index * 20)
+  }));
+  graph.edges = [
+    ...agents.map((agent) => ({
+      id: `dispatch:${agent.prKey}`,
+      source: CARE_ORCHESTRATOR_ID,
+      target: `agent:${agent.prKey}`,
+      kind: "dispatch" as const
+    })),
+    ...agents
+      .filter((agent) => agent.chainedFrom)
+      .map((agent) => ({
+        id: `chain:${agent.chainedFrom}->${agent.prKey}`,
+        source: `agent:${agent.chainedFrom}`,
+        target: `agent:${agent.prKey}`,
+        kind: "chain" as const
+      }))
+  ];
+  return graph;
+}
+
+describe("careGraphToFlowElements orchestrator busy flag", () => {
+  it("marks orchestrator busy only when options.busy is true", () => {
+    const idle = careGraphToFlowElements(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]));
+    expect(idle.nodes.find((node) => node.id === CARE_ORCHESTRATOR_ID)?.data).toMatchObject({
+      busy: false
+    });
+    const live = careGraphToFlowElements(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]), {
+      busy: true
+    });
+    expect(live.nodes.find((node) => node.id === CARE_ORCHESTRATOR_ID)?.data).toMatchObject({
+      busy: true
+    });
+  });
+});
+
+describe("careGraphToFlowElements ticket groups", () => {
+  it("nests same-ticket PRs under one ticket parent with even card spacing", () => {
+    const { nodes, edges } = careGraphToFlowElements(
+      graphWithAgents([
+        { prKey: "front#1", ft: "FT-100" },
+        { prKey: "back#2", ft: "FT-100", chainedFrom: "front#1" },
+        { prKey: "solo#3", ft: "FT-200" }
+      ])
+    );
+
+    const tickets = nodes.filter((node) => node.type === "careTicket");
+    const agents = nodes.filter((node) => node.type === "careAgent");
+    expect(tickets).toHaveLength(2);
+    expect(agents).toHaveLength(3);
+
+    const ft100 = tickets.find((node) => node.id === careTicketNodeId("FT-100"));
+    expect(ft100?.data).toMatchObject({
+      ft: "FT-100",
+      label: "FT-100",
+      agentCount: 1,
+      prCount: 2
+    });
+    expect(ft100?.style).toMatchObject({ width: careTicketGroupWidth(2) });
+
+    const children = agents.filter((node) => node.parentId === careTicketNodeId("FT-100"));
+    expect(children).toHaveLength(2);
+    expect(children[1]!.position.x - children[0]!.position.x).toBe(
+      CARE_AGENT_CARD_WIDTH + CARE_AGENT_CARD_GAP
+    );
+    expect(children[0]!.position.x).toBe(CARE_TICKET_PAD_X);
+
+    const dispatch = edges.filter((edge) => edge.data?.kind === "dispatch");
+    expect(dispatch).toHaveLength(2);
+    expect(dispatch).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({
+          source: CARE_ORCHESTRATOR_ID,
+          target: careTicketNodeId("FT-100")
+        }),
+        expect.objectContaining({
+          source: CARE_ORCHESTRATOR_ID,
+          target: careTicketNodeId("FT-200")
+        })
+      ])
+    );
+
+    expect(edges.filter((edge) => edge.data?.kind === "chain")).toEqual([
+      expect.objectContaining({
+        source: "agent:front#1",
+        target: "agent:back#2",
+        label: "pilha"
+      })
+    ]);
+  });
+
+  it("puts agents without ft under Sem FT", () => {
+    const { nodes } = careGraphToFlowElements(
+      graphWithAgents([
+        { prKey: "repo#1", ft: null },
+        { prKey: "repo#2", ft: null }
+      ])
+    );
+    const ticket = nodes.find((node) => node.type === "careTicket");
+    expect(ticket?.id).toBe(careTicketNodeId(null));
+    expect(ticket?.data).toMatchObject({
+      label: ptBR.prCare.flow.ticketNoFt,
+      agentCount: 2,
+      prCount: 2
+    });
+  });
+
+  it("counts ready PRs separately on the ticket meta", () => {
+    const { nodes } = careGraphToFlowElements(
+      graphWithAgents([
+        { prKey: "work#1", ft: "FT-9" },
+        { prKey: "ready#2", ft: "FT-9", status: "ready" }
+      ])
+    );
+    const ticket = nodes.find((node) => node.id === careTicketNodeId("FT-9"));
+    expect(ticket?.data).toMatchObject({
+      agentCount: 1,
+      readyCount: 1,
+      prCount: 2
+    });
+  });
+
+  it("wraps agents inside a ticket into columns then rows", () => {
+    const agents = Array.from({ length: CARE_AGENT_COLS + 1 }, (_, index) => ({
+      prKey: `repo#${index + 1}`,
+      ft: "FT-WRAP"
+    }));
+    const { nodes } = careGraphToFlowElements(graphWithAgents(agents));
+    const ticket = nodes.find((node) => node.id === careTicketNodeId("FT-WRAP"));
+    const children = nodes.filter((node) => node.parentId === careTicketNodeId("FT-WRAP"));
+
+    expect(ticket?.style).toMatchObject({
+      width: careTicketGroupWidth(CARE_AGENT_COLS + 1),
+      height: careTicketGroupHeight(CARE_AGENT_COLS + 1),
+      pointerEvents: "none"
+    });
+    expect(children).toHaveLength(CARE_AGENT_COLS + 1);
+    expect(children[0]!.style).toMatchObject({ pointerEvents: "all" });
+    expect(children[CARE_AGENT_COLS]!.position).toEqual({
+      x: CARE_TICKET_PAD_X,
+      y: CARE_TICKET_PAD_TOP + CARE_AGENT_CARD_MIN_HEIGHT + CARE_AGENT_CARD_GAP_Y
+    });
+  });
+
+  it("stacks ticket groups onto multiple rows past the soft wrap width", () => {
+    const agents = Array.from({ length: 8 }, (_, index) => ({
+      prKey: `solo#${index + 1}`,
+      ft: `FT-${index + 1}`
+    }));
+    const { nodes } = careGraphToFlowElements(graphWithAgents(agents));
+    const tickets = nodes.filter((node) => node.type === "careTicket");
+    const ys = [...new Set(tickets.map((node) => node.position.y))].sort((a, b) => a - b);
+
+    expect(tickets).toHaveLength(8);
+    expect(ys.length).toBeGreaterThan(1);
+    expect(ys[1]! - ys[0]!).toBe(careTicketGroupHeight(1) + CARE_TICKET_GAP_Y);
+  });
+});
+
+describe("packTicketRows", () => {
+  it("wraps when the next ticket would exceed the max row width", () => {
+    const width = careTicketGroupWidth(1);
+    const height = careTicketGroupHeight(1);
+    const tickets = Array.from({ length: 6 }, (_, index) => ({
+      id: `t${index}`,
+      width,
+      height
+    }));
+    const rows = packTicketRows(tickets, CARE_LAYOUT_MAX_ROW_WIDTH);
+
+    expect(rows.length).toBeGreaterThan(1);
+    expect(rows[0]!.every((ticket) => ticket.y === rows[0]![0]!.y)).toBe(true);
+    expect(rows[1]![0]!.y).toBe(rows[0]![0]!.y + height + CARE_TICKET_GAP_Y);
+  });
+});
+
+describe("care card external URLs", () => {
+  it("builds the GitHub PR URL under jusfy", () => {
+    expect(carePrGithubUrl("just-front", 230)).toBe("https://github.com/jusfy/just-front/pull/230");
+  });
+
+  it("builds the Jira browse URL for an FT and skips Sem FT", () => {
+    expect(careTicketBrowseUrl("FT-3866")).toBe("https://jusfy.atlassian.net/browse/FT-3866");
+    expect(careTicketBrowseUrl(null)).toBeNull();
+    expect(careTicketBrowseUrl("")).toBeNull();
+  });
+});

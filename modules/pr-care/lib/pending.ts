@@ -106,6 +106,7 @@ export function computeCarePr(raw: CareRawPr, state: CareState, author: string, 
     context,
     decisions,
     decisionsSince,
+    settled: seen.settled ?? [],
     openComments: raw.threads.map((thread) => ({
       url: thread.url,
       author: thread.author,

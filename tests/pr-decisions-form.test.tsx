@@ -19,12 +19,19 @@ function renderForm(items: PrDecisionsFormItem[]) {
   );
 }
 
-const item = (id: string, status: PrDecisionsFormItem["status"]): PrDecisionsFormItem => ({
+const item = (
+  id: string,
+  status: PrDecisionsFormItem["status"],
+  extra: Partial<PrDecisionsFormItem> = {}
+): PrDecisionsFormItem => ({
   id,
   what: `Item ${id}`,
   proposal: null,
   link: null,
-  status
+  task: null,
+  manual: false,
+  status,
+  ...extra
 });
 
 describe("PrDecisionsForm", () => {
@@ -44,11 +51,21 @@ describe("PrDecisionsForm", () => {
   });
 
   it("accepts all only among the open decisions", () => {
-    renderForm([item("D1", { state: "decided", action: "reject", commentUrl }), item("D2", { state: "open" })]);
+    renderForm([item("D1", { state: "decided", action: "reject", commentUrl }), item("D2", { state: "open" }, { task: "abrir um card" })]);
 
     expect(screen.getAllByRole("group")).toHaveLength(1);
     fireEvent.click(screen.getByRole("button", { name: "Aceitar tudo" }));
-    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/^aceito D2$/);
+    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/^\*\*Vou fazer:\*\* abrir um card$/);
     expect(screen.getByRole("button", { name: "Comentar no PR" })).toBeEnabled();
+  });
+
+  it("offers done instead of accept on a manual item and leaves it out of accept all", () => {
+    renderForm([item("D2", { state: "open" }, { task: "fechar o #258", manual: true })]);
+
+    expect(screen.getByText(/Só você consegue fazer isso/)).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Aceitar" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Aceitar tudo" })).toBeDisabled();
+    fireEvent.click(screen.getByRole("button", { name: "Já fiz" }));
+    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/^\*\*Já fiz:\*\* fechar o #258$/);
   });
 });

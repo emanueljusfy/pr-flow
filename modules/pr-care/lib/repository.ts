@@ -198,6 +198,12 @@ export async function insertCareCard(card: CareOpenedCard, createdAt: Date): Pro
   await getDb().insert(prCareCards).values({ ...card, createdAt });
 }
 
+/** Every card the routine opened, oldest first. */
+export async function listCareCards(): Promise<CareOpenedCard[]> {
+  const rows = await getDb().select().from(prCareCards).orderBy(prCareCards.createdAt);
+  return rows.map((row) => ({ prKey: row.prKey, decisionId: row.decisionId, jiraKey: row.jiraKey, summary: row.summary }));
+}
+
 /** Cards no round DM has listed yet. */
 export async function listUnreportedCareCards(): Promise<CareOpenedCard[]> {
   const rows = await getDb().select().from(prCareCards).where(isNull(prCareCards.reportedAt)).orderBy(prCareCards.createdAt);

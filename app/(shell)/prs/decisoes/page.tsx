@@ -64,6 +64,8 @@ export default async function PrDecisionsRoutePage({ searchParams }: { searchPar
             id,
             what: item?.o_que ?? null,
             proposal: item?.proposta ?? null,
+            task: item?.fazer ?? null,
+            manual: item?.manual ?? false,
             link: item?.link ?? null,
             status: statuses[id] ?? { state: "open" }
           };

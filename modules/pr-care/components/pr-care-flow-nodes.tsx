@@ -1,35 +1,285 @@
 "use client";
 
+import type { KeyboardEvent, MouseEvent } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
-import type { CareAgentFlowNodeData, CareOrchestratorNodeData } from "@/modules/pr-care/lib/to-flow-elements";
+import {
+  Bell,
+  CheckCircle2,
+  CircleHelp,
+  Clock3,
+  Columns3,
+  FileWarning,
+  GitMerge,
+  GitPullRequestArrow,
+  Hash,
+  Loader2,
+  Megaphone,
+  MessageSquare,
+  Tags,
+  Ticket,
+  UserRound,
+  Wrench,
+  XCircle,
+  type LucideIcon
+} from "lucide-react";
+import type { CarePending } from "@/modules/pr-care/lib/domain";
+import type { CareAgentNodeStatus } from "@/modules/pr-care/lib/live-graph";
+import {
+  CARE_AGENT_CARD_WIDTH,
+  carePrGithubUrl,
+  careTicketBrowseUrl,
+  type CareAgentFlowNodeData,
+  type CareOrchestratorNodeData,
+  type CareTicketFlowNodeData
+} from "@/modules/pr-care/lib/to-flow-elements";
 import { ptBR } from "@/modules/messages/pt-BR";
+import { cn } from "@/lib/utils";
 
 const copy = ptBR.prCare.flow;
 
+const AGENT_STATUS_META: Record<
+  CareAgentNodeStatus,
+  { Icon: LucideIcon; text: string; filament: string; border: string; handle: string }
+> = {
+  succeeded: {
+    Icon: CheckCircle2,
+    text: "text-[#2ecf78]",
+    filament: "bg-[#2ecf78]",
+    border: "border-[rgba(46,207,120,0.35)]",
+    handle: "!bg-[#2ecf78]"
+  },
+  ready: {
+    Icon: GitPullRequestArrow,
+    text: "text-[#2ecf78]",
+    filament: "bg-[#2ecf78]",
+    border: "border-[rgba(46,207,120,0.45)]",
+    handle: "!bg-[#2ecf78]"
+  },
+  failed: {
+    Icon: XCircle,
+    text: "text-[#e25560]",
+    filament: "bg-[#e25560]",
+    border: "border-[rgba(226,85,96,0.4)]",
+    handle: "!bg-[#e25560]"
+  },
+  running: {
+    Icon: Loader2,
+    text: "text-[var(--brand-bright)]",
+    filament: "bg-[var(--brand)]",
+    border: "border-[var(--brand-border)]",
+    handle: "!bg-[var(--brand)]"
+  },
+  queued: {
+    Icon: Clock3,
+    text: "text-[var(--app-text-muted)]",
+    filament: "bg-[var(--app-text-muted)]",
+    border: "border-[var(--app-border)]",
+    handle: "!bg-[var(--app-text-muted)]"
+  },
+  watching: {
+    Icon: Clock3,
+    text: "text-[var(--app-text-muted)]",
+    filament: "bg-[var(--app-text-muted)]",
+    border: "border-[var(--app-border)]",
+    handle: "!bg-[var(--app-text-muted)]"
+  },
+  merged: {
+    Icon: GitMerge,
+    text: "text-[#2ecf78]",
+    filament: "bg-[#2ecf78]",
+    border: "border-[rgba(46,207,120,0.35)]",
+    handle: "!bg-[#2ecf78]"
+  }
+};
+
+const PENDING_META: Record<CarePending, { Icon: LucideIcon; pill: string }> = {
+  conflict: { Icon: GitMerge, pill: "status-changes" },
+  ci: { Icon: Wrench, pill: "status-changes" },
+  changes_requested: { Icon: FileWarning, pill: "status-changes" },
+  comments: { Icon: MessageSquare, pill: "status-pending" },
+  decision: { Icon: CircleHelp, pill: "status-pending" },
+  remind_decision: { Icon: Bell, pill: "status-pending" },
+  classify: { Icon: Tags, pill: "status-none" },
+  no_ft: { Icon: Hash, pill: "status-none" },
+  lane: { Icon: Columns3, pill: "status-none" },
+  hygiene: { Icon: UserRound, pill: "status-none" },
+  notify_ready: { Icon: Megaphone, pill: "status-approved" }
+};
+
 export function CareOrchestratorNode({ data }: NodeProps & { data: CareOrchestratorNodeData }) {
+  const done = data.phase === "done";
+  const failed = data.phase === "failed";
+  const busy = Boolean(data.busy) && !done && !failed;
   return (
-    <div className="min-w-[180px] rounded-md border border-[var(--brand-border)] bg-[var(--brand-dim)] px-3 py-2 shadow-none">
-      <p className="text-xs font-medium text-[var(--brand-bright)]">{data.label}</p>
-      <p className="mt-1 text-[11px] text-[var(--app-text)]">{copy.phase(data.phase)}</p>
-      <Handle type="source" position={Position.Bottom} className="!bg-[var(--brand)] !size-2 !border-0" />
+    <div
+      className={cn(
+        "relative min-w-[180px] overflow-visible rounded-md border px-3 py-2 shadow-none",
+        failed
+          ? "border-[rgba(226,85,96,0.4)] bg-[rgba(226,85,96,0.1)]"
+          : done
+            ? "border-[rgba(46,207,120,0.35)] bg-[rgba(46,207,120,0.1)]"
+            : "border-[var(--brand-border)] bg-[var(--brand-dim)]",
+        busy && "border-transparent"
+      )}
+      data-testid="care-orchestrator-node"
+      data-busy={busy ? "true" : "false"}
+    >
+      {busy ? <span className="care-orch-busy-ring" aria-hidden /> : null}
+      <div className="relative flex items-center gap-1.5">
+        {failed ? (
+          <XCircle className="size-3.5 shrink-0 text-[#e25560]" aria-hidden />
+        ) : done ? (
+          <CheckCircle2 className="size-3.5 shrink-0 text-[#2ecf78]" aria-hidden />
+        ) : (
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-[var(--brand-bright)]" aria-hidden />
+        )}
+        <p
+          className={cn(
+            "text-xs font-medium",
+            failed ? "text-[#e25560]" : done ? "text-[#2ecf78]" : "text-[var(--brand-bright)]"
+          )}
+        >
+          {data.label}
+        </p>
+      </div>
+      <p className="relative mt-1 text-[11px] text-[var(--app-text)]">{copy.phase(data.phase)}</p>
+      <Handle
+        type="source"
+        position={Position.Bottom}
+        className={cn(
+          "!size-2 !border-0",
+          failed ? "!bg-[#e25560]" : done ? "!bg-[#2ecf78]" : "!bg-[var(--brand)]"
+        )}
+      />
+    </div>
+  );
+}
+
+function openExternal(event: MouseEvent | KeyboardEvent, url: string): void {
+  event.preventDefault();
+  event.stopPropagation();
+  window.open(url, "_blank", "noopener,noreferrer");
+}
+
+export function CareTicketGroupNode({ data }: NodeProps & { data: CareTicketFlowNodeData }) {
+  const href = careTicketBrowseUrl(data.ft);
+  return (
+    <div
+      className="panel-dashed relative h-full w-full bg-[var(--app-surface-inset)] px-0 py-0"
+      data-testid={`care-ticket-node-${data.ft ?? "none"}`}
+    >
+      <Handle
+        type="target"
+        position={Position.Top}
+        className="pointer-events-none !bg-[var(--app-text-muted)] !size-2 !border-0"
+      />
+      <div className="pointer-events-none flex items-start gap-2 px-3 pt-2.5">
+        <Ticket className="mt-0.5 size-3.5 shrink-0 text-[var(--brand-bright)]" aria-hidden />
+        <div className="min-w-0">
+          {href ? (
+            <a
+              href={href}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="nodrag nopan pointer-events-auto truncate text-xs font-semibold text-[var(--app-text)] hover:text-[var(--app-link)] hover:underline"
+              aria-label={copy.openTicketAria(data.ft!)}
+              data-testid={`care-ticket-link-${data.ft}`}
+              onClick={(event) => openExternal(event, href)}
+              onMouseDown={(event) => event.stopPropagation()}
+            >
+              {data.label}
+            </a>
+          ) : (
+            <p className="truncate text-xs font-semibold text-[var(--app-text)]">{data.label}</p>
+          )}
+          <p className="mt-0.5 text-[11px] text-[var(--app-text-muted)]">
+            {copy.ticketMeta(data.agentCount, data.prCount, data.readyCount)}
+          </p>
+        </div>
+      </div>
     </div>
   );
 }
 
 export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeData }) {
+  const meta = AGENT_STATUS_META[data.status];
+  const StatusIcon = meta.Icon;
+  const href = carePrGithubUrl(data.repo, data.number);
+
   return (
-    <div className="min-w-[200px] rounded-md border border-[var(--app-border)] bg-[var(--app-surface)] px-3 py-2">
-      <Handle type="target" position={Position.Top} className="!bg-[var(--app-text-muted)] !size-2 !border-0" />
-      <p className="text-xs font-medium text-[var(--app-text)]">{data.label}</p>
-      <p className="mt-0.5 text-[11px] text-[var(--app-text-muted)]">
-        {data.repo} · {copy.agentStatus(data.status)}
+    <div
+      role="link"
+      tabIndex={0}
+      className={cn(
+        "nodrag nopan relative cursor-pointer overflow-hidden rounded-md border bg-[var(--app-surface-raised)] px-3 py-2.5 hover:border-[var(--app-border-strong)]",
+        meta.border
+      )}
+      style={{ width: CARE_AGENT_CARD_WIDTH }}
+      data-testid={`care-agent-node-${data.prKey}`}
+      aria-label={copy.openPrAria(data.prKey)}
+      onClick={(event) => openExternal(event, href)}
+      onMouseDown={(event) => event.stopPropagation()}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          openExternal(event, href);
+        }
+      }}
+    >
+      <span className={cn("absolute inset-y-0 left-0 w-0.5", meta.filament)} aria-hidden />
+      <Handle type="target" position={Position.Top} className={cn("!size-2 !border-0", meta.handle)} />
+
+      <p
+        className="truncate pl-1.5 text-xs font-semibold text-[var(--app-text)] underline-offset-2 hover:text-[var(--app-link)]"
+        data-testid={`care-agent-link-${data.prKey}`}
+      >
+        {data.label}
       </p>
-      {data.pending.length > 0 ? (
-        <p className="mt-1 text-[10px] text-[var(--app-text-muted)]">{data.pending.join(", ")}</p>
+
+      <div className="mt-1 flex min-w-0 items-center gap-1.5 pl-1.5">
+        <span className="truncate text-[11px] text-[var(--app-text-muted)]">{data.repo}</span>
+        <span className="shrink-0 text-[var(--app-border-strong)]" aria-hidden>
+          ·
+        </span>
+        <span className={cn("inline-flex shrink-0 items-center gap-1 text-[11px] font-medium", meta.text)}>
+          <StatusIcon
+            className={cn("size-3", data.status === "running" && "animate-spin")}
+            aria-hidden
+          />
+          {copy.agentStatus(data.status)}
+        </span>
+      </div>
+
+      {data.status === "ready" || data.pending.length > 0 ? (
+        <div className="mt-2 flex flex-wrap gap-1 pl-1.5">
+          {data.status === "ready" ? (
+            <span className="status-pill status-approved inline-flex items-center gap-1">
+              <GitPullRequestArrow className="size-2.5" aria-hidden />
+              {copy.readyBadge}
+            </span>
+          ) : null}
+          {data.pending
+            .filter((item) => data.status !== "ready" || item !== "notify_ready")
+            .map((item) => {
+              const pending = PENDING_META[item];
+              const PendingIcon = pending.Icon;
+              return (
+                <span key={item} className={cn("status-pill inline-flex items-center gap-1", pending.pill)}>
+                  <PendingIcon className="size-2.5" aria-hidden />
+                  {copy.pending(item)}
+                </span>
+              );
+            })}
+        </div>
       ) : null}
-      {data.summary ? <p className="mt-1 line-clamp-2 text-[10px] text-[var(--app-text)]">{data.summary}</p> : null}
-      {data.error ? <p className="mt-1 line-clamp-2 text-[10px] text-red-400">{data.error}</p> : null}
-      <Handle type="source" position={Position.Bottom} className="!bg-[var(--app-text-muted)] !size-2 !border-0" />
+
+      {data.summary ? (
+        <p className="mt-2 line-clamp-3 pl-1.5 text-[10px] leading-snug text-[var(--app-text)]">{data.summary}</p>
+      ) : null}
+      {data.error ? (
+        <p className="mt-2 line-clamp-2 pl-1.5 text-[10px] leading-snug text-[#e25560]">{data.error}</p>
+      ) : null}
+
+      <Handle type="source" position={Position.Bottom} className={cn("!size-2 !border-0", meta.handle)} />
     </div>
   );
 }

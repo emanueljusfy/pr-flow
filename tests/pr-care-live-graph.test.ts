@@ -5,10 +5,14 @@ import {
   CARE_ORCHESTRATOR_PHASES,
   buildCareAgentGraph,
   careAgentNodeId,
+  careRecentlyMergedForDash,
   emptyCareLiveGraph,
+  refreshCareAgentGraph,
   setCareAgentStatus,
   setCareLivePhase
 } from "@/modules/pr-care/lib/live-graph";
+import type { CareState } from "@/modules/pr-care/lib/domain";
+import { CARE_MERGED_DASH_MS } from "@/modules/pr-care/lib/domain";
 import { getCareLiveSnapshot, publishCareLiveGraph, resetCareLiveHubForTests } from "@/modules/pr-care/lib/live-hub";
 import { insertCareRound } from "@/modules/pr-care/lib/repository";
 import { withAiReviewTestDb } from "./pr-ai-review-test-db";
@@ -21,6 +25,7 @@ function asCarePr(overrides: Partial<CarePr> & { pending?: CarePr["pending"] } =
     context: "gdc",
     decisions: [],
     decisionsSince: null,
+    settled: [],
     openComments: [],
     newConversation: [],
     commands: [],
@@ -52,12 +57,14 @@ describe("care live graph agent nodes", () => {
       id: careAgentNodeId(a.key),
       prKey: a.key,
       repo: "jusfy-lawsuit",
+      ft: a.ft,
       pending: ["ci"],
       status: "queued"
     });
     expect(graph.agents[1]).toMatchObject({
       id: careAgentNodeId(b.key),
       repo: "justracker-bots",
+      ft: b.ft,
       pending: ["comments"],
       status: "queued"
     });
@@ -88,6 +95,139 @@ describe("care live graph chain", () => {
         kind: "chain"
       })
     ]);
+  });
+});
+
+describe("care live graph open PRs", () => {
+  it("appends every open PR as ready or watching and skips duplicates already in a chain", () => {
+    const work = asCarePr({ number: 1, pending: ["ci"], ready: false, ft: "FT-1" });
+    const ready = asCarePr({
+      number: 2,
+      pending: ["notify_ready"],
+      ready: true,
+      ft: "FT-2",
+      mergeable: "MERGEABLE",
+      review: "APPROVED"
+    });
+    const watching = asCarePr({
+      number: 258,
+      repo: "jusfy-lawsuit-front",
+      pending: [],
+      ready: false,
+      ft: "FT-6213",
+      mergeable: "CONFLICTING"
+    });
+    const alsoReadyButInChain = asCarePr({
+      number: 1,
+      key: work.key,
+      pending: ["ci"],
+      ready: true,
+      ft: "FT-1"
+    });
+    const graph = buildCareAgentGraph(
+      emptyCareLiveGraph("agents"),
+      [[work]],
+      [ready, alsoReadyButInChain, watching]
+    );
+
+    expect(graph.agents).toHaveLength(3);
+    expect(graph.agents[0]).toMatchObject({ prKey: work.key, status: "queued" });
+    expect(graph.agents[1]).toMatchObject({
+      prKey: ready.key,
+      status: "ready",
+      ft: "FT-2",
+      pending: ["notify_ready"]
+    });
+    expect(graph.agents[2]).toMatchObject({
+      prKey: watching.key,
+      status: "watching",
+      ft: "FT-6213",
+      pending: ["conflict"]
+    });
+    expect(graph.edges.filter((edge) => edge.kind === "dispatch")).toEqual(
+      expect.arrayContaining([
+        expect.objectContaining({ target: careAgentNodeId(work.key) }),
+        expect.objectContaining({ target: careAgentNodeId(ready.key) }),
+        expect.objectContaining({ target: careAgentNodeId(watching.key) })
+      ])
+    );
+  });
+
+  it("keeps recently merged PRs on the dash for five minutes", () => {
+    const now = new Date("2026-12-15T16:00:00Z");
+    const open = asCarePr({ number: 1, pending: [], ready: false, ft: "FT-1" });
+    const merged = {
+      key: "jusfy-lawsuit-front#258",
+      repo: "jusfy-lawsuit-front",
+      number: 258,
+      ft: "FT-6213"
+    };
+    const graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [], [open], [merged]);
+
+    expect(graph.agents).toHaveLength(2);
+    expect(graph.agents.find((agent) => agent.prKey === merged.key)).toMatchObject({
+      status: "merged",
+      ft: "FT-6213",
+      pending: []
+    });
+  });
+});
+
+describe("refreshCareAgentGraph", () => {
+  it("keeps succeeded/failed outcomes while refreshing open membership for done", () => {
+    const work = asCarePr({ number: 1, pending: ["ci"], ready: false, ft: "FT-1" });
+    const watching = asCarePr({ number: 2, pending: [], ready: false, ft: "FT-2" });
+    let graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [[work]], [watching]);
+    graph = setCareAgentStatus(graph, work.key, "succeeded", { summary: "ok" });
+
+    const refreshed = refreshCareAgentGraph(graph, [[work]], [work, watching]);
+    expect(refreshed.agents).toHaveLength(2);
+    expect(refreshed.agents.find((agent) => agent.prKey === work.key)).toMatchObject({
+      status: "succeeded",
+      summary: "ok"
+    });
+    expect(refreshed.agents.find((agent) => agent.prKey === watching.key)?.status).toBe("watching");
+  });
+});
+
+describe("careRecentlyMergedForDash", () => {
+  it("includes just-closed keys and state entries still inside the grace window", () => {
+    const now = new Date("2026-12-15T16:00:00Z");
+    const state: CareState = {
+      global: { epicFts: [], outsideFts: [], laneDay: null, channel: { marked: [], tracked: [], lastReadAt: 0 } },
+      prs: {
+        "repo#10": {
+          threads: {},
+          conversation: {},
+          closed: true,
+          closedAt: new Date(now.getTime() - CARE_MERGED_DASH_MS + 60_000).toISOString(),
+          ft: "FT-10"
+        },
+        "repo#11": {
+          threads: {},
+          conversation: {},
+          closed: true,
+          closedAt: new Date(now.getTime() - CARE_MERGED_DASH_MS - 1).toISOString(),
+          ft: "FT-11"
+        },
+        "repo#12": {
+          threads: {},
+          conversation: {},
+          closed: true,
+          closedAt: now.toISOString(),
+          ft: "FT-12"
+        }
+      }
+    };
+
+    expect(careRecentlyMergedForDash(state, now, ["repo#99"])).toEqual(
+      expect.arrayContaining([
+        { key: "repo#10", repo: "repo", number: 10, ft: "FT-10" },
+        { key: "repo#12", repo: "repo", number: 12, ft: "FT-12" },
+        { key: "repo#99", repo: "repo", number: 99, ft: null }
+      ])
+    );
+    expect(careRecentlyMergedForDash(state, now).map((item) => item.key)).not.toContain("repo#11");
   });
 });
 

@@ -1,6 +1,7 @@
 import { z } from "zod";
-import { CARE_ORG, CARE_SIGNATURE, type CareComment, type CareRawPr, type CareThread } from "@/modules/pr-care/lib/domain";
+import { CARE_ORG, CARE_SIGNATURE, type CareComment, type CareHistoryEntry, type CareRawPr, type CareThread } from "@/modules/pr-care/lib/domain";
 import { summarizeChecks } from "@/modules/pr-care/lib/pending";
+import { hasPrDecisionMarker } from "@/modules/pr-decisions/lib/pr-decisions-commands";
 import { GhCommandError, defaultRunner, type CommandRunner } from "@/modules/prs/lib/gh-client";
 
 const FT_PATTERN = /\bFT-(\d+)\b/gi;
@@ -11,8 +12,11 @@ query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(nu
 reviewThreads(first:100){nodes{id isResolved isOutdated path line
 first: comments(first:1){nodes{author{login __typename} body}}
 last: comments(last:1){nodes{databaseId author{login __typename} body url}}}}
-comments(last:50){nodes{databaseId updatedAt author{login __typename} body url}}}}}
+comments(last:50){nodes{databaseId updatedAt author{login __typename} body url}}
+reviews(last:30){nodes{state submittedAt author{login __typename} body url}}}}}
 `;
+const HISTORY_MAX = 30;
+const HISTORY_TEXT_MAX = 2000;
 const RETRIES = 4;
 const COLLECT_CONCURRENCY = 8;
 
@@ -78,6 +82,17 @@ const threadsSchema = z.object({
               url: z.string()
             })
           )
+        }),
+        reviews: z.object({
+          nodes: z.array(
+            z.object({
+              state: z.string(),
+              submittedAt: z.string().nullish(),
+              author: authorSchema,
+              body: z.string(),
+              url: z.string()
+            })
+          )
         })
       })
     })
@@ -102,6 +117,10 @@ export async function ghJson(args: string[], run: CommandRunner, retryDelayMs = 
     }
     await sleep(retryDelayMs * (attempt + 1));
   }
+}
+
+function isBot(author: z.infer<typeof authorSchema>): boolean {
+  return author?.__typename === "Bot" || (author?.login ?? "").endsWith("[bot]");
 }
 
 function fts(text: string): string[] {
@@ -145,22 +164,50 @@ async function collectOne(repo: string, number: number, author: string, run: Com
   }
 
   const conversation: CareComment[] = [];
+  const history: CareHistoryEntry[] = [];
   for (const comment of pull.comments.nodes) {
     const login = comment.author?.login ?? "";
-    if (!login || comment.author?.__typename === "Bot" || login.endsWith("[bot]")) {
+    if (!login || isBot(comment.author)) {
       continue;
     }
-    if (login === author && comment.body.includes(CARE_SIGNATURE)) {
+    const decision = hasPrDecisionMarker(comment.body);
+    const fromRoutine = login === author && comment.body.includes(CARE_SIGNATURE) && !decision;
+    if (login === author) {
+      history.push({
+        kind: fromRoutine ? "routine" : "owner",
+        author: login,
+        text: comment.body.slice(0, HISTORY_TEXT_MAX),
+        at: comment.updatedAt,
+        url: comment.url
+      });
+    }
+    if (fromRoutine) {
       continue;
     }
     conversation.push({
       id: `conversa:${comment.databaseId}`,
       author: login,
-      text: comment.body.slice(0, 4000),
+      // The markers sit at the end of each line: cutting the comment would lose decisions.
+      text: decision ? comment.body : comment.body.slice(0, 4000),
       version: comment.updatedAt,
       url: comment.url
     });
   }
+
+  for (const review of pull.reviews.nodes) {
+    const login = review.author?.login ?? "";
+    if (login && !isBot(review.author) && review.submittedAt && review.body.trim()) {
+      history.push({
+        kind: "review",
+        author: login,
+        state: review.state,
+        text: review.body.slice(0, HISTORY_TEXT_MAX),
+        at: review.submittedAt,
+        url: review.url
+      });
+    }
+  }
+  history.sort((a, b) => a.at.localeCompare(b.at));
 
   const reviews: Record<string, string> = {};
   for (const review of pr.latestReviews ?? []) {
@@ -189,7 +236,8 @@ async function collectOne(repo: string, number: number, author: string, run: Com
     requestedReviewers: (pr.reviewRequests ?? []).map((request) => request.login || request.slug || ""),
     reviews,
     threads,
-    conversation
+    conversation,
+    history: history.slice(-HISTORY_MAX)
   };
 }
 

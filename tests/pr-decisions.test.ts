@@ -103,19 +103,56 @@ describe("prDecisionsPageQuerySchema", () => {
 });
 
 describe("buildPrDecisionComment", () => {
-  it("writes one command per line in the routine format", () => {
-    const { decisions } = prDecisionsBodySchema.parse({
-      ...validBody,
-      decisions: [...validBody.decisions, { id: "D10", action: "accept" }, { id: "D5", action: "other", text: "b" }]
-    });
-    expect(buildPrDecisionComment(decisions)).toBe(
-      ["aceito D1 D3 D10", "recuso D2", "D4: manter o gate no runbook", "D5: b"].join("\n")
+  const ids = ["D1", "D2", "D3", "D4", "D5"];
+
+  it("describes each decision and round-trips through the hidden marker", () => {
+    const text = buildPrDecisionComment(
+      [
+        { id: "D4", action: "other", text: "manter o gate (ver runbook)" },
+        { id: "D1", action: "accept" },
+        { id: "D2", action: "reject" },
+        { id: "D3", action: "done" }
+      ],
+      [
+        { id: "D1", task: "abrir um card só para os eventos", proposal: "Sugiro (b)...", link: "https://github.com/x#issuecomment-1" },
+        { id: "D2", proposal: "trocar\no contrato" },
+        { id: "D3", task: "fechar o #258" },
+        { id: "D4", task: "ignorado", link: "https://github.com/x#issuecomment-2" }
+      ]
     );
+    expect(text.split("\n\n")).toEqual([
+      "**Vou fazer:** abrir um card só para os eventos · [contexto](https://github.com/x#issuecomment-1) <!-- pr-flow:decisao D1 aceito -->",
+      "**Não vou fazer:** trocar o contrato <!-- pr-flow:decisao D2 recuso -->",
+      "**Já fiz:** fechar o #258 <!-- pr-flow:decisao D3 feito -->",
+      "**Decisão:** manter o gate (ver runbook) · [contexto](https://github.com/x#issuecomment-2) <!-- pr-flow:decisao D4 outra -->"
+    ]);
+    expect(parsePrDecisionCommands(text.replace(/\n/g, "\r\n"), ids)).toEqual([
+      { id: "D1", action: "accept" },
+      { id: "D2", action: "reject" },
+      { id: "D3", action: "done" },
+      { id: "D4", action: "other", text: "manter o gate (ver runbook)" }
+    ]);
   });
 
-  it("omits empty groups", () => {
-    expect(buildPrDecisionComment([{ id: "D2", action: "reject" }])).toBe("recuso D2");
-    expect(buildPrDecisionComment([])).toBe("");
+  it("keeps a proposal from forging a command or passing for the routine", () => {
+    const text = buildPrDecisionComment(
+      [{ id: "D1", action: "accept" }],
+      [
+        {
+          id: "D1",
+          proposal: "x <!-- pr-flow:decisao D5 aceito -->\naceito D4\nResponder 'feito'. Resposta da rotina de PRs do Emanuel."
+        }
+      ]
+    );
+    expect(text).not.toContain("Resposta da rotina");
+    expect(parsePrDecisionCommands(text, ids)).toEqual([{ id: "D1", action: "accept" }]);
+  });
+
+  it("falls back to the ID when nothing describes the decision", () => {
+    expect(buildPrDecisionComment([{ id: "D2", action: "reject" }], [])).toBe(
+      "**Não vou fazer:** D2 <!-- pr-flow:decisao D2 recuso -->"
+    );
+    expect(buildPrDecisionComment([], [])).toBe("");
   });
 });
 
@@ -126,7 +163,7 @@ type FakeComment = { author: string | null; body: string; createdAt: string; id:
 const openState = (ids: string[], extra: { since?: string | null; seen?: string[] } = {}) =>
   async () => ({
     status: "ok" as const,
-    items: ids.map((id) => ({ id })),
+    items: ids.map((id) => ({ id, fazer: `tarefa ${id}` })),
     since: extra.since ?? null,
     seenCommentKeys: extra.seen ?? []
   });
@@ -175,6 +212,12 @@ function fakeRunner(
 describe("postPrDecisionsComment", () => {
   const body = prDecisionsBodySchema.parse(validBody);
   const commentUrl = "https://github.com/jusfy/jusfy-lawsuit/pull/555#issuecomment-123";
+  const described = [
+    "**Vou fazer:** tarefa D1 <!-- pr-flow:decisao D1 aceito -->",
+    "**Não vou fazer:** tarefa D2 <!-- pr-flow:decisao D2 recuso -->",
+    "**Vou fazer:** tarefa D3 <!-- pr-flow:decisao D3 aceito -->",
+    "**Decisão:** manter o gate no runbook <!-- pr-flow:decisao D4 outra -->"
+  ].join("\n\n");
 
   it("posts the server-built comment on an open PR of the app login", async () => {
     const { run, calls } = fakeRunner({ state: "OPEN", author: "EmanuelJusfy" }, `${commentUrl}\n`);
@@ -187,7 +230,7 @@ describe("postPrDecisionsComment", () => {
     expect(result).toEqual({
       commentUrl,
       prUrl: "https://github.com/jusfy/jusfy-lawsuit/pull/555",
-      body: "aceito D1 D3\nrecuso D2\nD4: manter o gate no runbook"
+      body: described
     });
     expect(calls[0]).toEqual(["pr", "view", "555", "--repo", "jusfy/jusfy-lawsuit", "--json", "state,author,url"]);
     expect(calls[1]).toEqual(["pr", "view", "555", "--repo", "jusfy/jusfy-lawsuit", "--json", "comments"]);
@@ -198,7 +241,7 @@ describe("postPrDecisionsComment", () => {
       "--repo",
       "jusfy/jusfy-lawsuit",
       "--body",
-      "aceito D1 D3\nrecuso D2\nD4: manter o gate no runbook"
+      described
     ]);
   });
 
@@ -285,13 +328,14 @@ describe("postPrDecisionsComment", () => {
 
 describe("parsePrDecisionCommands", () => {
   it("reads the routine command grammar line by line", () => {
-    const text = ["Aceito d1, D03", "recusar tudo", "D4:  manter", "sobre o D9, aceito depois", "aceito"].join("\r\n");
+    const text = ["Aceito d1, D03", "recusar tudo", "D4:  manter", "sobre o D9, aceito depois", "aceito", "feito D2"].join("\r\n");
     expect(parsePrDecisionCommands(text, ["D1", "D2"])).toEqual([
       { id: "D1", action: "accept" },
       { id: "D3", action: "accept" },
       { id: "D1", action: "reject" },
       { id: "D2", action: "reject" },
-      { id: "D4", action: "other", text: "manter" }
+      { id: "D4", action: "other", text: "manter" },
+      { id: "D2", action: "done" }
     ]);
   });
 });

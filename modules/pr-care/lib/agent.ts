@@ -5,7 +5,7 @@ import { z } from "zod";
 import { getAgentAdapter, resolveAdapterBinary, type BinaryProbe } from "@/modules/pr-ai-review/lib/agent-registry";
 import { defaultCommandRunner, type CommandRunner } from "@/modules/pr-ai-review/lib/command-runner";
 import { buildCareAgentPrompt, type CareAgentPaths } from "@/modules/pr-care/lib/agent-prompt";
-import { CARE_AGENT_TIMEOUT_MS, careBaseUrl, type CarePr, type CareResult } from "@/modules/pr-care/lib/domain";
+import { CARE_AGENT_TIMEOUT_MS, careBaseUrl, type CarePr, type CareRelatedWork, type CareResult } from "@/modules/pr-care/lib/domain";
 
 const CLAUDE_TOOLS = [
   "mcp__claude_ai_Atlassian_MCP__getJiraIssue",
@@ -57,7 +57,9 @@ export const careAgentResultSchema = z
             .catch(undefined),
           o_que: z.string().min(1),
           link: optionalText,
-          proposta: optionalText
+          proposta: optionalText,
+          fazer: optionalText,
+          tipo: z.enum(["decisao", "manual"]).optional().catch(undefined)
         })
       )
       .optional(),
@@ -70,7 +72,7 @@ export const careAgentResultSchema = z
     threads: raw.threads ?? {},
     commits: (raw.commits ?? []).filter((commit) => commit.url).map((commit) => ({ url: commit.url, description: commit.descricao })),
     pushed: raw.empurrou === true,
-    needsYou: raw.precisa_de_voce?.map((item) => ({ id: item.id, what: item.o_que, link: item.link, proposal: item.proposta })),
+    needsYou: raw.precisa_de_voce?.map((item) => ({ id: item.id, what: item.o_que, link: item.link, proposal: item.proposta, task: item.fazer, manual: item.tipo === "manual" || undefined })),
     waiting: raw.esperando?.trim() ?? "",
     summary: raw.resumo?.trim() ?? ""
   }));
@@ -89,7 +91,7 @@ export type CareAgentDeps = { run?: CommandRunner; probe?: BinaryProbe; timeoutM
 
 /** Runs one headless agent on one PR and reads the result file it must leave. Never throws. */
 export async function runCareAgent(
-  input: { pr: CarePr; agentId: string; model: string; card: string | null },
+  input: { pr: CarePr; agentId: string; model: string; card: string | null; related?: CareRelatedWork },
   deps: CareAgentDeps = {}
 ): Promise<CareAgentOutcome> {
   const { pr } = input;
@@ -106,7 +108,7 @@ export async function runCareAgent(
     baseUrl: careBaseUrl(),
     resultFile: path.join(workDir, "resultados", `${pr.repo}-${pr.number}.json`)
   };
-  const args = careAgentArgs(input.agentId, input.model, buildCareAgentPrompt({ pr, paths, card: input.card }));
+  const args = careAgentArgs(input.agentId, input.model, buildCareAgentPrompt({ pr, paths, card: input.card, related: input.related }));
   if (!args) {
     return { ok: false, error: `agente ${input.agentId} não é suportado pela rotina` };
   }

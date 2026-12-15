@@ -1,5 +1,5 @@
 import type { CuidarPrsDecisionLookup } from "@/modules/pr-decisions/lib/cuidar-prs-state";
-import { parsePrDecisionCommands } from "@/modules/pr-decisions/lib/pr-decisions-commands";
+import { hasPrDecisionMarker, parsePrDecisionCommands } from "@/modules/pr-decisions/lib/pr-decisions-commands";
 import type { PrDecisionAction } from "@/modules/pr-decisions/lib/pr-decisions-validation";
 
 /** Comments the routine posts as the PR author carry this text and are never decisions. */
@@ -46,7 +46,8 @@ export function resolvePrDecisionStatuses(input: {
   const decided = new Map<string, PrDecisionStatus>();
 
   for (const comment of login ? comments : []) {
-    if (comment.authorLogin?.toLowerCase() !== login || comment.body.includes(ROUTINE_SIGNATURE)) {
+    const fromRoutine = comment.body.includes(ROUTINE_SIGNATURE) && !hasPrDecisionMarker(comment.body);
+    if (comment.authorLogin?.toLowerCase() !== login || fromRoutine) {
       continue;
     }
     if (lookup.since && comment.createdAt <= lookup.since) {

@@ -15,20 +15,28 @@ import {
 import "@xyflow/react/dist/style.css";
 import { Surface } from "@/components/ui/surface";
 import { ptBR } from "@/modules/messages/pt-BR";
-import { CareAgentNode, CareOrchestratorNode } from "@/modules/pr-care/components/pr-care-flow-nodes";
+import {
+  CareAgentNode,
+  CareOrchestratorNode,
+  CareTicketGroupNode
+} from "@/modules/pr-care/components/pr-care-flow-nodes";
 import type { CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
 import {
   careGraphToFlowElements,
+  carePrGithubUrl,
+  careTicketBrowseUrl,
   type CareAgentFlowNodeData,
-  type CareOrchestratorNodeData
+  type CareOrchestratorNodeData,
+  type CareTicketFlowNodeData
 } from "@/modules/pr-care/lib/to-flow-elements";
 
-type CareFlowNode = Node<CareOrchestratorNodeData | CareAgentFlowNodeData>;
+type CareFlowNode = Node<CareOrchestratorNodeData | CareAgentFlowNodeData | CareTicketFlowNodeData>;
 
 const copy = ptBR.prCare.flow;
 
 const nodeTypes: NodeTypes = {
   careOrchestrator: CareOrchestratorNode,
+  careTicket: CareTicketGroupNode,
   careAgent: CareAgentNode
 };
 
@@ -42,7 +50,9 @@ function applySnapshot(
     setEdges([]);
     return;
   }
-  const { nodes, edges } = careGraphToFlowElements(snapshot.graph);
+  const { nodes, edges } = careGraphToFlowElements(snapshot.graph, {
+    busy: snapshot.status === "running"
+  });
   setNodes(nodes);
   setEdges(edges);
 }
@@ -152,19 +162,37 @@ function PrCareAgentFlowCanvas() {
           {copy.empty}
         </p>
       ) : (
-        <div className="h-[360px] w-full overflow-hidden rounded-md border border-[var(--app-border)]" data-testid="pr-care-flow-canvas">
+        <div
+          className="h-[min(68vh,780px)] min-h-[520px] w-full overflow-hidden rounded-md border border-[var(--app-border)]"
+          data-testid="pr-care-flow-canvas"
+        >
           <ReactFlow
             nodes={nodes}
             edges={edges}
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
+            onNodeClick={(_, node) => {
+              if (node.type === "careAgent") {
+                const agent = node.data as CareAgentFlowNodeData;
+                window.open(carePrGithubUrl(agent.repo, agent.number), "_blank", "noopener,noreferrer");
+                return;
+              }
+              if (node.type === "careTicket") {
+                const ticket = node.data as CareTicketFlowNodeData;
+                const href = careTicketBrowseUrl(ticket.ft);
+                if (href) {
+                  window.open(href, "_blank", "noopener,noreferrer");
+                }
+              }
+            }}
             nodeTypes={nodeTypes}
             fitView
+            fitViewOptions={{ padding: 0.16, maxZoom: 1.05 }}
             proOptions={{ hideAttribution: true }}
             nodesDraggable={false}
             nodesConnectable={false}
             elementsSelectable={false}
-            minZoom={0.4}
+            minZoom={0.25}
             maxZoom={1.5}
           >
             <Background gap={16} size={1} color="var(--app-border)" />
