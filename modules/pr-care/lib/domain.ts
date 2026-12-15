@@ -18,7 +18,6 @@ export const CARE_CHANNEL_REREAD_MS = 30 * 60_000;
 export const CARE_CHANNEL_LOOKBACK_MS = 14 * 86_400_000;
 export const CARE_AGENT_TIMEOUT_MS = 50 * 60_000;
 export const CARE_AGENT_CONCURRENCY = 5;
-export const CARE_STALE_ROUND_MS = 4 * 60 * 60_000;
 export const CARE_INTERVAL_PRESETS = [5, 10, 15, 30, 60] as const;
 export const CARE_SLACK_MESSAGE_MAX = 4000;
 

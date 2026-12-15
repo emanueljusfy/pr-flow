@@ -1,8 +1,7 @@
-import { and, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { getDb } from "@/modules/db/lib/db";
 import {
   CARE_CONFIG_ID,
-  CARE_STALE_ROUND_MS,
   emptyCareGlobalState,
   type CareGlobalState,
   type CareOpenedCard,
@@ -175,12 +174,14 @@ export async function hasRunningCareRound(): Promise<boolean> {
   return rows.length > 0;
 }
 
-/** A `running` round older than any agent could take was cut by a restart. */
-export async function failStaleCareRounds(now: Date): Promise<void> {
-  await getDb()
+/** Marks every `running` row failed. Call only when this process does not hold the in-memory round lock. */
+export async function failOrphanCareRounds(now: Date): Promise<number> {
+  const rows = await getDb()
     .update(prCareRounds)
     .set({ status: "failed", summary: "Rodada interrompida (processo reiniciado).", finishedAt: now })
-    .where(and(eq(prCareRounds.status, "running"), lt(prCareRounds.startedAt, new Date(now.getTime() - CARE_STALE_ROUND_MS))));
+    .where(eq(prCareRounds.status, "running"))
+    .returning({ id: prCareRounds.id });
+  return rows.length;
 }
 
 export async function findCareCard(prKey: string, decisionId: string): Promise<CareOpenedCard | null> {

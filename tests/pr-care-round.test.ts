@@ -4,7 +4,14 @@ import { applyCareHygiene, collectCarePrs, ghJson } from "@/modules/pr-care/lib/
 import type { CareResult } from "@/modules/pr-care/lib/domain";
 import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
-import { getCareConfig, listCareRounds, loadCareState, saveCareState, updateCareConfig } from "@/modules/pr-care/lib/repository";
+import {
+  getCareConfig,
+  insertCareRound,
+  listCareRounds,
+  loadCareState,
+  saveCareState,
+  updateCareConfig
+} from "@/modules/pr-care/lib/repository";
 import {
   resetCareRoundLockForTests,
   runCareCronTick,
@@ -245,14 +252,35 @@ describe("PR care round", () => {
       const first = runCareCronTick(slow.deps);
       await vi.waitFor(async () => expect((await listCareRounds())[0]?.status).toBe("running"));
       expect(await runCareCronTick(deps)).toEqual({ status: "busy" });
-      resetCareRoundLockForTests();
-      expect(await runCareCronTick(deps)).toEqual({ status: "busy" });
       release();
       expect(await first).toMatchObject({ status: "ran" });
 
       const next = new Date((await getCareConfig()).nextRunAt).getTime();
       expect(next).toBeGreaterThan(Date.now() + 4 * 60_000);
       expect((await listCareRounds())[0]).toMatchObject({ trigger: "cron", status: "succeeded" });
+    });
+  });
+
+  it("reclaims a running round left by a dead process on every cron tick", async () => {
+    await withAiReviewTestDb(async () => {
+      const { deps } = harness();
+      await updateCareConfig({ enabled: true, nextRunAt: new Date(NOW.getTime() + 60_000) });
+      const orphanId = await insertCareRound("cron", new Date(NOW.getTime() - 60_000));
+      resetCareRoundLockForTests();
+
+      expect(await runCareCronTick(deps)).toEqual({ status: "not_due" });
+
+      const orphan = (await listCareRounds()).find((round) => round.id === orphanId);
+      expect(orphan).toMatchObject({
+        status: "failed",
+        summary: "Rodada interrompida (processo reiniciado)."
+      });
+
+      await updateCareConfig({ nextRunAt: NOW });
+      expect(await runCareCronTick(deps)).toMatchObject({ status: "ran" });
+      const rounds = await listCareRounds();
+      expect(rounds[0]).toMatchObject({ trigger: "cron", status: "succeeded" });
+      expect(rounds[0].id).not.toBe(orphanId);
     });
   });
 });

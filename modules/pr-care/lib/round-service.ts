@@ -35,7 +35,7 @@ import { readLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import { buildCareCollection, needsReviewer, type CareCollection } from "@/modules/pr-care/lib/pending";
 import { applyCareRound, markCareNotified } from "@/modules/pr-care/lib/record";
 import {
-  failStaleCareRounds,
+  failOrphanCareRounds,
   getCareConfig,
   hasRunningCareRound,
   insertCareRound,
@@ -398,7 +398,8 @@ export async function startCareRound(trigger: CareRoundTrigger, deps: CareRoundD
   const clock = deps.now ?? (() => new Date());
   let roundId: string;
   try {
-    await failStaleCareRounds(clock());
+    // DB `running` without this process's lock = dead after restart/hot reload.
+    await failOrphanCareRounds(clock());
     if (await hasRunningCareRound()) {
       roundInProgress = false;
       return { status: "busy" };
@@ -448,13 +449,17 @@ export type CareCronTickResult =
   | { status: "disabled" | "not_due" | "busy" }
   | { status: "ran"; outcome: CareRoundOutcome | null };
 
-/** Called every minute: runs a round when the routine is on and the interval since the last one has passed. */
+/** Called every minute: reclaims orphan `running` rows, then runs when the routine is on and due. */
 export async function runCareCronTick(deps: CareRoundDeps = {}): Promise<CareCronTickResult> {
+  const clock = deps.now ?? (() => new Date());
+  if (!roundInProgress) {
+    await failOrphanCareRounds(clock());
+  }
   const config = await getCareConfig();
   if (!config.enabled) {
     return { status: "disabled" };
   }
-  if ((deps.now ?? (() => new Date()))().getTime() < new Date(config.nextRunAt).getTime()) {
+  if (clock().getTime() < new Date(config.nextRunAt).getTime()) {
     return { status: "not_due" };
   }
   const started = await startCareRound("cron", deps);
