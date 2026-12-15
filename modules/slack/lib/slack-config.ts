@@ -27,6 +27,24 @@ export function isSlackThreadToolChannelAllowed(channelId: string): boolean {
   return getSlackThreadToolAllowedChannels().includes(channelId.trim());
 }
 
+export function getSlackPrShareChannels(): string[] {
+  return [...new Set([getSlackPrChannel(), ...getSlackThreadToolAllowedChannels()])];
+}
+
+export function resolveSlackPrShareChannel(channel?: string | null): string {
+  const wanted = channel?.trim();
+  if (!wanted) {
+    return getSlackPrChannel();
+  }
+  const allowed = getSlackPrShareChannels();
+  if (!allowed.includes(wanted)) {
+    throw new SlackConfigError(
+      `O canal ${wanted} não está liberado para PRs. Liberados: ${allowed.join(", ")} (SLACK_PR_CHANNEL e SLACK_THREAD_TOOL_CHANNELS).`
+    );
+  }
+  return wanted;
+}
+
 export function isSlackConfigured(): boolean {
   return Boolean(getSlackBotToken());
 }

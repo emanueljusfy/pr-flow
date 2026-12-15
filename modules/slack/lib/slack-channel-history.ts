@@ -7,6 +7,10 @@ const CHANNEL_ID_PATTERN = /^[CG][A-Z0-9]{6,}$/;
 /** Hard stop so a huge channel does not turn one tool call into hundreds of API pages. */
 const MAX_HISTORY_PAGES = 20;
 const HISTORY_PAGE_SIZE = 200;
+/** Cap how many parent threads get a conversations.replies pass in one scan. */
+const MAX_THREAD_FETCHES = 50;
+/** Cap reply pages per parent thread (same page size as history). */
+const MAX_REPLY_PAGES_PER_THREAD = 10;
 const TEXT_PREVIEW_CHARS = 280;
 
 const slackErrorFields = {
@@ -39,7 +43,12 @@ const conversationsHistorySchema = z.object({
   response_metadata: cursorSchema
 });
 
+/** Same envelope as history; first message is the parent thread starter. */
+const conversationsRepliesSchema = conversationsHistorySchema;
+
 const permalinkSchema = z.object({ ...slackErrorFields, permalink: z.string().optional() });
+
+type HistoryMessage = z.infer<typeof historyMessageSchema>;
 
 type SlackErrorResponse = { ok: boolean; error?: string; needed?: string };
 
@@ -183,10 +192,92 @@ async function getPermalink(channelId: string, ts: string): Promise<string | nul
   }
 }
 
+function previewText(text: string): string {
+  return text.length > TEXT_PREVIEW_CHARS ? `${text.slice(0, TEXT_PREVIEW_CHARS)}…` : text;
+}
+
+function collectMentionsFromMessage(input: {
+  message: HistoryMessage;
+  matchers: Array<{ url: string; regex: RegExp }>;
+  mentionsByUrl: Map<string, SlackChannelPrMention[]>;
+  /** Parent thread to reply in when this message is a reply. */
+  parentThreadTs: string;
+}): void {
+  const text = input.message.text ?? "";
+  if (!text) {
+    return;
+  }
+  for (const { url, regex } of input.matchers) {
+    if (!regex.test(text)) {
+      continue;
+    }
+    input.mentionsByUrl.get(url)!.push({
+      ts: input.message.ts,
+      threadTs: input.parentThreadTs,
+      postedAt: slackTsToIso(input.message.ts),
+      user: input.message.user ?? null,
+      botId: input.message.bot_id ?? null,
+      replyCount: input.message.reply_count ?? 0,
+      text: previewText(text),
+      permalink: null
+    });
+  }
+}
+
+/** Fetches replies for one parent; skips the parent message Slack returns first. */
+async function fetchThreadReplyMessages(
+  channelId: string,
+  threadTs: string
+): Promise<{ replies: HistoryMessage[]; truncated: boolean }> {
+  const replies: HistoryMessage[] = [];
+  let cursor: string | undefined;
+  let pages = 0;
+  let truncated = false;
+
+  do {
+    const params = new URLSearchParams({
+      channel: channelId,
+      ts: threadTs,
+      limit: String(HISTORY_PAGE_SIZE)
+    });
+    if (cursor) {
+      params.set("cursor", cursor);
+    }
+
+    const page = await slackGet(
+      "conversations.replies",
+      params,
+      conversationsRepliesSchema,
+      "Falha ao ler as respostas da thread no Slack."
+    );
+    pages += 1;
+
+    for (const message of page.messages ?? []) {
+      if (message.ts === threadTs) {
+        continue;
+      }
+      replies.push(message);
+    }
+
+    cursor = page.has_more ? page.response_metadata?.next_cursor?.trim() || undefined : undefined;
+    if (cursor && pages >= MAX_REPLY_PAGES_PER_THREAD) {
+      truncated = true;
+      cursor = undefined;
+    }
+  } while (cursor);
+
+  return { replies, truncated };
+}
+
+function sortMentionsNewestFirst(mentions: SlackChannelPrMention[]): void {
+  mentions.sort((a, b) => Number.parseFloat(b.ts) - Number.parseFloat(a.ts));
+}
+
 /**
- * Scans the channel's top-level history (and thread broadcasts) for messages that link the
- * given PRs, including ones posted by hand. Replies inside threads are not scanned.
- * Results per URL are newest first.
+ * Scans the channel's top-level history and replies inside threads (conversations.replies
+ * for parents with reply_count > 0) for messages that link the given PRs, including ones
+ * posted by hand. A hit in a reply uses the parent message's ts as threadTs so reminders
+ * can reply in that thread. Results per URL are newest first.
  */
 export async function findPrMentionsInSlackChannel(input: {
   channel: string;
@@ -205,6 +296,7 @@ export async function findPrMentionsInSlackChannel(input: {
   let scannedMessages = 0;
   let oldestScannedTs: string | null = null;
   let truncated = false;
+  let threadFetches = 0;
 
   do {
     const params = new URLSearchParams({ channel: channelId, oldest, limit: String(HISTORY_PAGE_SIZE) });
@@ -223,23 +315,29 @@ export async function findPrMentionsInSlackChannel(input: {
     for (const message of page.messages ?? []) {
       scannedMessages += 1;
       oldestScannedTs = message.ts;
-      const text = message.text ?? "";
-      if (!text) {
+      const parentThreadTs = message.thread_ts ?? message.ts;
+      collectMentionsFromMessage({ message, matchers, mentionsByUrl, parentThreadTs });
+
+      const replyCount = message.reply_count ?? 0;
+      if (replyCount <= 0) {
         continue;
       }
-      for (const { url, regex } of matchers) {
-        if (!regex.test(text)) {
-          continue;
-        }
-        mentionsByUrl.get(url)!.push({
-          ts: message.ts,
-          threadTs: message.thread_ts ?? message.ts,
-          postedAt: slackTsToIso(message.ts),
-          user: message.user ?? null,
-          botId: message.bot_id ?? null,
-          replyCount: message.reply_count ?? 0,
-          text: text.length > TEXT_PREVIEW_CHARS ? `${text.slice(0, TEXT_PREVIEW_CHARS)}…` : text,
-          permalink: null
+      if (threadFetches >= MAX_THREAD_FETCHES) {
+        truncated = true;
+        continue;
+      }
+      threadFetches += 1;
+      const { replies, truncated: repliesTruncated } = await fetchThreadReplyMessages(channelId, parentThreadTs);
+      if (repliesTruncated) {
+        truncated = true;
+      }
+      for (const reply of replies) {
+        scannedMessages += 1;
+        collectMentionsFromMessage({
+          message: reply,
+          matchers,
+          mentionsByUrl,
+          parentThreadTs
         });
       }
     }
@@ -252,6 +350,7 @@ export async function findPrMentionsInSlackChannel(input: {
   } while (cursor);
 
   for (const mentions of mentionsByUrl.values()) {
+    sortMentionsNewestFirst(mentions);
     for (const mention of mentions) {
       mention.permalink = await getPermalink(channelId, mention.ts);
     }

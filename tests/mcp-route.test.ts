@@ -214,6 +214,89 @@ describe("/api/mcp", () => {
     expect(recordPrSlackShare).toHaveBeenCalledWith({ prUrl: PR_URL, prId: "PR_7", channel: "C9", threadTs: "111.2" });
   });
 
+  it("find_pr_in_slack recordAsShare stores the parent thread when the hit is a reply", async () => {
+    const parentTs = "1797345323.004389";
+    const replyTs = "1797345400.100000";
+    findPrMentionsInSlackChannel.mockResolvedValue({
+      channelId: "C0CCCPC3ALV",
+      scannedMessages: 5,
+      oldestScannedAt: "2026-03-15T00:00:00.000Z",
+      truncated: false,
+      mentionsByUrl: new Map([
+        [PR_URL, [{ ts: replyTs, threadTs: parentTs, text: PR_URL, permalink: "https://slack.example/r" }]]
+      ])
+    });
+    getPrSlackShareThreadByUrl.mockResolvedValue(null);
+    recordPrSlackShare.mockResolvedValue({ sharedAt: "x", channel: "C0CCCPC3ALV" });
+
+    const client = await connectClient();
+    const result = await client.callTool({
+      name: "find_pr_in_slack",
+      arguments: { urls: [PR_URL], recordAsShare: true, channel: "C0CCCPC3ALV" }
+    });
+    const body = parseText(result);
+
+    expect(result.isError).toBeFalsy();
+    expect(body.results[0]).toMatchObject({ url: PR_URL, found: true, recorded: true });
+    expect(body.results[0].mentions[0]).toMatchObject({ ts: replyTs, threadTs: parentTs });
+    expect(recordPrSlackShare).toHaveBeenCalledWith({
+      prUrl: PR_URL,
+      prId: "PR_7",
+      channel: "C0CCCPC3ALV",
+      threadTs: parentTs
+    });
+  });
+
+  it("share_pr_to_slack posts in #squad-gdc-pr when that channel is asked for", async () => {
+    process.env.SLACK_PR_CHANNEL = "squad-justracker-pr";
+    delete process.env.SLACK_THREAD_TOOL_CHANNELS;
+    sharePrToSlackChannel.mockResolvedValue({ channel: "C0CCCPC3ALV", threadTs: "200.1" });
+    recordPrSlackShare.mockResolvedValue({ sharedAt: "x", channel: "C0CCCPC3ALV" });
+
+    const client = await connectClient();
+    const result = await client.callTool({
+      name: "share_pr_to_slack",
+      arguments: { urls: [PR_URL], channel: "C0CCCPC3ALV" }
+    });
+
+    expect(result.isError).toBeFalsy();
+    expect(sharePrToSlackChannel).toHaveBeenCalledWith({
+      title: pr.title,
+      selectedPrUrls: [PR_URL],
+      channel: "C0CCCPC3ALV"
+    });
+    expect(recordPrSlackShare).toHaveBeenCalledWith({
+      prUrl: PR_URL,
+      prId: "PR_7",
+      channel: "C0CCCPC3ALV",
+      threadTs: "200.1"
+    });
+    delete process.env.SLACK_PR_CHANNEL;
+  });
+
+  it("find_pr_in_slack scans the asked channel and refuses one outside the allowlist", async () => {
+    process.env.SLACK_PR_CHANNEL = "squad-justracker-pr";
+    delete process.env.SLACK_THREAD_TOOL_CHANNELS;
+    findPrMentionsInSlackChannel.mockResolvedValue({
+      channelId: "C0CCCPC3ALV",
+      scannedMessages: 3,
+      oldestScannedAt: null,
+      truncated: false,
+      mentionsByUrl: new Map()
+    });
+
+    const client = await connectClient();
+    const ok = await client.callTool({ name: "find_pr_in_slack", arguments: { urls: [PR_URL], channel: "C0CCCPC3ALV" } });
+    expect(ok.isError).toBeFalsy();
+    expect(findPrMentionsInSlackChannel).toHaveBeenCalledWith(expect.objectContaining({ channel: "C0CCCPC3ALV" }));
+
+    findPrMentionsInSlackChannel.mockClear();
+    const refused = await client.callTool({ name: "find_pr_in_slack", arguments: { urls: [PR_URL], channel: "C0OUTRO" } });
+    expect(refused.isError).toBe(true);
+    expect(findPrMentionsInSlackChannel).not.toHaveBeenCalled();
+    delete process.env.SLACK_PR_CHANNEL;
+  });
+
   it("requires the bearer token when PR_FLOW_MCP_TOKEN is set", async () => {
     process.env.PR_FLOW_MCP_TOKEN = "secret";
     await expect(connectClient()).rejects.toThrow();

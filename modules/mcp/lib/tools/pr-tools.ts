@@ -22,7 +22,7 @@ import { getPrSlackShareThreadByUrl, recordPrSlackShare } from "@/modules/prs/li
 import { syncPrCache } from "@/modules/prs/lib/pr-sync-service";
 import { SlackApiError } from "@/modules/slack/lib/slack-client";
 import { findPrMentionsInSlackChannel } from "@/modules/slack/lib/slack-channel-history";
-import { SlackConfigError, getSlackPrChannel } from "@/modules/slack/lib/slack-config";
+import { SlackConfigError, resolveSlackPrShareChannel } from "@/modules/slack/lib/slack-config";
 import { SlackPrShareError, sharePrToSlackChannel } from "@/modules/slack/lib/slack-pr-share-service";
 
 const MCP_PR_TOOLS_LOG_SOURCE = "mcp:prs";
@@ -238,9 +238,17 @@ export function registerPrTools(server: McpServer): void {
     {
       title: "Share pull request(s) to Slack",
       description:
-        "Posts the PR to the team's Slack PR channel (SLACK_PR_CHANNEL) with a thread mentioning the author, the same as the Slack button in /prs. The first PR's title must contain a Jira key (e.g. FT-123 or JOR-45). Pass several URLs to share related PRs (same ticket) in one message. This publishes a message visible to the team: confirm with the user before calling.",
+        "Posts the PR to the team's Slack PR channel (SLACK_PR_CHANNEL, or `channel` when given: Novo GDC PRs go to C0CCCPC3ALV, #squad-gdc-pr) with a thread mentioning the author, the same as the Slack button in /prs. The first PR's title must contain a Jira key (e.g. FT-123 or JOR-45). Pass several URLs to share related PRs (same ticket) in one message. This publishes a message visible to the team: confirm with the user before calling.",
       inputSchema: {
         urls: z.array(prUrlSchema).min(1).max(10).describe("PR URLs to share; the first one is the main PR."),
+        channel: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe(
+            "Slack channel (ID or name) to post in. Defaults to SLACK_PR_CHANNEL. Also accepts the channels in SLACK_THREAD_TOOL_CHANNELS, e.g. C0CCCPC3ALV (#squad-gdc-pr) for Novo GDC PRs."
+          ),
         title: z
           .string()
           .trim()
@@ -250,7 +258,7 @@ export function registerPrTools(server: McpServer): void {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true }
     },
-    async ({ urls, title }) => {
+    async ({ urls, title, channel }) => {
       const uniqueUrls = [...new Set(urls)];
       const loaded = await loadMonitor();
       const monitor = loaded.ok ? loaded.monitor : null;
@@ -264,7 +272,11 @@ export function registerPrTools(server: McpServer): void {
       }
 
       try {
-        const result = await sharePrToSlackChannel({ title: resolvedTitle, selectedPrUrls: uniqueUrls });
+        const result = await sharePrToSlackChannel({
+          title: resolvedTitle,
+          selectedPrUrls: uniqueUrls,
+          ...(channel ? { channel } : {})
+        });
 
         const shares = [];
         for (const url of uniqueUrls) {
@@ -478,10 +490,16 @@ export function registerPrTools(server: McpServer): void {
     {
       title: "Find PR links already posted in the Slack channel",
       description:
-        "Searches the team's Slack PR channel history for messages that link the given PRs, including ones posted by hand (PR Flow otherwise only knows the shares it made itself). Returns each message with its thread, author and permalink, newest first, plus the share PR Flow has on record. Thread replies are not scanned. With recordAsShare, a PR that PR Flow has no share for adopts the newest message's thread, so send_pr_review_reminder can reply there.",
+        "Searches the team's Slack PR channel history for messages that link the given PRs, including ones posted by hand (PR Flow otherwise only knows the shares it made itself) and replies inside threads (e.g. #squad-gdc-pr task parents with PR links in the thread). Returns each message with its thread (parent ts when the hit is a reply), author and permalink, newest first, plus the share PR Flow has on record. With recordAsShare, a PR that PR Flow has no share for adopts the newest message's thread, so send_pr_review_reminder can reply there.",
       inputSchema: {
         urls: z.array(prUrlSchema).min(1).max(20),
         lookbackDays: z.number().int().min(1).max(90).default(30).describe("How far back to scan the channel."),
+        channel: z
+          .string()
+          .trim()
+          .min(1)
+          .optional()
+          .describe("Slack channel (ID or name) to scan. Defaults to SLACK_PR_CHANNEL; same allowlist as share_pr_to_slack."),
         recordAsShare: z
           .boolean()
           .default(false)
@@ -489,13 +507,17 @@ export function registerPrTools(server: McpServer): void {
       },
       annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: true }
     },
-    async ({ urls, lookbackDays, recordAsShare }) => {
+    async ({ urls, lookbackDays, recordAsShare, channel }) => {
       const uniqueUrls = [...new Set(urls.map((url) => url.trim()))];
       const loaded = await loadMonitor();
       const monitor = loaded.ok ? loaded.monitor : null;
 
       try {
-        const found = await findPrMentionsInSlackChannel({ channel: getSlackPrChannel(), urls: uniqueUrls, lookbackDays });
+        const found = await findPrMentionsInSlackChannel({
+          channel: resolveSlackPrShareChannel(channel),
+          urls: uniqueUrls,
+          lookbackDays
+        });
 
         const results = [];
         for (const url of uniqueUrls) {

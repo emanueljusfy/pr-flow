@@ -1,6 +1,6 @@
 import { getGithubLogin } from "@/modules/app/lib/github-login-repository";
 import { resolveSlackPrShareFromTitle } from "@/modules/prs/lib/core/pr-slack-share";
-import { getSlackPrChannel } from "@/modules/slack/lib/slack-config";
+import { resolveSlackPrShareChannel } from "@/modules/slack/lib/slack-config";
 import { postSlackMessage } from "@/modules/slack/lib/slack-client";
 import {
   formatSlackGithubUserMentions,
@@ -21,7 +21,9 @@ export async function sharePrToSlackChannel(input: {
   title: string;
   selectedPrUrls: string[];
   authorLogin?: string | null;
+  channel?: string | null;
 }): Promise<{ channel: string; threadTs: string }> {
+  const channel = resolveSlackPrShareChannel(input.channel);
   const authorLogin = input.authorLogin?.trim() || (await getGithubLogin());
   const payload = resolveSlackPrShareFromTitle({
     title: input.title,
@@ -40,7 +42,6 @@ export async function sharePrToSlackChannel(input: {
     threadText = formatSlackGithubUserMentions(threadText, loginToSlackId);
   }
 
-  const channel = getSlackPrChannel();
   const parent = await postSlackMessage({
     channel,
     text: payload.channelText,
