@@ -1,14 +1,14 @@
 import { getGithubLogin } from "@/modules/app/lib/github-login-repository";
 import { ptBR } from "@/modules/messages/pt-BR";
 import {
-  readCuidarPrsDecisionItems,
+  readPrDecisionLookup,
   type CuidarPrsDecisionLookup
 } from "@/modules/pr-decisions/lib/cuidar-prs-state";
+import { buildPrDecisionComment } from "@/modules/pr-decisions/lib/pr-decisions-comment";
 import {
   resolvePrDecisionStatuses,
-  type PrDecisionItemStatus
-} from "@/modules/pr-decisions/lib/pr-decisions-answered";
-import { buildPrDecisionComment } from "@/modules/pr-decisions/lib/pr-decisions-comment";
+  type PrDecisionStatus
+} from "@/modules/pr-decisions/lib/pr-decisions-status";
 import {
   PR_DECISIONS_OWNER,
   type PrDecisionsBody
@@ -19,6 +19,7 @@ import {
   commentOnPullRequest,
   defaultRunner,
   getPullRequestOverview,
+  listPullRequestComments,
   type CommandRunner
 } from "@/modules/prs/lib/gh-client";
 
@@ -54,53 +55,53 @@ export type PostPrDecisionsDeps = {
   readState?: (repo: string, pr: number) => Promise<CuidarPrsDecisionLookup>;
 };
 
-export type PrDecisionsView = {
+export type PrDecisionStatusesResult = {
   lookup: CuidarPrsDecisionLookup;
-  statuses: Map<string, PrDecisionItemStatus>;
-  checkError: string | null;
+  statuses: Record<string, PrDecisionStatus>;
+  /** False when the PR comments could not be read: only what the routine closed is known. */
+  commentsChecked: boolean;
 };
 
 /**
- * Status of each requested decision for the page. Never throws: without gh or login,
- * only items the routine already removed from the state file are locked.
+ * Status of each decision ID for the page. Never throws: without login or gh,
+ * it falls back to the routine state alone.
  */
-export async function loadPrDecisionsView(
+export async function loadPrDecisionStatuses(
   input: { repo: string; pr: number; ids: readonly string[] },
   deps: PostPrDecisionsDeps = {}
-): Promise<PrDecisionsView> {
-  const run = deps.run ?? defaultRunner;
-  const getLogin = deps.getLogin ?? getGithubLogin;
-  const readState = deps.readState ?? readCuidarPrsDecisionItems;
-  const lookup = await readState(input.repo, input.pr);
+): Promise<PrDecisionStatusesResult> {
+  const lookup = await (deps.readState ?? readPrDecisionLookup)(input.repo, input.pr);
+  let login: string | null = null;
+  let comments: Awaited<ReturnType<typeof listPullRequestComments>> = [];
+  let commentsChecked = true;
 
-  let checkError: string | null = null;
-  let comments: Awaited<ReturnType<typeof getPullRequestOverview>>["comments"] = [];
-  const login = (await getLogin())?.trim() ?? "";
-  if (!login) {
-    checkError = copy.noLogin;
-  } else {
+  if (lookup.status === "ok" && lookup.items.length > 0) {
+    commentsChecked = false;
     try {
-      const overview = await getPullRequestOverview(
-        { repository: `${PR_DECISIONS_OWNER}/${input.repo}`, number: input.pr },
-        run
-      );
-      comments = overview.comments;
-    } catch (error) {
-      checkError = error instanceof Error ? error.message.trim() : String(error);
+      login = (await (deps.getLogin ?? getGithubLogin)())?.trim() || null;
+      if (login) {
+        comments = await listPullRequestComments(
+          { repository: `${PR_DECISIONS_OWNER}/${input.repo}`, number: input.pr },
+          deps.run ?? defaultRunner
+        );
+        commentsChecked = true;
+      }
+    } catch {
+      commentsChecked = false;
     }
   }
 
   return {
     lookup,
-    statuses: resolvePrDecisionStatuses({ ids: input.ids, lookup, comments, ownerLogin: login }),
-    checkError
+    statuses: resolvePrDecisionStatuses({ ids: input.ids, lookup, comments, login }),
+    commentsChecked
   };
 }
 
 /**
  * Posts the decisions comment on `jusfy/<repo>#<pr>`.
  * Only on an open PR authored by the GitHub login PR Flow is set up with,
- * and only for decisions not yet answered on the PR nor already handled by the routine.
+ * and only for decisions still open (not closed by the routine nor already commented).
  */
 export async function postPrDecisionsComment(
   input: PrDecisionsBody,
@@ -108,7 +109,6 @@ export async function postPrDecisionsComment(
 ): Promise<PostPrDecisionsResult> {
   const run = deps.run ?? defaultRunner;
   const getLogin = deps.getLogin ?? getGithubLogin;
-  const readState = deps.readState ?? readCuidarPrsDecisionItems;
   const repository = `${PR_DECISIONS_OWNER}/${input.repo}`;
   const label = `${repository}#${input.pr}`;
 
@@ -126,18 +126,16 @@ export async function postPrDecisionsComment(
       throw new PrDecisionsError(copy.notAuthor(label, overview.authorLogin ?? "?", login), "not_author");
     }
 
-    const ids = input.decisions.map((decision) => decision.id);
-    const statuses = resolvePrDecisionStatuses({
-      ids,
-      lookup: await readState(input.repo, input.pr),
-      comments: overview.comments,
-      ownerLogin: login
-    });
-    const locked = ids
-      .filter((id) => statuses.get(id)?.state !== "open")
-      .sort((a, b) => Number(a.slice(1)) - Number(b.slice(1)));
-    if (locked.length > 0) {
-      throw new PrDecisionsError(copy.alreadyDecided(label, locked.join(", ")), "already_decided");
+    const lookup = await (deps.readState ?? readPrDecisionLookup)(input.repo, input.pr);
+    if (lookup.status === "ok") {
+      const ids = input.decisions.map((decision) => decision.id);
+      const comments =
+        lookup.items.length > 0 ? await listPullRequestComments({ repository, number: input.pr }, run) : [];
+      const statuses = resolvePrDecisionStatuses({ ids, lookup, comments, login });
+      const notOpen = ids.filter((id) => statuses[id]?.state !== "open");
+      if (notOpen.length > 0) {
+        throw new PrDecisionsError(copy.alreadyDecided(notOpen.join(", ")), "already_decided");
+      }
     }
 
     const body = buildPrDecisionComment(input.decisions);

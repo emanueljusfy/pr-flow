@@ -4,6 +4,10 @@ const runAiReviewCronTick = vi.fn(async () => ({ status: "disabled" as const }))
 vi.mock("@/modules/pr-ai-review/lib/review-service", () => ({
   runAiReviewCronTick: () => runAiReviewCronTick()
 }));
+const runCareCronTick = vi.fn(async () => ({ status: "disabled" as const }));
+vi.mock("@/modules/pr-care/lib/round-service", () => ({
+  runCareCronTick: () => runCareCronTick()
+}));
 import {
   getScheduledCronJob,
   isCronJobDisabled,
@@ -153,6 +157,25 @@ describe("cron-scheduling", () => {
       const result = await runCronJob("cron:pr-ai-review", true);
       expect(result).toMatchObject({ jobId: "cron:pr-ai-review", status: "ok", message: "Revisor IA desligado." });
       expect(runAiReviewCronTick).toHaveBeenCalledTimes(2);
+    });
+  });
+
+  describe("pr care cron", () => {
+    it("registers the pr care cron and reports a disabled routine", async () => {
+      const spec = getScheduledCronJob("cron:pr-care");
+      expect(spec.expression).toBe("*/1 * * * *");
+      expect(isCronJobDisabled(spec, env({ DISABLE_PR_CARE_CRON: "1" }))).toBe(true);
+
+      const { buildScheduledCronJobs } = await import("@/modules/cron-scheduling/lib/build-runtime-jobs");
+      buildScheduledCronJobs().find((item) => item.id === "cron:pr-care")!.run();
+      await vi.waitFor(() => expect(runCareCronTick).toHaveBeenCalledTimes(1));
+
+      const { runCronJob } = await import("@/modules/devtools/lib/cron-job-runners");
+      expect(await runCronJob("cron:pr-care", true)).toMatchObject({
+        jobId: "cron:pr-care",
+        status: "ok",
+        message: "Rotina de PRs desligada."
+      });
     });
   });
 });

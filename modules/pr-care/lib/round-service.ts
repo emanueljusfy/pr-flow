@@ -1,0 +1,425 @@
+import { getGithubLogin } from "@/modules/app/lib/github-login-repository";
+import { isJiraConfigured } from "@/modules/jira/lib/jira-config";
+import { fetchJiraIssueDetail } from "@/modules/jira/lib/jira-issue-detail-service";
+import { runCareAgent } from "@/modules/pr-care/lib/agent";
+import { careStamp } from "@/modules/pr-care/lib/care-time";
+import { isCareChannelDue, runCareChannel } from "@/modules/pr-care/lib/channel";
+import { applyCareHygiene, collectCarePrs } from "@/modules/pr-care/lib/collect";
+import { buildCareDm } from "@/modules/pr-care/lib/dm";
+import {
+  CARE_AGENT_CONCURRENCY,
+  CARE_AGENT_PENDING,
+  CARE_GDC_REVIEWER,
+  CARE_JUSTRACKER_REVIEWERS,
+  careBaseUrl,
+  type CareChannelOutcome,
+  type CareOpenedCard,
+  type CareLanePlan,
+  type CarePr,
+  type CareResult,
+  type CareRoundTrigger,
+  type CareState
+} from "@/modules/pr-care/lib/domain";
+import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
+import { planCareLanes } from "@/modules/pr-care/lib/lanes";
+import { readLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
+import { buildCareCollection, needsReviewer, type CareCollection } from "@/modules/pr-care/lib/pending";
+import { applyCareRound, markCareNotified } from "@/modules/pr-care/lib/record";
+import {
+  failStaleCareRounds,
+  getCareConfig,
+  hasRunningCareRound,
+  insertCareRound,
+  listUnreportedCareCards,
+  loadCareState,
+  markCareCardsReported,
+  saveCareState,
+  updateCareConfig,
+  updateCareRound
+} from "@/modules/pr-care/lib/repository";
+import { isSlackConfigured } from "@/modules/slack/lib/slack-config";
+import { sendPrivateSlackMessage } from "@/modules/slack/lib/slack-private-message-service";
+
+export type CareRoundDeps = {
+  now?: () => Date;
+  getLogin?: () => Promise<string | null>;
+  collect?: typeof collectCarePrs;
+  jiraConfigured?: () => boolean;
+  classify?: typeof classifyCareFts;
+  readCards?: typeof readCareJiraCards;
+  moveCard?: typeof moveCareJiraCard;
+  readCard?: (ft: string) => Promise<string | null>;
+  runAgent?: typeof runCareAgent;
+  hygiene?: typeof applyCareHygiene;
+  slackConfigured?: () => boolean;
+  channelDue?: typeof isCareChannelDue;
+  runChannel?: typeof runCareChannel;
+  sendDm?: typeof sendPrivateSlackMessage;
+  readLegacy?: typeof readLegacyCareState;
+  listCards?: typeof listUnreportedCareCards;
+  markCards?: typeof markCareCardsReported;
+  baseUrl?: string;
+};
+
+export type CareRoundOutcome = { summary: string; attention: number; agents: number; changed: boolean };
+
+/** In-process lock; a `running` row covers a second process or a hot reload. */
+let roundInProgress = false;
+
+export function resetCareRoundLockForTests(): void {
+  roundInProgress = false;
+}
+
+async function defaultReadCard(ft: string): Promise<string | null> {
+  const detail = await fetchJiraIssueDetail(ft);
+  return [detail.summary, detail.description].filter(Boolean).join("\n\n").slice(0, 8000) || null;
+}
+
+/** Copies the old skill's state once, the first time the routine runs here. */
+export async function ensureCareLegacyImport(deps: Pick<CareRoundDeps, "readLegacy" | "now"> = {}): Promise<boolean> {
+  if ((await getCareConfig()).legacyImported) {
+    return false;
+  }
+  const current = await loadCareState();
+  const legacy = Object.keys(current.prs).length === 0 ? await (deps.readLegacy ?? readLegacyCareState)() : null;
+  if (legacy) {
+    await saveCareState(legacy);
+  }
+  await updateCareConfig({ legacyImportedAt: (deps.now ?? (() => new Date()))() });
+  return legacy !== null;
+}
+
+function needsAgent(pr: CarePr): boolean {
+  const work = pr.pending.filter((item) => CARE_AGENT_PENDING.includes(item));
+  if (pr.draft) {
+    return work.includes("conflict") || work.includes("decision");
+  }
+  return work.length > 0;
+}
+
+/** Stacked PRs go in one chain, base first; independent chains run side by side. */
+export function careAgentChains(prs: readonly CarePr[]): CarePr[][] {
+  const byBranch = new Map(prs.map((pr) => [`${pr.repo}:${pr.branch}`, pr]));
+  const root = (pr: CarePr): CarePr => {
+    let current = pr;
+    for (let depth = 0; depth < prs.length; depth += 1) {
+      const base = byBranch.get(`${current.repo}:${current.base}`);
+      if (!base || base === current) {
+        break;
+      }
+      current = base;
+    }
+    return current;
+  };
+  const depth = (pr: CarePr): number => {
+    let current = pr;
+    let count = 0;
+    while (count < prs.length) {
+      const base = byBranch.get(`${current.repo}:${current.base}`);
+      if (!base || base === current) {
+        break;
+      }
+      current = base;
+      count += 1;
+    }
+    return count;
+  };
+  const chains = new Map<string, CarePr[]>();
+  for (const pr of prs) {
+    const key = root(pr).key;
+    chains.set(key, [...(chains.get(key) ?? []), pr]);
+  }
+  return [...chains.values()].map((chain) => [...chain].sort((a, b) => depth(a) - depth(b)));
+}
+
+async function runPool<T>(items: readonly T[], limit: number, work: (item: T) => Promise<void>): Promise<void> {
+  let next = 0;
+  await Promise.all(
+    Array.from({ length: Math.min(limit, items.length) }, async () => {
+      while (next < items.length) {
+        await work(items[next++]);
+      }
+    })
+  );
+}
+
+function emptyResult(pr: CarePr, state: CareState): CareResult {
+  return { key: pr.key, threads: {}, commits: [], pushed: false, waiting: "", summary: state.prs[pr.key]?.last ?? "" };
+}
+
+/** One full round. Each external step fails on its own: the round goes on and says what it could not do. */
+export async function executeCareRound(
+  deps: CareRoundDeps,
+  log: (line: string) => void
+): Promise<CareRoundOutcome> {
+  const now = (deps.now ?? (() => new Date()))();
+  const login = (await (deps.getLogin ?? getGithubLogin)())?.trim();
+  if (!login) {
+    throw new Error("O PR Flow ainda não sabe seu login do GitHub; abra /prs para sincronizar antes.");
+  }
+  const config = await getCareConfig();
+  const jira = (deps.jiraConfigured ?? isJiraConfigured)();
+  const slack = (deps.slackConfigured ?? isSlackConfigured)();
+  const notes: string[] = [];
+
+  let state = await loadCareState();
+  const raws = await (deps.collect ?? collectCarePrs)(login);
+  let collection: CareCollection = buildCareCollection(raws, state, login, now);
+  log(`${raws.length} PR(s) aberto(s); com pendência: ${collection.attention.join(", ") || "nenhum"}`);
+
+  const results = new Map<string, CareResult>();
+  const classified = new Map<string, boolean>();
+  const toClassify = [...new Set(collection.prs.filter((pr) => pr.pending.includes("classify") && pr.ft).map((pr) => pr.ft!))];
+  if (toClassify.length > 0) {
+    if (!jira) {
+      notes.push(`Jira não configurado no PR Flow: ${toClassify.join(", ")} sem contexto`);
+    } else {
+      try {
+        const found = await (deps.classify ?? classifyCareFts)(toClassify);
+        state = structuredClone(state);
+        for (const [ft, inEpic] of found) {
+          classified.set(ft, inEpic);
+          (inEpic ? state.global.epicFts : state.global.outsideFts).push(ft);
+        }
+        const missing = toClassify.filter((ft) => !found.has(ft));
+        if (missing.length > 0) {
+          notes.push(`card não encontrado no Jira: ${missing.join(", ")}`);
+        }
+        collection = buildCareCollection(raws, state, login, now);
+        log(`classificados: ${[...found].map(([ft, inEpic]) => `${ft}=${inEpic ? "gdc" : "outro"}`).join(", ") || "nenhum"}`);
+      } catch (error) {
+        notes.push(`não consegui classificar ${toClassify.join(", ")} no Jira (${message(error)})`);
+      }
+    }
+  }
+  const { prs } = collection;
+
+  let lanes: CareLanePlan | null = null;
+  let lanesChecked = false;
+  if (collection.laneDaily || prs.some((pr) => pr.pending.includes("lane"))) {
+    if (!jira) {
+      notes.push("Jira não configurado no PR Flow: raias não conferidas");
+    } else {
+      try {
+        const fts = [...new Set(prs.map((pr) => pr.ft).filter((ft): ft is string => Boolean(ft)))];
+        const cards = await (deps.readCards ?? readCareJiraCards)(fts, collection.laneDaily);
+        lanes = planCareLanes(prs, cards);
+        for (const move of lanes.moves) {
+          try {
+            await (deps.moveCard ?? moveCareJiraCard)(move, now);
+            move.ok = true;
+            log(`Jira: ${move.ft} ${move.from} → ${move.to}`);
+          } catch (error) {
+            move.ok = false;
+            log(`Jira: falhou mover ${move.ft} (${message(error)})`);
+          }
+        }
+        lanesChecked = true;
+      } catch (error) {
+        notes.push(`não consegui conferir as raias no Jira (${message(error)})`);
+      }
+    }
+  }
+
+  const targets = prs.filter(needsAgent);
+  const runAgent = deps.runAgent ?? runCareAgent;
+  const readCard = deps.readCard ?? defaultReadCard;
+  await runPool(careAgentChains(targets), CARE_AGENT_CONCURRENCY, async (chain) => {
+    for (const pr of chain) {
+      log(`agente em ${pr.key} (${pr.pending.join(", ")})`);
+      let card: string | null = null;
+      if (jira && pr.ft) {
+        card = await readCard(pr.ft).catch(() => null);
+      }
+      const outcome = await runAgent({ pr, agentId: config.agentId, model: config.model, card });
+      if (outcome.ok) {
+        results.set(pr.key, outcome.result);
+        log(`${pr.key}: ${outcome.result.summary || "sem resumo"}`);
+      } else {
+        notes.push(`agente falhou em [${pr.key}](${pr.url}): ${outcome.error}; tento de novo na próxima rodada`);
+        log(`${pr.key}: agente falhou (${outcome.error})`);
+      }
+    }
+  });
+
+  const targetKeys = new Set(targets.map((pr) => pr.key));
+  for (const pr of prs) {
+    if (pr.pending.length === 0 || targetKeys.has(pr.key)) {
+      continue;
+    }
+    const result = emptyResult(pr, state);
+    if (pr.draft && pr.pending.includes("comments")) {
+      for (const thread of pr.threads) {
+        result.threads[thread.id] = "precisa_de_voce";
+      }
+      for (const id of pr.newConversation) {
+        result.threads[id] = "precisa_de_voce";
+      }
+      notes.push(`[${pr.key}](${pr.url}) está em draft e tem comentário novo; não tratei`);
+    }
+    results.set(pr.key, result);
+  }
+  for (const pr of prs) {
+    const result = results.get(pr.key);
+    if (result && pr.ft && classified.has(pr.ft)) {
+      result.inEpic = classified.get(pr.ft);
+    }
+  }
+
+  for (const pr of prs.filter((item) => !item.draft && item.pending.includes("hygiene"))) {
+    const reviewers = !needsReviewer(pr) ? [] : pr.context === "gdc" ? [CARE_GDC_REVIEWER] : [...CARE_JUSTRACKER_REVIEWERS];
+    const assignee = pr.assignees.includes(login) ? null : login;
+    if (!assignee && reviewers.length === 0) {
+      continue;
+    }
+    const errors = await (deps.hygiene ?? applyCareHygiene)({ repo: pr.repo, number: pr.number, assignee, reviewers });
+    log(`higiene em ${pr.key}: ${errors.length === 0 ? "ok" : errors.join("; ")}`);
+    if (errors.length > 0) {
+      notes.push(`higiene falhou em [${pr.key}](${pr.url}): ${errors.join("; ")}`);
+    }
+  }
+
+  let channel: CareChannelOutcome | null = null;
+  let channelState = state.global.channel;
+  if (slack) {
+    try {
+      const due = collection.attention.length > 0 || (await (deps.channelDue ?? isCareChannelDue)(channelState, now));
+      if (due) {
+        const ran = await (deps.runChannel ?? runCareChannel)(channelState, now);
+        channel = ran.outcome;
+        channelState = ran.state;
+        log(`canal: ${channel.marked.length} thread(s) marcada(s), ${channel.partial.length} parcial(is)`);
+      }
+    } catch (error) {
+      notes.push(`não consegui ler o canal de merges (${message(error)})`);
+    }
+  }
+
+  const cards: CareOpenedCard[] = await (deps.listCards ?? listUnreportedCareCards)().catch(() => []);
+  for (const card of cards) {
+    log(`Jira: card ${card.jiraKey} aberto por ${card.decisionId} de ${card.prKey}`);
+  }
+
+  let after = applyCareRound({ state, collection, results, lanesChecked, now });
+  after.global.channel = channelState;
+
+  const dm = buildCareDm({
+    prs,
+    before: state,
+    after,
+    results,
+    lanes,
+    laneDaily: collection.laneDaily,
+    channel,
+    cards,
+    notes,
+    baseUrl: deps.baseUrl ?? careBaseUrl(),
+    now
+  });
+  if (slack) {
+    try {
+      const send = deps.sendDm ?? sendPrivateSlackMessage;
+      const main = await send({ text: dm.main.text, markdown: true, buttons: dm.main.buttons.slice(0, 25) });
+      for (const reply of dm.thread) {
+        await send({ text: reply.text, markdown: true, buttons: reply.buttons, threadTs: main.ts });
+      }
+      after = markCareNotified(after, collection, now);
+      await (deps.markCards ?? markCareCardsReported)(cards.map((card) => card.jiraKey), now).catch(() => undefined);
+      log(`DM enviada (${dm.changed ? `completa, ${dm.thread.length} resposta(s) na thread` : "sem mudança"})`);
+    } catch (error) {
+      log(`DM falhou (${message(error)})`);
+    }
+  } else {
+    log("Slack não configurado: sem DM nem canal");
+  }
+
+  await saveCareState(after);
+  const fixed = [...results.values()].filter((result) => result.commits.length > 0 || result.pushed).length;
+  return {
+    summary: `${raws.length} PR(s), ${collection.attention.length} com pendência, ${targets.length} agente(s), ${fixed} com commit${notes.length > 0 ? `, ${notes.length} aviso(s)` : ""}`,
+    attention: collection.attention.length,
+    agents: targets.length,
+    changed: dm.changed
+  };
+}
+
+function message(error: unknown): string {
+  return (error instanceof Error ? error.message : String(error)).slice(0, 200);
+}
+
+export type StartCareRoundResult =
+  | { status: "busy" }
+  | { status: "started"; roundId: string; done: Promise<CareRoundOutcome | null> };
+
+/** Starts a round unless one is running. `done` resolves when it ends (null when it failed). */
+export async function startCareRound(trigger: CareRoundTrigger, deps: CareRoundDeps = {}): Promise<StartCareRoundResult> {
+  if (roundInProgress) {
+    return { status: "busy" };
+  }
+  roundInProgress = true;
+  const clock = deps.now ?? (() => new Date());
+  let roundId: string;
+  try {
+    await failStaleCareRounds(clock());
+    if (await hasRunningCareRound()) {
+      roundInProgress = false;
+      return { status: "busy" };
+    }
+    await ensureCareLegacyImport(deps);
+    roundId = await insertCareRound(trigger, clock());
+  } catch (error) {
+    roundInProgress = false;
+    throw error;
+  }
+
+  const lines: string[] = [];
+  const log = (line: string) => {
+    lines.push(`${careStamp(new Date()).slice(6)} ${line}`);
+    void updateCareRound(roundId, { log: lines.join("\n") }).catch(() => undefined);
+  };
+
+  const done = (async () => {
+    try {
+      const outcome = await executeCareRound(deps, log);
+      await updateCareRound(roundId, { status: "succeeded", summary: outcome.summary, log: lines.join("\n"), finishedAt: new Date() });
+      return outcome;
+    } catch (error) {
+      lines.push(`erro: ${message(error)}`);
+      await updateCareRound(roundId, {
+        status: "failed",
+        summary: message(error),
+        log: lines.join("\n"),
+        finishedAt: new Date()
+      }).catch(() => undefined);
+      return null;
+    } finally {
+      const config = await getCareConfig().catch(() => null);
+      if (config) {
+        await updateCareConfig({ nextRunAt: new Date(Date.now() + config.intervalMinutes * 60_000) }).catch(() => undefined);
+      }
+      roundInProgress = false;
+    }
+  })();
+
+  return { status: "started", roundId, done };
+}
+
+export type CareCronTickResult =
+  | { status: "disabled" | "not_due" | "busy" }
+  | { status: "ran"; outcome: CareRoundOutcome | null };
+
+/** Called every minute: runs a round when the routine is on and the interval since the last one has passed. */
+export async function runCareCronTick(deps: CareRoundDeps = {}): Promise<CareCronTickResult> {
+  const config = await getCareConfig();
+  if (!config.enabled) {
+    return { status: "disabled" };
+  }
+  if ((deps.now ?? (() => new Date()))().getTime() < new Date(config.nextRunAt).getTime()) {
+    return { status: "not_due" };
+  }
+  const started = await startCareRound("cron", deps);
+  if (started.status === "busy") {
+    return { status: "busy" };
+  }
+  return { status: "ran", outcome: await started.done };
+}

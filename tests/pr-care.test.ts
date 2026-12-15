@@ -1,0 +1,505 @@
+import { describe, expect, it } from "vitest";
+import { careAgentArgs, careAgentResultSchema } from "@/modules/pr-care/lib/agent";
+import { buildCareAgentPrompt } from "@/modules/pr-care/lib/agent-prompt";
+import { careChannelPrRefs, careMergeMessage, isCareChannelDue, runCareChannel } from "@/modules/pr-care/lib/channel";
+import { buildCareDm } from "@/modules/pr-care/lib/dm";
+import type { CareResult } from "@/modules/pr-care/lib/domain";
+import { planCareLanes } from "@/modules/pr-care/lib/lanes";
+import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
+import { buildCareCollection, computeCarePr, summarizeChecks } from "@/modules/pr-care/lib/pending";
+import { applyCareRound, assignDecisionIds, markCareNotified } from "@/modules/pr-care/lib/record";
+import { careAgentChains } from "@/modules/pr-care/lib/round-service";
+import { AUTHOR, NOW, careState, rawPr, thread } from "./pr-care-fixtures";
+
+const decision = { id: "D1", what: "Eventos Segment", link: "https://github.com/x#issuecomment-1", proposal: "Sugiro (b)" };
+const withDecision = (extra: object = {}) =>
+  careState({
+    "jusfy-lawsuit-front#256": {
+      threads: {},
+      conversation: {},
+      laneSeen: "FT-6161|false",
+      decisions: { items: [decision], since: "2026-12-15T12:30:25Z", remindedOn: "2026-12-15", lastId: 1 },
+      ...extra
+    }
+  });
+const comment = (id: number, author: string, text: string, version: string) => ({
+  id: `conversa:${id}`,
+  author,
+  text,
+  version,
+  url: `https://github.com/jusfy/jusfy-lawsuit-front/pull/256#issuecomment-${id}`
+});
+
+describe("summarizeChecks", () => {
+  it("counts by outcome and sorts the failures", () => {
+    expect(
+      summarizeChecks([
+        { conclusion: "SUCCESS", name: "a" },
+        { conclusion: "", status: "IN_PROGRESS", name: "b" },
+        { state: "FAILURE", context: "z" },
+        { conclusion: "cancelled", name: "c" },
+        { conclusion: "SKIPPED" }
+      ])
+    ).toEqual({ ok: 2, failed: 2, pending: 1, failures: ["c", "z"] });
+  });
+});
+
+describe("computeCarePr", () => {
+  it("reads the owner's command only after the decisions opened and the routine has not seen it", () => {
+    const raw = rawPr({
+      conversation: [
+        comment(1, AUTHOR, "aceito D1", "2026-12-15T12:00:00Z"),
+        comment(2, "leocaldeirajusfy", "segue aberto", "2026-12-15T12:39:37Z"),
+        comment(3, AUTHOR, "aceito D1 D7", "2026-12-15T13:26:24Z")
+      ]
+    });
+    const pr = computeCarePr(raw, withDecision({ conversation: { "conversa:2": "2026-12-15T12:39:37Z" } }), AUTHOR, NOW);
+    expect(pr.newConversation).toEqual(["conversa:3"]);
+    expect(pr.commands).toEqual([
+      { id: "D1", action: "accept", commentUrl: comment(3, "", "", "").url, known: true },
+      { id: "D7", action: "accept", commentUrl: comment(3, "", "", "").url, known: false }
+    ]);
+    expect(pr.pending).toEqual(["decision", "comments"]);
+    expect(pr.ready).toBe(false);
+  });
+
+  it("flags each kind of pending work once per head and only what a draft allows", () => {
+    const messy = rawPr({
+      mergeable: "CONFLICTING",
+      review: "CHANGES_REQUESTED",
+      checks: { ok: 0, failed: 1, pending: 0, failures: ["lint"] },
+      assignees: [],
+      threads: [thread()]
+    });
+    expect(computeCarePr(messy, careState(), AUTHOR, NOW).pending).toEqual([
+      "lane", "comments", "conflict", "ci", "changes_requested", "hygiene"
+    ]);
+    expect(computeCarePr({ ...messy, draft: true }, careState(), AUTHOR, NOW).pending).toEqual(["lane", "comments", "conflict"]);
+
+    const seen = careState({
+      [messy.key]: {
+        threads: { T1: 100 },
+        conversation: {},
+        laneSeen: "FT-6161|false",
+        conflictSha: "sha1",
+        ciSeen: { sha: "sha1", failures: ["lint"] },
+        changesRequestedSha: "sha1",
+        hygieneSha: "sha1"
+      }
+    });
+    expect(computeCarePr(messy, seen, AUTHOR, NOW).pending).toEqual(["hygiene"]);
+    expect(computeCarePr({ ...messy, assignees: [AUTHOR] }, seen, AUTHOR, NOW).pending).toEqual([]);
+    expect(computeCarePr({ ...messy, sha: "sha2" }, seen, AUTHOR, NOW).pending).toEqual([
+      "conflict", "ci", "changes_requested", "hygiene"
+    ]);
+  });
+
+  it("classifies by repo and epic lists, and tells a ready PR once per head", () => {
+    expect(computeCarePr(rawPr({ ft: "FT-9" }), careState(), AUTHOR, NOW).pending).toContain("classify");
+    expect(computeCarePr(rawPr({ ft: null, repo: "x" }), careState(), AUTHOR, NOW).pending).toEqual(["no_ft"]);
+    expect(computeCarePr(rawPr({ ft: null, repo: "justracker-bots", review: "APPROVED" }), careState(), AUTHOR, NOW).context).toBe(
+      "justracker"
+    );
+
+    const approved = rawPr({ review: "APPROVED" });
+    const laneSeen = { threads: {}, conversation: {}, laneSeen: "FT-6161|false" };
+    const first = computeCarePr(approved, careState({ [approved.key]: laneSeen }), AUTHOR, NOW);
+    expect([first.ready, first.pending]).toEqual([true, ["notify_ready"]]);
+    expect(computeCarePr(approved, careState({ [approved.key]: { ...laneSeen, readySha: "sha1" } }), AUTHOR, NOW).pending).toEqual([]);
+    expect(computeCarePr({ ...approved, threads: [thread({ awaitsReply: false })] }, careState(), AUTHOR, NOW).ready).toBe(false);
+  });
+
+  it("reminds an open decision once a day from 9h", () => {
+    const stale = withDecision({ decisions: { items: [decision], since: null, remindedOn: "2026-12-14", lastId: 1 } });
+    expect(computeCarePr(rawPr(), stale, AUTHOR, NOW).pending).toEqual(["remind_decision"]);
+    expect(computeCarePr(rawPr(), stale, AUTHOR, new Date("2026-12-15T11:59:00Z")).pending).toEqual([]);
+    expect(computeCarePr(rawPr(), withDecision(), AUTHOR, NOW).pending).toEqual([]);
+  });
+});
+
+describe("buildCareCollection", () => {
+  it("lists closed PRs and falls back to the daily lane check", () => {
+    const state = careState({ "old#1": { threads: {}, conversation: {} }, "gone#2": { threads: {}, conversation: {}, closed: true } });
+    const quiet = rawPr({ review: "APPROVED" });
+    state.prs[quiet.key] = { threads: {}, conversation: {}, laneSeen: "FT-6161|false", readySha: "sha1" };
+    const collection = buildCareCollection([quiet], state, AUTHOR, NOW);
+    expect(collection).toMatchObject({ attention: ["lane_daily"], closed: ["old#1"], laneDaily: true });
+    expect(buildCareCollection([quiet], careState(state.prs, { laneDay: "2026-12-15" }), AUTHOR, NOW).attention).toEqual([]);
+  });
+});
+
+describe("assignDecisionIds", () => {
+  it("keeps IDs, reuses the ID of a repeated item and never reuses a number", () => {
+    const items = assignDecisionIds(
+      [{ what: "Eventos Segment", link: decision.link }, { id: "d2", what: "b" }, { what: "novo" }],
+      [decision],
+      5
+    );
+    expect(items.map((item) => item.id)).toEqual(["D1", "D2", "D6"]);
+  });
+});
+
+describe("applyCareRound", () => {
+  const result = (extra: Partial<CareResult>): CareResult => ({
+    key: "jusfy-lawsuit-front#256", threads: {}, commits: [], pushed: false, waiting: "", summary: "feito", ...extra
+  });
+
+  it("records only PRs with a result and what the result covered", () => {
+    const raw = rawPr({
+      ft: "FT-9",
+      mergeable: "CONFLICTING",
+      threads: [thread(), thread({ id: "T2", lastId: 200 })],
+      conversation: [comment(5, "leocaldeirajusfy", "oi", "v1")]
+    });
+    const other = rawPr({ number: 300, mergeable: "CONFLICTING" });
+    const state = careState({ "old#1": { threads: {}, conversation: {} } });
+    const collection = buildCareCollection([raw, other], state, AUTHOR, NOW);
+    const next = applyCareRound({
+      state,
+      collection,
+      lanesChecked: true,
+      now: NOW,
+      results: new Map([
+        [raw.key, result({ inEpic: false, threads: { T1: "resolvida", "conversa:5": "respondida" }, needsYou: [{ what: "decide" }] })]
+      ])
+    });
+    expect(next.prs[raw.key]).toMatchObject({
+      sha: "sha1",
+      threads: { T1: 100 },
+      conversation: { "conversa:5": "v1" },
+      conflictSha: "sha1",
+      laneSeen: "FT-9|false",
+      last: "feito",
+      decisions: { items: [{ id: "D1", what: "decide" }], since: "2026-12-15T13:30:00Z", remindedOn: "2026-12-15", lastId: 1 }
+    });
+    expect(next.global).toMatchObject({ outsideFts: ["FT-9"], laneDay: "2026-12-15" });
+    expect(next.prs[other.key]).toEqual({ threads: {}, conversation: {}, laneSeen: "FT-6161|false" });
+    expect(next.prs["old#1"].closed).toBe(true);
+    expect(state.prs["old#1"].closed).toBeUndefined();
+  });
+
+  it("keeps the decision clock, clears on an empty list and leaves lanes for a failed Jira read", () => {
+    const raw = rawPr();
+    const state = withDecision({ laneSeen: undefined });
+    const collection = buildCareCollection([raw], state, AUTHOR, NOW);
+    const run = (needsYou: CareResult["needsYou"]) =>
+      applyCareRound({ state, collection, lanesChecked: false, now: NOW, results: new Map([[raw.key, result({ needsYou })]]) });
+
+    const kept = run([{ id: "D1", what: "Eventos Segment" }, { what: "outro" }]);
+    expect(kept.prs[raw.key].decisions).toMatchObject({ since: "2026-12-15T12:30:25Z", lastId: 2 });
+    expect(kept.prs[raw.key].decisions?.items.map((item) => item.id)).toEqual(["D1", "D2"]);
+    expect(kept.prs[raw.key].laneSeen).toBeUndefined();
+    expect(kept.global.laneDay).toBeNull();
+    expect(run([]).prs[raw.key].decisions).toBeUndefined();
+    expect(run(undefined).prs[raw.key].decisions?.items).toEqual([decision]);
+  });
+
+  it("marks the reminder and the ready notice only after the DM", () => {
+    const ready = rawPr({ number: 1, review: "APPROVED" });
+    const waiting = rawPr();
+    const state = withDecision({ decisions: { items: [decision], since: null, remindedOn: "2026-12-14", lastId: 1 } });
+    const collection = buildCareCollection([ready, waiting], state, AUTHOR, NOW);
+    const applied = applyCareRound({ state, collection, results: new Map(), lanesChecked: false, now: NOW });
+    expect(applied.prs[waiting.key].decisions?.remindedOn).toBe("2026-12-14");
+    const notified = markCareNotified(applied, collection, NOW);
+    expect(notified.prs[waiting.key].decisions?.remindedOn).toBe("2026-12-15");
+    expect(notified.prs[ready.key].readySha).toBe("sha1");
+  });
+});
+
+describe("planCareLanes", () => {
+  it("moves forward only, and warns about untouchable, unknown, missing and orphan cards", () => {
+    const pr = (ft: string, draft: boolean, number: number) => ({ key: `r#${number}`, url: `u${number}`, draft, ft });
+    const plan = planCareLanes(
+      [pr("FT-1", true, 1), pr("FT-1", false, 2), pr("FT-2", true, 3), pr("FT-3", false, 4), pr("FT-4", false, 5), pr("FT-5", false, 6), pr("FT-6", false, 7), pr("FT-7", true, 8)],
+      [
+        { key: "FT-1", status: "Backlog", summary: "um" },
+        { key: "FT-2", status: "Executando", summary: "" },
+        { key: "FT-3", status: "Review/Deploy", summary: "" },
+        { key: "FT-4", status: "BLOCK", summary: "" },
+        { key: "FT-5", status: "Estranha", summary: "" },
+        { key: "FT-7", status: "TO-DO", summary: "" },
+        { key: "FT-8", status: "Revisar", summary: "órfão", mine: true },
+        { key: "FT-9", status: "Revisar", summary: "de outro" }
+      ]
+    );
+    expect(plan.moves.map((move) => [move.ft, move.from, move.to])).toEqual([
+      ["FT-1", "Backlog", "Revisar"],
+      ["FT-7", "TO-DO", "Executando"]
+    ]);
+    expect(plan.moves[0].prs).toEqual([
+      { pr: "r#1", url: "u1", draft: true },
+      { pr: "r#2", url: "u2", draft: false }
+    ]);
+    expect(plan.warnings.map((warning) => [warning.ft, warning.reason])).toEqual([
+      ["FT-4", "card em BLOCK com PR aberto; não mexo"],
+      ["FT-5", "raia Estranha fora do fluxo conhecido; não mexo"],
+      ["FT-6", "card não encontrado no Jira"],
+      ["FT-8", "em Revisar sem PR aberto (PR já mergeado ou fechado?)"]
+    ]);
+  });
+});
+
+describe("merge channel", () => {
+  const message = (ts: string, text: string, extra: object = {}) => ({
+    ts, user: "U1", text, reactions: [], threadTs: ts, replyCount: 0, permalink: `https://slack/p${ts}`, ...extra
+  });
+
+  it("extracts PR refs and words the notice", () => {
+    expect(
+      careChannelPrRefs({
+        text: "<https://github.com/jusfy/jusfy-backend/pull/3725|PR> e https://github.com/jusfy/jusfy-backend/pull/3725#pullrequestreview-1",
+        replies: [{ ts: "2", user: null, text: "https://github.com/jusfy/lilsuit/pull/9 https://github.com/outra/x/pull/1" }]
+      })
+    ).toEqual(["jusfy-backend#3725", "lilsuit#9"]);
+    expect(careMergeMessage([{ ref: "a#1", day: "15-12-2026" }])).toBe("Mergeada em 15-12-2026");
+    expect(careMergeMessage([{ ref: "a#1", day: "15-12-2026" }, { ref: "b#2", day: "15-12-2026" }])).toBe(
+      "Mergeadas em 15-12-2026 (a#1 e b#2)"
+    );
+    expect(careMergeMessage([{ ref: "a#1", day: "14-12-2026" }, { ref: "b#2", day: "15-12-2026" }])).toBe(
+      "a#1 mergeada em 14-12-2026 e b#2 mergeada em 15-12-2026"
+    );
+  });
+
+  it("answers fully merged threads once and only reports partial ones", async () => {
+    const link = (repo: string, n: number) => `https://github.com/jusfy/${repo}/pull/${n}`;
+    const replies: Array<{ threadTs: string; text: string }> = [];
+    const reactions: string[] = [];
+    const states: Record<string, { state: string; mergedAt: Date | null }> = {
+      "a#1": { state: "MERGED", mergedAt: new Date("2026-12-15T02:00:00Z") },
+      "b#2": { state: "OPEN", mergedAt: null },
+      "c#3": { state: "CLOSED", mergedAt: null }
+    };
+    const ran = await runCareChannel({ marked: ["9"], tracked: [], lastReadAt: 0 }, NOW, {
+      read: async () => ({
+        channel: "C", oldest: "0", includeThreads: true, truncated: false, messageCount: 6,
+        messages: [
+          message("1", `${link("a", 1)} ${link("c", 3)}`),
+          message("2", `${link("a", 1)} ${link("b", 2)}`),
+          message("3", link("a", 1), { reactions: [{ name: "rocket", count: 1 }] }),
+          message("4", link("a", 1), { replies: [{ ts: "4.1", user: null, text: "Mergeada em 14-12-2026" }] }),
+          message("5", "sem PR"),
+          message("9", link("a", 1))
+        ]
+      }),
+      reply: async (input) => {
+        replies.push({ threadTs: input.threadTs, text: input.text });
+        return { ok: true, channel: "C", ts: "x", permalink: null };
+      },
+      react: async (input) => {
+        reactions.push(input.timestamp);
+        return { ok: true, channel: "C", timestamp: input.timestamp, name: "rocket", added: true, alreadyReacted: false };
+      },
+      mergeState: async (ref) => states[ref]
+    });
+    expect(replies).toEqual([{ threadTs: "1", text: "Mergeada em 14-12-2026" }]);
+    expect(reactions).toEqual(["1", "4"]);
+    expect(ran.outcome).toEqual({
+      marked: [{ ts: "1", permalink: "https://slack/p1", prs: ["a#1"] }],
+      partial: [{ ts: "2", permalink: "https://slack/p2", open: ["b#2"] }]
+    });
+    expect(ran.state).toEqual({ marked: ["1", "4", "9"], tracked: ["b#2"], lastReadAt: Math.floor(NOW.getTime() / 1000) });
+  });
+
+  it("is due after 30 minutes or when a followed PR merged", async () => {
+    const recent = { marked: [], tracked: ["a#1"], lastReadAt: Math.floor(NOW.getTime() / 1000) - 60 };
+    const mergeState = (state: string) => async () => ({ state, mergedAt: null });
+    expect(await isCareChannelDue(recent, NOW, { mergeState: mergeState("OPEN") })).toBe(false);
+    expect(await isCareChannelDue(recent, NOW, { mergeState: mergeState("MERGED") })).toBe(true);
+    expect(await isCareChannelDue({ ...recent, lastReadAt: recent.lastReadAt - 1800 }, NOW, { mergeState: mergeState("OPEN") })).toBe(true);
+  });
+});
+
+describe("buildCareDm", () => {
+  const base = { lanes: null, laneDaily: false, channel: null, notes: [], baseUrl: "http://localhost:3847", now: NOW };
+
+  it("sends one line with the decide buttons when nothing changed", () => {
+    const state = withDecision();
+    const prs = buildCareCollection([rawPr()], state, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: state, after: state, results: new Map() });
+    expect(dm.changed).toBe(false);
+    expect(dm.main.text).toBe("**Seus PRs** · 15/12 10:30 · _sem mudança desde a última rodada_");
+    expect(dm.main.buttons).toEqual([
+      { text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }
+    ]);
+    expect(dm.thread).toEqual([]);
+  });
+
+  it("builds the table, one thread reply per new decision and the extra blocks", () => {
+    const fixedPr = rawPr({ threads: [thread({ awaitsReply: false })] });
+    const readyPr = rawPr({ number: 1, review: "APPROVED" });
+    const draftPr = rawPr({ number: 2, draft: true, repo: "justracker-bots", ft: null });
+    const waitingPr = rawPr({ number: 3, checks: { ok: 0, failed: 1, pending: 0, failures: ["lint|x"] }, requestedReviewers: [] });
+    const before = careState();
+    const collection = buildCareCollection([fixedPr, readyPr, draftPr, waitingPr], before, AUTHOR, NOW);
+    const results = new Map<string, CareResult>([
+      [
+        fixedPr.key,
+        {
+          key: fixedPr.key, threads: {}, pushed: true, waiting: "", summary: "conflito resolvido",
+          commits: [{ url: "https://github.com/c/1", description: "merge" }],
+          needsYou: [{ what: "Muda | contrato", link: thread().url, proposal: "Sugiro (a)" }]
+        }
+      ]
+    ]);
+    const after = applyCareRound({ state: before, collection, results, lanesChecked: true, now: NOW });
+    const dm = buildCareDm({
+      ...base,
+      prs: collection.prs,
+      before,
+      after,
+      results,
+      laneDaily: true,
+      lanes: {
+        moves: [{ ft: "FT-6161", from: "Backlog", to: "Revisar", summary: "", prs: [{ pr: fixedPr.key, url: fixedPr.url, draft: false }], ok: true }],
+        warnings: [{ ft: "FT-8", prs: [], reason: "em Executando sem PR aberto" }]
+      },
+      channel: { marked: [{ ts: "1", permalink: "https://slack/p1", prs: ["a#1"] }], partial: [{ ts: "2", permalink: null, open: ["b#2"] }] },
+      notes: ["agente falhou em x"]
+    });
+
+    expect(dm.changed).toBe(true);
+    const lines = dm.main.text.split("\n");
+    expect(lines.filter((line) => line.startsWith("| ") && !line.startsWith("| Situação")).map((line) => line.split(" | ")[0])).toEqual([
+      "| ✅ Pronto para merge", "| 🙋 Precisa de você", "| 🔧 Consertei", "| 📝 Rascunho", "| 👀 Esperando outra pessoa"
+    ]);
+    expect(dm.main.text).toContain("| 🔧 Consertei | [jusfy-lawsuit-front#256](https://github.com/jusfy/jusfy-lawsuit-front/pull/256) | GDC | FT-6161 | conflito resolvido ([commit](https://github.com/c/1)) |");
+    expect(dm.main.text).toContain("| JusTracker | — | draft;");
+    expect(dm.main.text).toContain("CI com falha (lint\\|x); review");
+    expect(dm.main.text).toContain("🙋 **1 decisão na thread** 👇");
+    expect(dm.main.text).toContain("- [FT-6161](https://jusfy.atlassian.net/browse/FT-6161) Backlog → Revisar · [jusfy-lawsuit-front#256]");
+    expect(dm.main.text).toContain("- ⚠️ [FT-8](https://jusfy.atlassian.net/browse/FT-8) em Executando sem PR aberto");
+    expect(dm.main.text).toContain("- [leocaldeirajusfy em src/a.ts:10](https://github.com/jusfy/jusfy-lawsuit-front/pull/256#discussion_r100): Renomeia isso → com você, ver Decisões");
+    expect(dm.main.text).toContain("🚀 **Avisei merge:** [thread](https://slack/p1) — a#1");
+    expect(dm.main.text).toContain("⏸️ **Merge parcial:** thread — falta [b#2](https://github.com/jusfy/b/pull/2)");
+    expect(dm.main.text).toContain("⚠️ agente falhou em x");
+    expect(dm.thread).toEqual([
+      {
+        text: [
+          "**D1** · [jusfy-lawsuit-front#256](https://github.com/jusfy/jusfy-lawsuit-front/pull/256) · FT-6161",
+          "Muda | contrato ([thread](https://github.com/jusfy/jusfy-lawsuit-front/pull/256#discussion_r100))",
+          "**Recomendação:** Sugiro (a)",
+          "_Ou comente no PR: `aceito D1`, `recuso D1` ou `D1: <o que fazer>`._"
+        ].join("\n"),
+        buttons: [{ text: "Decidir D1 · jusfy-lawsuit-front#256", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }]
+      }
+    ]);
+  });
+
+  it("repeats waiting decisions on the daily reminder and reports unknown commands", () => {
+    const state = withDecision({ decisions: { items: [decision], since: "2026-12-10T12:00:00Z", remindedOn: "2026-12-14", lastId: 1 } });
+    const raw = rawPr({ conversation: [comment(3, AUTHOR, "recuso D9", "2026-12-15T13:26:24Z")] });
+    const prs = buildCareCollection([raw], state, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: state, after: state, results: new Map() });
+    expect(dm.main.text).toContain("| ⏳ Esperando sua decisão |");
+    expect(dm.main.text).toContain("desde 10/12; ver thread");
+    expect(dm.thread.map((reply) => reply.text.split("\n")[0])).toEqual([
+      "**D1** · [jusfy-lawsuit-front#256](https://github.com/jusfy/jusfy-lawsuit-front/pull/256) · FT-6161",
+      "Comando D9 não reconhecido em [jusfy-lawsuit-front#256](https://github.com/jusfy/jusfy-lawsuit-front/pull/256) ([comentário](https://github.com/jusfy/jusfy-lawsuit-front/pull/256#issuecomment-3))."
+    ]);
+  });
+
+  it("counts a decision handled without a commit as a change", () => {
+    const before = withDecision();
+    const after = withDecision({ decisions: { items: [], since: null, remindedOn: null, lastId: 1 } });
+    const prs = buildCareCollection([rawPr()], before, AUTHOR, NOW).prs;
+    const result = { key: prs[0].key, threads: {}, commits: [], pushed: false, waiting: "", summary: "D1 aceito → card FT-7000" };
+    const dm = buildCareDm({ ...base, prs, before, after, results: new Map([[prs[0].key, result]]) });
+    expect(dm.changed).toBe(true);
+    expect(dm.main.text).toContain("| 🔧 Tratei sua decisão |");
+    expect(dm.main.text).toContain("D1: D1 aceito → card FT-7000");
+  });
+
+  it("splits a decision longer than a Slack message, button on the last part", () => {
+    const long = { ...decision, what: "x".repeat(4500) };
+    const state = withDecision({ decisions: { items: [long], since: null, remindedOn: "2026-12-14", lastId: 1 } });
+    const prs = buildCareCollection([rawPr()], state, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: state, after: state, results: new Map() });
+    expect(dm.thread.map((reply) => [reply.text.length <= 4000, reply.buttons.length])).toEqual([[true, 0], [true, 1]]);
+  });
+});
+
+describe("agent contract", () => {
+  it("builds headless arguments per agent", () => {
+    expect(careAgentArgs("kiro", "claude-sonnet-5-5", "P")).toEqual([
+      "chat", "--model", "claude-sonnet-5.5", "--no-interactive", "--trust-all-tools", "P"
+    ]);
+    expect(careAgentArgs("claude", "claude-sonnet-5-5", "P")?.slice(0, 6)).toEqual([
+      "-p", "P", "--model", "claude-sonnet-5-5", "--permission-mode", "auto"
+    ]);
+    expect(careAgentArgs("cursor-agent", "m", "P")).toBeNull();
+  });
+
+  it("reads the result file in the prompt's field names", () => {
+    const parsed = careAgentResultSchema.parse({
+      repo: "x", numero: 1, conflito: "resolvido", ci: "inventado", threads: { T1: "resolvida" },
+      commits: [{ url: "https://c", descricao: "merge" }, { url: "" }], empurrou: true,
+      precisa_de_voce: [{ id: "d2", o_que: "a", link: "", proposta: null }, { id: "ruim", o_que: "b" }],
+      resumo: " ok "
+    });
+    expect(parsed).toEqual({
+      conflict: "resolved", ci: undefined, threads: { T1: "resolvida" },
+      commits: [{ url: "https://c", description: "merge" }], pushed: true,
+      needsYou: [{ id: "D2", what: "a", link: undefined, proposal: undefined }, { id: undefined, what: "b", link: undefined, proposal: undefined }],
+      waiting: "", summary: "ok"
+    });
+    expect(careAgentResultSchema.parse({}).needsYou).toBeUndefined();
+    expect(careAgentResultSchema.safeParse({ precisa_de_voce: [{ o_que: "" }] }).success).toBe(false);
+  });
+
+  it("gives the agent the PR, its paths and the context rules", () => {
+    const pr = computeCarePr(rawPr({ mergeable: "CONFLICTING" }), withDecision(), AUTHOR, NOW);
+    const prompt = buildCareAgentPrompt({
+      pr,
+      card: "Resumo do card",
+      paths: { reposRoot: "/r", workDir: "/w", resultFile: "/w/resultados/jusfy-lawsuit-front-256.json", baseUrl: "http://app" }
+    });
+    expect(prompt).toContain("git -C /r/jusfy-lawsuit-front worktree add /w/jusfy-lawsuit-front-256 origin/feat/FT-6161-confronto");
+    expect(prompt).toContain("**Gravar** `/w/resultados/jusfy-lawsuit-front-256.json`");
+    expect(prompt).toContain("Contexto `gdc`");
+    expect(prompt).toContain("**Nunca mergear**");
+    expect(prompt).toContain("## Card FT-6161\n\nResumo do card");
+    expect(prompt).toContain('"pendencias": [\n  "conflito"\n ]');
+    expect(prompt).toContain('"o_que": "Eventos Segment"');
+    expect(prompt).toContain(`curl -s -X POST http://app/api/prs/care/cards`);
+    expect(prompt).toContain('"repo":"jusfy-lawsuit-front","pr":256,"ft":"FT-6161"');
+  });
+
+  it("chains stacked PRs base first and keeps the rest apart", () => {
+    const pr = (number: number, branch: string, base: string, repo = "r") =>
+      computeCarePr(rawPr({ repo, number, branch, base }), careState(), AUTHOR, NOW);
+    const chains = careAgentChains([pr(3, "c", "b"), pr(1, "a", "main"), pr(2, "b", "a"), pr(4, "a", "main", "other")]);
+    expect(chains.map((chain) => chain.map((item) => item.key))).toEqual([["r#1", "r#2", "r#3"], ["other#4"]]);
+  });
+});
+
+describe("convertLegacyCareState", () => {
+  it("maps the old skill's files", () => {
+    const state = convertLegacyCareState(
+      {
+        fts_epico: ["FT-1"], fts_fora: ["FT-2"], raia_dia: "2026-12-15",
+        prs: {
+          "r#1": {
+            threads: { T1: 100, bad: "x" }, conversa: { "conversa:7": "v" }, raia_visto: "FT-1|False", sha: "s",
+            ci_visto: { sha: "s", falhas: ["lint"] }, conflito_sha: "s", pronto_sha: "s", ultima: "resumo", fechado: true,
+            decisoes: { itens: [{ id: "d1", o_que: "a", proposta: "p", link: "l" }, { id: "x", o_que: "b" }, "lixo"], desde: "d", lembrado: "2026-12-15", ultimo_id: 4 }
+          },
+          "r#2": "lixo",
+          "r#3": { decisoes: { itens: [] } }
+        }
+      },
+      { marcadas: ["1"], acompanhados: ["a#1"], ultima_leitura: 5 }
+    );
+    expect(state.global).toEqual({
+      epicFts: ["FT-1"], outsideFts: ["FT-2"], laneDay: "2026-12-15", channel: { marked: ["1"], tracked: ["a#1"], lastReadAt: 5 }
+    });
+    expect(state.prs["r#1"]).toEqual({
+      sha: "s", threads: { T1: 100 }, conversation: { "conversa:7": "v" }, laneSeen: "FT-1|false",
+      ciSeen: { sha: "s", failures: ["lint"] }, conflictSha: "s", readySha: "s", last: "resumo", closed: true,
+      decisions: { items: [{ id: "D1", what: "a", proposal: "p", link: "l" }], since: "d", remindedOn: "2026-12-15", lastId: 4 }
+    });
+    expect(Object.keys(state.prs)).toEqual(["r#1", "r#3"]);
+    expect(state.prs["r#3"].decisions).toBeUndefined();
+    expect(convertLegacyCareState(null, null).prs).toEqual({});
+  });
+});

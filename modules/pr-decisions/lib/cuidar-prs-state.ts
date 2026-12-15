@@ -1,6 +1,7 @@
 import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
+import { getCareConfig, loadCarePrState } from "@/modules/pr-care/lib/repository";
 import {
   cuidarPrsDecisionItemSchema,
   cuidarPrsStateSchema,
@@ -13,8 +14,13 @@ export type CuidarPrsStateStatus = "ok" | "missing" | "invalid";
 export type CuidarPrsDecisionLookup = {
   status: CuidarPrsStateStatus;
   items: CuidarPrsDecisionItem[];
-  since?: string;
+  /** When the open decisions started (`decisoes.desde`); older comments are not commands. */
+  since: string | null;
+  /** Conversation comments the routine already read (`conversa:<comment id>`). */
+  seenCommentKeys: string[];
 };
+
+const EMPTY = { items: [], since: null, seenCommentKeys: [] };
 
 /** `CUIDAR_PRS_STATE_PATH` or `~/.local/state/cuidar-prs/estado.json`. */
 export function getCuidarPrsStatePath(): string {
@@ -22,7 +28,29 @@ export function getCuidarPrsStatePath(): string {
   return fromEnv || path.join(homedir(), ".local", "state", "cuidar-prs", "estado.json");
 }
 
-/** Decision items the routine stored for `<repo>#<pr>`. Missing or malformed state never throws. */
+/**
+ * Open decisions of `<repo>#<pr>`: from the PR care module once it took over the routine,
+ * from the old skill's state file until then.
+ */
+export async function readPrDecisionLookup(repo: string, pr: number): Promise<CuidarPrsDecisionLookup> {
+  if (!(await getCareConfig()).legacyImported) {
+    return readCuidarPrsDecisionItems(repo, pr);
+  }
+  const state = await loadCarePrState(`${repo}#${pr}`);
+  return {
+    status: "ok",
+    items: (state?.decisions?.items ?? []).map((item) => ({
+      id: item.id,
+      o_que: item.what,
+      proposta: item.proposal,
+      link: isHttpUrl(item.link) ? item.link : undefined
+    })),
+    since: state?.decisions?.since ?? null,
+    seenCommentKeys: Object.keys(state?.conversation ?? {})
+  };
+}
+
+/** Decision items the old skill stored for `<repo>#<pr>`. Missing or malformed state never throws. */
 export async function readCuidarPrsDecisionItems(
   repo: string,
   pr: number,
@@ -32,19 +60,19 @@ export async function readCuidarPrsDecisionItems(
   try {
     raw = await readFile(statePath, "utf8");
   } catch {
-    return { status: "missing", items: [] };
+    return { status: "missing", ...EMPTY };
   }
 
   let json: unknown;
   try {
     json = JSON.parse(raw);
   } catch {
-    return { status: "invalid", items: [] };
+    return { status: "invalid", ...EMPTY };
   }
 
   const parsed = cuidarPrsStateSchema.safeParse(json);
   if (!parsed.success) {
-    return { status: "invalid", items: [] };
+    return { status: "invalid", ...EMPTY };
   }
 
   const entry = parsed.data.prs[`${repo}#${pr}`];
@@ -56,6 +84,10 @@ export async function readCuidarPrsDecisionItems(
     }
   }
 
-  const since = entry?.decisoes?.desde;
-  return since ? { status: "ok", items, since } : { status: "ok", items };
+  return {
+    status: "ok",
+    items,
+    since: entry?.decisoes?.desde ?? null,
+    seenCommentKeys: Object.keys(entry?.conversa ?? {})
+  };
 }

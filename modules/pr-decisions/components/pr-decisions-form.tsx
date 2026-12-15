@@ -9,6 +9,7 @@ import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { buildPrDecisionComment } from "@/modules/pr-decisions/lib/pr-decisions-comment";
+import type { PrDecisionStatus } from "@/modules/pr-decisions/lib/pr-decisions-status";
 import {
   PR_DECISION_TEXT_MAX,
   type PrDecision,
@@ -24,8 +25,7 @@ export type PrDecisionsFormItem = {
   what: string | null;
   proposal: string | null;
   link: string | null;
-  status: "open" | "answered" | "closed";
-  answerUrl: string | null;
+  status: PrDecisionStatus;
 };
 
 type PostedResult = { commentUrl: string | null; prUrl: string };
@@ -42,14 +42,14 @@ export function PrDecisionsForm({
   pr,
   prUrl,
   prLabel,
-  notices,
+  stateNotice,
   items
 }: {
   repo: string;
   pr: number;
   prUrl: string;
   prLabel: string;
-  notices: string[];
+  stateNotice: string | null;
   items: PrDecisionsFormItem[];
 }) {
   const [choices, setChoices] = useState<Record<string, Choice>>({});
@@ -58,8 +58,7 @@ export function PrDecisionsForm({
   const [posted, setPosted] = useState<PostedResult | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  const openItems = useMemo(() => items.filter((item) => item.status === "open"), [items]);
-  const allLocked = openItems.length === 0;
+  const openItems = useMemo(() => items.filter((item) => item.status.state === "open"), [items]);
 
   const { decisions, missingText } = useMemo(() => {
     const list: PrDecision[] = [];
@@ -136,32 +135,24 @@ export function PrDecisionsForm({
           {copy.prLink(prLabel)}
           <ExternalLink className="size-3.5" aria-hidden />
         </a>
-        <Button variant="outline" size="sm" onClick={acceptAll} disabled={Boolean(posted) || allLocked}>
+        <Button variant="outline" size="sm" onClick={acceptAll} disabled={Boolean(posted) || openItems.length === 0}>
           {copy.acceptAll}
         </Button>
       </div>
 
-      {notices.map((notice) => (
-        <p key={notice} className="text-xs text-[var(--app-text-muted)]">
-          {notice}
-        </p>
-      ))}
+      {stateNotice ? (
+        <p className="text-xs text-[var(--app-text-muted)]">{stateNotice}</p>
+      ) : null}
 
       <ul className="flex flex-col gap-3">
         {items.map((item) => {
           const choice = choices[item.id] ?? "none";
-          const locked = item.status !== "open";
           return (
             <li key={item.id}>
-              <Surface className={cn("flex flex-col gap-3 p-4", locked && "opacity-70")}>
+              <Surface className="flex flex-col gap-3 p-4">
                 <div className="flex flex-col gap-1">
                   <div className="flex items-baseline gap-2">
                     <span className="text-sm font-semibold text-[var(--app-text)]">{item.id}</span>
-                    {locked ? (
-                      <span className="text-xs font-medium text-[var(--app-text-muted)]">
-                        {item.status === "answered" ? copy.answered : copy.closed}
-                      </span>
-                    ) : null}
                     {item.link ? (
                       <a
                         href={item.link}
@@ -186,21 +177,22 @@ export function PrDecisionsForm({
                   ) : null}
                 </div>
 
-                {locked ? (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--app-text-muted)]">
-                    <span>{copy.lockedHint}</span>
-                    {item.answerUrl ? (
-                      <a
-                        href={item.answerUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-[var(--app-link)] hover:underline"
-                      >
-                        {copy.answerLink}
-                        <ExternalLink className="size-3" aria-hidden />
-                      </a>
-                    ) : null}
-                  </div>
+                {item.status.state === "decided" ? (
+                  <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--app-text)]">
+                    <span className="font-medium">{copy.decidedLabel[item.status.action]}.</span>
+                    <span className="text-[var(--app-text-muted)]">{copy.decidedHint}</span>
+                    <a
+                      href={item.status.commentUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="inline-flex items-center gap-1 text-xs text-[var(--app-link)] hover:underline"
+                    >
+                      {copy.commentLink}
+                      <ExternalLink className="size-3" aria-hidden />
+                    </a>
+                  </p>
+                ) : item.status.state === "closed" ? (
+                  <p className="text-sm text-[var(--app-text-muted)]">{copy.closed}</p>
                 ) : (
                   <div role="group" aria-label={copy.actionsAriaLabel(item.id)} className="flex flex-wrap gap-2">
                     {CHOICES.map((option) => (
@@ -218,7 +210,7 @@ export function PrDecisionsForm({
                   </div>
                 )}
 
-                {!locked && choice === "other" ? (
+                {item.status.state === "open" && choice === "other" ? (
                   <Input
                     value={texts[item.id] ?? ""}
                     maxLength={PR_DECISION_TEXT_MAX}
@@ -236,57 +228,63 @@ export function PrDecisionsForm({
         })}
       </ul>
 
-      <Surface variant="inset" className="flex flex-col gap-2 p-4">
-        <h2 className="text-sm font-semibold text-[var(--app-text)]">{copy.previewTitle}</h2>
-        {preview ? (
-          <pre
-            aria-label={copy.previewTitle}
-            className="whitespace-pre-wrap break-words font-mono text-sm text-[var(--app-text)]"
-          >
-            {preview}
-          </pre>
-        ) : (
-          <p className="text-sm text-[var(--app-text-muted)]">{copy.previewEmpty}</p>
-        )}
-        {missingText.length > 0 ? (
-          <p className="text-sm text-destructive">{copy.otherTextMissing(missingText.join(", "))}</p>
-        ) : null}
-      </Surface>
-
-      {error ? <p className="text-sm text-destructive">{error}</p> : null}
-
-      {posted ? (
-        <Surface className="flex flex-wrap items-center gap-3 p-4">
-          <span className="text-sm text-[var(--app-text)]">
-            {posted.commentUrl ? copy.posted : copy.postedNoLink}
-          </span>
-          {posted.commentUrl ? (
+      {openItems.length === 0 ? (
+        <Surface variant="dashed" className="p-4 text-sm text-[var(--app-text-muted)]">
+          {copy.nothingOpen}
+        </Surface>
+      ) : (
+        <>
+        <Surface variant="inset" className="flex flex-col gap-2 p-4">
+          <h2 className="text-sm font-semibold text-[var(--app-text)]">{copy.previewTitle}</h2>
+          {preview ? (
+            <pre
+              aria-label={copy.previewTitle}
+              className="whitespace-pre-wrap break-words font-mono text-sm text-[var(--app-text)]"
+            >
+              {preview}
+            </pre>
+          ) : (
+            <p className="text-sm text-[var(--app-text-muted)]">{copy.previewEmpty}</p>
+          )}
+          {missingText.length > 0 ? (
+            <p className="text-sm text-destructive">{copy.otherTextMissing(missingText.join(", "))}</p>
+          ) : null}
+        </Surface>
+  
+        {error ? <p className="text-sm text-destructive">{error}</p> : null}
+  
+        {posted ? (
+          <Surface className="flex flex-wrap items-center gap-3 p-4">
+            <span className="text-sm text-[var(--app-text)]">
+              {posted.commentUrl ? copy.posted : copy.postedNoLink}
+            </span>
+            {posted.commentUrl ? (
+              <a
+                href={posted.commentUrl}
+                target="_blank"
+                rel="noreferrer"
+                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+              >
+                {copy.commentLink}
+              </a>
+            ) : null}
             <a
-              href={posted.commentUrl}
+              href={posted.prUrl}
               target="_blank"
               rel="noreferrer"
               className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
             >
-              {copy.commentLink}
+              {copy.prLink(prLabel)}
             </a>
-          ) : null}
-          <a
-            href={posted.prUrl}
-            target="_blank"
-            rel="noreferrer"
-            className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-          >
-            {copy.prLink(prLabel)}
-          </a>
-        </Surface>
-      ) : allLocked ? (
-        <p className="text-sm text-[var(--app-text-muted)]">{copy.allLocked}</p>
-      ) : (
-        <div>
-          <Button onClick={submit} disabled={!canSubmit}>
-            {submitting ? copy.submitting : copy.submit}
-          </Button>
-        </div>
+          </Surface>
+        ) : (
+          <div>
+            <Button onClick={submit} disabled={!canSubmit}>
+              {submitting ? copy.submitting : copy.submit}
+            </Button>
+          </div>
+        )}
+        </>
       )}
     </div>
   );

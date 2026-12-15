@@ -3,12 +3,10 @@ import { promisify } from "node:util";
 import type { MonitoredPrRaw, PrHistoryEvent, PrReview } from "@/modules/prs/lib/domain";
 import { mapPullRequestHistory } from "@/modules/prs/lib/core/pr-history-map";
 import { ghLogger } from "@/modules/prs/lib/gh-logger";
+import { pullRequestCommentsResponseSchema } from "@/modules/prs/lib/pr-comments-validation";
 import { pullRequestFilesResponseSchema } from "@/modules/prs/lib/pr-files-validation";
 import { pullRequestMergeStateResponseSchema } from "@/modules/prs/lib/pr-merge-state-validation";
-import {
-  pullRequestCommentResponseSchema,
-  pullRequestOverviewResponseSchema
-} from "@/modules/prs/lib/pr-overview-validation";
+import { pullRequestOverviewResponseSchema } from "@/modules/prs/lib/pr-overview-validation";
 import { prHistoryGraphqlResponseSchema } from "@/modules/prs/lib/pr-history-validation";
 
 const execFileAsync = promisify(execFile);
@@ -552,21 +550,13 @@ export async function getPullRequestState(
   return state;
 }
 
-export type PullRequestComment = {
-  authorLogin: string | null;
-  body: string;
-  url: string;
-  createdAt: string;
-};
-
 export type PullRequestOverview = {
   state: PullRequestState;
   authorLogin: string | null;
   url: string;
-  comments: PullRequestComment[];
 };
 
-/** State, author, URL and conversation comments of one PR (`gh pr view --json state,author,url,comments`). */
+/** State, author and URL of one PR (`gh pr view --json state,author,url`). */
 export async function getPullRequestOverview(
   input: { repository: string; number: number },
   run: CommandRunner = defaultRunner
@@ -578,7 +568,7 @@ export async function getPullRequestOverview(
     "--repo",
     input.repository,
     "--json",
-    "state,author,url,comments"
+    "state,author,url"
   ]);
 
   if (output.exitCode !== 0) {
@@ -600,24 +590,60 @@ export async function getPullRequestOverview(
   if (!parsed.success) {
     throw new GhCommandError("Resposta inválida do gh pr view.");
   }
-  const comments: PullRequestComment[] = [];
-  for (const raw of parsed.data.comments ?? []) {
-    const comment = pullRequestCommentResponseSchema.safeParse(raw);
-    if (comment.success) {
-      comments.push({
-        authorLogin: comment.data.author?.login ?? null,
-        body: comment.data.body,
-        url: comment.data.url,
-        createdAt: comment.data.createdAt
-      });
-    }
-  }
   return {
     state: parsed.data.state,
     authorLogin: parsed.data.author?.login ?? null,
-    url: parsed.data.url,
-    comments
+    url: parsed.data.url
   };
+}
+
+export type PullRequestConversationComment = {
+  authorLogin: string | null;
+  body: string;
+  createdAt: string;
+  url: string;
+};
+
+/** Conversation comments of one PR (`gh pr view --json comments`), oldest first. */
+export async function listPullRequestComments(
+  input: { repository: string; number: number },
+  run: CommandRunner = defaultRunner
+): Promise<PullRequestConversationComment[]> {
+  const output = await run([
+    "pr",
+    "view",
+    String(input.number),
+    "--repo",
+    input.repository,
+    "--json",
+    "comments"
+  ]);
+
+  if (output.exitCode !== 0) {
+    if (isGhUnauthenticated(output.stderr)) {
+      throw new GhUnauthenticatedError(
+        "GitHub CLI sem autenticacao. Defina GH_TOKEN no .env ou execute `gh auth login`."
+      );
+    }
+    throw new GhCommandError(output.stderr || "Falha ao consultar a pull request");
+  }
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(output.stdout);
+  } catch {
+    throw new GhCommandError("Resposta inválida do gh pr view.");
+  }
+  const parsed = pullRequestCommentsResponseSchema.safeParse(payload);
+  if (!parsed.success) {
+    throw new GhCommandError("Resposta inválida do gh pr view.");
+  }
+  return parsed.data.comments.map((comment) => ({
+    authorLogin: comment.author?.login ?? null,
+    body: comment.body,
+    createdAt: comment.createdAt,
+    url: comment.url
+  }));
 }
 
 export type PullRequestReviewRecord = {

@@ -40,6 +40,11 @@ const META: Record<CronJobId, Pick<CronJobDefinition, "schedule" | "description"
     schedule: "A cada 1 minuto (ciclo no intervalo configurado)",
     description:
       "Revisor IA: revisa com agente local as PRs da fila Para revisar que passam no filtro e reage no anúncio da PR no canal. Desligue com DISABLE_PR_AI_REVIEW_CRON=1."
+  },
+  "cron:pr-care": {
+    schedule: "A cada 1 minuto (rodada no intervalo configurado, contado do fim da anterior)",
+    description:
+      "Cuidar dos meus PRs: coleta os PRs abertos do dono, confere raias no Jira, chama um agente local por PR com conflito, CI vermelho ou comentário, avisa merges no canal e manda a DM. Forçar aqui só roda se a rotina estiver ligada em /prs/cuidar e no horário; para rodada avulsa use o botão de lá. Desligue com DISABLE_PR_CARE_CRON=1."
   }
 };
 

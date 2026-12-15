@@ -143,6 +143,14 @@ export function AppSidebar({ initialGithubLogin }: AppSidebarProps) {
                       </span>
                     </SidebarMenuSubButton>
                   </SidebarMenuSubItem>
+                  <SidebarMenuSubItem>
+                    <SidebarMenuSubButton
+                      isActive={pathname.startsWith("/prs/cuidar") || pathname.startsWith("/prs/decisoes")}
+                      render={<Link href="/prs/cuidar" />}
+                    >
+                      Cuidar dos PRs
+                    </SidebarMenuSubButton>
+                  </SidebarMenuSubItem>
                 </SidebarMenuSub>
               </SidebarMenuItem>
             </SidebarMenu>

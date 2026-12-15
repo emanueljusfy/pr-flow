@@ -18,7 +18,8 @@ export default defineConfig({
     "./modules/pr-ai-review/lib/schema.ts",
     "./modules/whiteboard/lib/schema.ts",
     "./modules/artifacts/lib/schema.ts",
-    "./modules/slack/lib/schema.ts"
+    "./modules/slack/lib/schema.ts",
+    "./modules/pr-care/lib/schema.ts"
   ],
   out: "./drizzle",
   dialect: "sqlite",

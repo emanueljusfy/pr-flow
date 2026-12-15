@@ -30,6 +30,11 @@ export const CRON_JOB_SCHEDULE_SPECS: readonly CronJobScheduleSpec[] = [
     id: "cron:pr-ai-review",
     expression: "*/1 * * * *",
     disableEnvVar: "DISABLE_PR_AI_REVIEW_CRON"
+  },
+  {
+    id: "cron:pr-care",
+    expression: "*/1 * * * *",
+    disableEnvVar: "DISABLE_PR_CARE_CRON"
   }
 ] as const;
 

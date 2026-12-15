@@ -1,0 +1,178 @@
+import { CARE_GDC_REVIEWER, CARE_JUSTRACKER_REVIEWERS, CARE_SIGNATURE, type CarePr } from "@/modules/pr-care/lib/domain";
+
+export type CareAgentPaths = {
+  /** Folder that holds one checkout per repo (`<reposRoot>/<repo>`). */
+  reposRoot: string;
+  /** Scratch folder for worktrees and result files. */
+  workDir: string;
+  resultFile: string;
+  /** This app, for the calls the agent makes back (opening a Jira card). */
+  baseUrl: string;
+};
+
+const CONTEXT_RULES: Record<string, string> = {
+  justracker: `Contexto \`justracker\`. Base de regras (ler antes de tratar): \`AGENTS.md\`/\`CLAUDE.md\` do repo, \`/home/rigon/Meu Cofre/jusfy/justracker/JusTracker.md\` e a legis-lator (\`geral\` e o projeto do repo), só leitura: \`python3 "$(ls -d ~/.claude/plugins/cache/jusfy-justracker/skills-justracker/*/ | sort -V | tail -1)scripts/legis.py" buscar --projeto <repo> <termos>\`, e o mesmo com \`--projeto geral\`. Antes de pôr um item em "precisa de você", conferir se a legis já decide; se decide, seguir a regra e citar o ID (\`R-NNN\`). Não registrar nada na legis: decisão nova é do Emanuel. O hook do plugin bloqueia commit e push na \`main\`/\`master\`: sempre na branch do PR. Revisores do contexto: ${CARE_JUSTRACKER_REVIEWERS.join(", ")}.`,
+  gdc: `Contexto \`gdc\` (virada do Novo GDC, épico FT-3866). Base de regras (ler antes de tratar): \`/home/rigon/Meu Cofre/jusfy/gdc/Virada do Novo GDC.md\` (fontes de verdade, fluxo, regras) e o \`AGENTS.md\` do repo. Revisor do contexto: ${CARE_GDC_REVIEWER}. A \`varrer-prs-gdc\` revisa e aprova os PRs do GDC; você conserta.`,
+  other: "Contexto `outro`. Base de regras (ler antes de tratar): `AGENTS.md`/`CLAUDE.md` do repo."
+};
+
+const HARD_RULES = `## Regras duras
+
+- **Nunca mergear**: nem \`gh pr merge\`, nem auto-merge, nem merge pela API, nem botão de fila. Quem mergeia é o Emanuel, à mão. Também nunca aprovar, fechar, reabrir, tirar ou pôr em draft, nem trocar a base do PR.
+- Só este PR. PR de outra pessoa não é seu, nem para comentar.
+- Sem rebase e sem \`--force\`. Conflito se resolve por merge da base na branch; \`git push origin HEAD:<branch>\`. Push recusado: descartar o worktree e registrar que fica para a rodada seguinte.
+- PR em **draft**: resolver conflito e aplicar decisão do Emanuel (\`comandos\`) normalmente. O resto (CI, comentário de review sem decisão) não mexe.
+- Commit: Conventional Commits em pt-BR, sem \`Co-Authored-By\` nem trailer de IA, código sem comentários explicativos. Rodar só os testes ligados aos arquivos tocados; a suíte completa é o CI do PR.
+- Nada no checkout principal: use o worktree indicado e remova no fim.
+- Jira é só leitura, com uma exceção: abrir card pelo PR Flow no passo 5b, nunca pelo MCP nem pela API do Jira. Slack: não mande nada. Nada em produção, SSM ou Unleash. No \`.context\`, só o que a correção exigir no próprio card do PR; não rodar \`cp-review --record\`.
+- **Nenhum PR vai para merge com comentário em aberto**: todo comentário de review termina resolvido por você (quando está no seu escopo) ou listado em \`precisa_de_voce\`/\`threads\`.
+- O que não foi conferido fica escrito como "a confirmar". Ao citar PR ou thread, sempre com link.
+- As referências \`[[slug]]\` são notas em \`/home/rigon/Meu Cofre/jusfy/memoria/<slug>.md\`.`;
+
+function steps(paths: CareAgentPaths, pr: CarePr): string {
+  const worktree = `${paths.workDir}/${pr.repo}-${pr.number}`;
+  const repoDir = `${paths.reposRoot}/${pr.repo}`;
+  return `## Tratar o PR
+
+1. **Worktree:** \`git -C ${repoDir} fetch origin ${pr.branch} ${pr.base}\` e \`git -C ${repoDir} worktree add ${worktree} origin/${pr.branch}\`; conferir que \`HEAD\` é ${pr.sha}; \`git switch -c cuidar-${pr.number}\`. Armadilhas: [[husky-worktree-sem-pasta-gerada]] (jusfy-backend), [[lawsuit-front-vitest-node-24]], [[lawsuit-front-ci-app-test-flaky]], [[rtk-jest-cache-stale]].
+2. **Contexto:** ler a base de regras do contexto, o card do Jira do FT (trecho abaixo, se veio; senão pelo MCP do Atlassian, se houver), o corpo do PR e, se o repo tem \`.context\`, o card do kanban (\`grep -rl "jira:<FT>" .context/kanban\`). O que o card pede decide o que é correção e o que é mudança de escopo.
+3. **Conflito**, se \`pendencias\` tem \`conflito\`: \`git merge origin/${pr.base}\` (sem \`--no-verify\`).
+   - (repos com \`.context\`) \`.context/tracking/rup-log.md\`: manter as linhas dos dois lados. \`docs/06-board.md\` e \`docs/06-roadmap.md\`: regenerar com \`python3 ~/.claude/skills/cp-backlog/scripts/run.py --roadmap\`. Kanban: o card fica na coluna que o PR pôs.
+   - Código: juntar as duas mudanças; conferir com \`git diff origin/${pr.base}...HEAD\` que o diff do PR é o mesmo de antes. Lockfile: o da base, regenerado.
+   - ID de card do \`.context\` duplicado (o card do PR colide com outro já na base, ex.: \`BUG-099\`): renumerar o card do PR, sem perguntar. Antes do merge, usar o próximo ID livre depois do maior da base (\`git ls-tree -r --name-only origin/${pr.base} | grep -oE 'BUG-[0-9]+' | sort -u | tail -1\`) e trocar só o que é do PR: \`git mv\` do kanban e de \`reviews/\`, o \`sed\` nas linhas do PR no \`rup-log\` e as menções no código/teste. Commit \`chore(context): renumera <ID> do <FT> para <novo> por colisão com a main\`; depois o merge e regenerar board e roadmap. O card da base nunca muda.
+   - Os dois lados mudam o mesmo comportamento de jeitos incompatíveis, ou conflito em migration: \`git merge --abort\`; vira "precisa de você".
+   - Rodar os testes dos arquivos em conflito. Commit \`chore: merge da ${pr.base} resolvendo conflito em <arquivos>\`.
+4. **CI vermelho**, se \`pendencias\` tem \`ci\`: ler o log (\`gh run view <id> --log-failed\`).
+   - Falha que também acontece na base (ex.: \`runner-job\`, trivy): não é do PR; registrar \`ci: "base"\` e não mexer.
+   - Flaky conhecido, ou run \`cancelled\` por timeout: \`gh run rerun <id> --failed\`, sem commit. Se você vai empurrar commit, o push já dispara CI nova e não precisa de rerun.
+   - Lint, tipo, formatação, import, teste quebrado por detalhe mecânico do próprio PR: corrigir e commitar.
+   - Teste que falha porque o código pode estar errado: corrigir só se a causa é clara e a correção não muda contrato, migration nem o que o card pede; senão, "precisa de você", com a causa e a proposta.
+5. **Comentários** (threads com \`espera_resposta\`, comentários da conversa listados em \`conversa_nova\` e reviews com mudanças pedidas). Um comentário da conversa pode trazer vários itens (ex.: 🔴/🟠/🟡 do Leo): classificar item a item.
+
+   | Tipo | O que fazer |
+   |---|---|
+   | Mecânico e sem ambiguidade (nome, tipo, duplicação, teste que falta para comportamento já previsto no card, guarda óbvia, texto) | Aplicar, testar, commitar, responder na thread com o link do commit e resolver a thread depois do push |
+   | Pergunta factual que o código ou o card responde | Responder citando \`arquivo:linha\` ou o trecho do card. Sem opinião |
+   | Sugestão de bot (CodeRabbit) que não procede | Responder em uma frase por que não se aplica, com a evidência, e resolver a thread |
+   | Muda comportamento, contrato, migration, escopo do card, ordem de deploy ou gate do runbook; discorda do que o card manda; ou é ambíguo | **Não** aplicar e **não** responder. Vira "precisa de você", com a proposta de mudança e a de resposta já escritas |
+   | Ressalva do revisor que pede decisão ou alinhamento | Idem: é do Emanuel |
+
+   Comentário da conversa: responder num comentário novo do PR (\`gh pr comment\`), com o link do comentário original e uma linha por item **resolvido nesta rodada** (commit ou resposta factual), terminando com "${CARE_SIGNATURE}.". Item que ficou com o Emanuel não entra, e se nenhum item foi resolvido não se comenta nada.
+
+   Comentário do próprio Emanuel na conversa (só aparece com decisão em aberto): se tem comando, ver o passo 5b. Sem comando, mas decidindo em texto livre um item sem ambiguidade, vale como decisão do mesmo jeito; ambíguo, volta em \`precisa_de_voce\` perguntando. Comentário dele que só conversa com o revisor não muda nada. Item 🔴 que o revisor diz bloquear a aprovação é tratado nesta rodada se for mecânico; senão vai para \`precisa_de_voce\`.
+
+   Resposta em thread: \`gh api -X POST repos/jusfy/${pr.repo}/pulls/${pr.number}/comments/<ultimo_id>/replies -f body="<texto>. ${CARE_SIGNATURE}."\`. Curta, sem prometer nada que não esteja no commit.
+
+   Resolver a thread (\`gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=<id da thread>\`), só depois do push conferido no passo 6:
+   - Thread cuja correção você aplicou e empurrou nesta rodada: resolver, com a resposta apontando o commit.
+   - Thread de bot que não procede: resolver com a resposta da evidência.
+   - Thread desatualizada (\`desatualizada: true\`) cujo pedido o código atual já atende, conferido no diff: responder com o \`arquivo:linha\` que atende e resolver.
+   - Pergunta factual de pessoa respondida: não resolver.
+   - Item que virou "precisa de você": não resolver.
+5b. **Decidir pelo PR**, se \`pendencias\` tem \`decisao\`. \`comandos\` traz \`{id, acao, texto?, comentario, conhecido}\`. Para cada um, com o item de mesmo \`id\` em \`decisoes\`:
+   - \`aceito\`: aplicar a \`proposta\` do item como item mecânico (código, teste, commit). Proposta com opções ("(a)… (b)…") sem "Sugiro" é ambígua: não aplicar; o item continua em \`precisa_de_voce\` pedindo \`D<n>: (a)\` ou \`(b)\`. Com "Sugiro (x)", vale a sugerida.
+   - \`outra\`: aplicar o \`texto\` do Emanuel no lugar da proposta, com o mesmo cuidado.
+   - \`recuso\`: não mexer no código. Responder na thread do item que fica como está, citando a decisão do Emanuel.
+   - \`conhecido: false\`: não fazer nada.
+   - Decisão aceita (\`aceito\` ou \`outra\`) que pede **card novo no Jira** (ex.: "abrir card filho só para X e citar no PR"): abrir pelo PR Flow, que cria o card ao lado do card do PR (mesmo pai, time e responsável) e avisa o Emanuel no Slack:
+     \`curl -s -X POST ${paths.baseUrl}/api/prs/care/cards -H 'content-type: application/json' -d '{"repo":"${pr.repo}","pr":${pr.number},"ft":"${pr.ft ?? "<FT do PR>"}","decisionId":"D<n>","summary":"<título no padrão do card do PR>","description":"<por quê, o que fazer e pronto quando, em parágrafos separados por linha em branco; cite o PR e o comentário do revisor com link>"}'\`
+     A resposta traz \`{"key":"FT-…","url":"…"}\` (chamar de novo para a mesma decisão devolve o mesmo card). Citar o card com link na resposta ao revisor, tirar o item de \`precisa_de_voce\` e pôr no \`resumo\` \`D<n> aceito → card FT-…\`. Só para decisão que o Emanuel aceitou e só um card por decisão; PR sem FT ou erro na chamada: o item continua em \`precisa_de_voce\`, com o erro no \`o_que\`.
+   - Item que não dá para aplicar como escrito (conflito, teste quebra por outro motivo, muda mais do que a proposta dizia): não forçar. O item continua em \`precisa_de_voce\`, com o que travou no \`o_que\`.
+   Depois do push: responder em cada thread decidida ("<o que foi feito> conforme decisão do Emanuel: <commit>. ${CARE_SIGNATURE}."), resolver a thread quando a decisão foi aplicada ou quando é de bot (a de pessoa recusada fica para quem abriu) e tirar o item de \`precisa_de_voce\`. O comentário com o comando entra em \`threads\` como \`conversa:<id>\`. O \`resumo\` diz o que foi decidido e aplicado (\`D1 aceito → commit\`).
+6. **Push:** \`git push origin HEAD:${pr.branch}\`. Um push só, com todos os commits. Conferir depois com \`gh pr view\` que o \`headRefOid\` é o novo.
+7. **Limpar:** \`git -C ${repoDir} worktree remove --force ${worktree}\` e apagar a branch local \`cuidar-${pr.number}\`.
+8. **Gravar** \`${paths.resultFile}\` (crie a pasta se faltar) com este JSON, e responder só com uma linha de resumo:
+
+\`\`\`json
+{"repo":"${pr.repo}","numero":${pr.number},
+ "conflito":"nao_havia|resolvido|abortado","ci":"ok|corrigido|rerun|base|precisa_de_voce",
+ "threads":{"<id da thread ou conversa:<id>>":"resolvida|respondida|precisa_de_voce"},
+ "commits":[{"url":"","descricao":""}],"empurrou":false,
+ "precisa_de_voce":[{"id":"D1","o_que":"","link":"","proposta":""}],
+ "esperando":"","resumo":"<uma linha>"}
+\`\`\`
+
+Item que já estava em \`decisoes\` mantém o \`id\`; item novo vai sem \`id\`. \`precisa_de_voce\` é a lista **completa** do que segue com o Emanuel neste PR depois da rodada: os itens de \`decisoes\` que continuam abertos mais os novos. Lista vazia (\`[]\`) significa que não sobrou decisão. Item que o revisor deu como resolvido ou que o Emanuel decidiu sai da lista. Em cada item, \`o_que\` e \`proposta\` vêm completos (a proposta de mudança e a de resposta já escritas) e \`link\` aponta a thread ou o comentário.
+
+Toda thread lida entra em \`threads\`, inclusive as \`precisa_de_voce\`; o mesmo vale para os comentários da conversa, pela chave \`conversa:<id>\`: é isso que impede a rodada seguinte de tratá-los de novo. Sem o arquivo gravado, a rodada conta como não feita e o PR volta na próxima.`;
+}
+
+const PENDING_LABEL: Record<string, string> = {
+  classify: "classificar",
+  no_ft: "sem_ft",
+  conflict: "conflito",
+  ci: "ci",
+  comments: "comentarios",
+  decision: "decisao",
+  lane: "raia",
+  remind_decision: "lembrar_decisao",
+  changes_requested: "mudancas_pedidas",
+  hygiene: "higiene",
+  notify_ready: "avisar_pronto"
+};
+
+const ACTION_LABEL = { accept: "aceito", reject: "recuso", other: "outra" } as const;
+
+/** The PR as the agent prompt names its fields. */
+export function toAgentPr(pr: CarePr): Record<string, unknown> {
+  return {
+    chave: pr.key,
+    repo: pr.repo,
+    numero: pr.number,
+    titulo: pr.title,
+    url: pr.url,
+    draft: pr.draft,
+    branch: pr.branch,
+    sha: pr.sha,
+    base: pr.base,
+    mergeable: pr.mergeable,
+    review: pr.review,
+    checks: { ok: pr.checks.ok, falha: pr.checks.failed, pendente: pr.checks.pending, falhas: pr.checks.failures },
+    ft: pr.ft,
+    contexto: pr.context === "other" ? "outro" : pr.context,
+    pendencias: pr.pending.map((item) => PENDING_LABEL[item]),
+    threads: pr.threads.map((thread) => ({
+      id: thread.id,
+      arquivo: thread.path,
+      linha: thread.line,
+      desatualizada: thread.outdated,
+      autor: thread.author,
+      bot: thread.bot,
+      texto: thread.text,
+      ultimo_autor: thread.lastAuthor,
+      ultimo_id: thread.lastId,
+      ultimo_texto: thread.lastText,
+      url: thread.url,
+      espera_resposta: thread.awaitsReply
+    })),
+    conversa: pr.conversation.map((comment) => ({
+      id: comment.id,
+      autor: comment.author,
+      texto: comment.text,
+      url: comment.url
+    })),
+    conversa_nova: pr.newConversation,
+    decisoes: pr.decisions.map((item) => ({ id: item.id, o_que: item.what, link: item.link, proposta: item.proposal })),
+    comandos: pr.commands.map((command) => ({
+      id: command.id,
+      acao: ACTION_LABEL[command.action],
+      texto: command.text,
+      comentario: command.commentUrl,
+      conhecido: command.known
+    }))
+  };
+}
+
+export function buildCareAgentPrompt(input: { pr: CarePr; paths: CareAgentPaths; card: string | null }): string {
+  const { pr, paths } = input;
+  return [
+    `Você é a rotina que cuida dos PRs abertos do Emanuel (autor do PR) até ficarem prontos para merge: resolve conflito com a base, conserta CI e trata comentários de review. Trate só o PR ${pr.url} e termine.`,
+    CONTEXT_RULES[pr.context ?? "other"],
+    HARD_RULES,
+    steps(paths, pr),
+    input.card ? `## Card ${pr.ft}\n\n${input.card}` : "",
+    `## O PR\n\n\`\`\`json\n${JSON.stringify(toAgentPr(pr), null, 1)}\n\`\`\``
+  ]
+    .filter(Boolean)
+    .join("\n\n");
+}

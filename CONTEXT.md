@@ -135,3 +135,16 @@ _Avoid_: card do hub; “atalho” no sentido de tecla de atalho do teclado
 ## Documentação operacional
 
 - `AGENTS.md` — rotas, stack, convenções
+
+## Cuidar dos PRs (pr-care)
+
+Rotina que leva os PRs abertos do dono (login do GitHub do app, org `jusfy`) até ficarem prontos para merge, sem nunca mergear. Módulo **`modules/pr-care/`**, tela `/prs/cuidar`, cron `cron:pr-care`. Veio da skill `cuidar-prs` (scripts Python + laço no Herdr); o estado antigo (`~/.local/state/cuidar-prs/{estado,canal}.json`) é importado uma vez, na primeira rodada.
+
+- **Rodada** (`round-service.ts`): coleta (`collect.ts`) → pendências por PR (`pending.ts`) → contexto pelo épico e raia do card no Jira (`jira.ts`, `lanes.ts`) → um **agente por PR** com conflito, CI vermelho, comentário ou decisão (`agent.ts`, prompt em `agent-prompt.ts`; até 5 em paralelo, PR empilhado depois da base) → higiene (assignee, revisor) → aviso de merge no canal (`channel.ts`) → DM ao dono (`dm.ts`) → estado (`record.ts`, tabelas `pr_care_*`).
+- **Pendência**: o que a rodada ainda deve a um PR (`CarePending`); cada tipo é tratado uma vez por `sha`. PR sem resultado na rodada (agente falhou) mantém a pendência e volta na seguinte.
+- **Decisão**: item que só o dono resolve (`D1`, `D2`…; ID nunca reaproveitado no PR). O agente devolve a lista completa em `precisa_de_voce`; o dono responde por comentário no PR (`aceito D1`, `recuso D2`, `D3: texto`) ou pela página `/prs/decisoes`, e a rodada seguinte aplica.
+- **Card aberto pela rotina**: quando a decisão aceita pede card novo no Jira, o agente chama `POST /api/prs/care/cards` (`card-service.ts`). O card nasce ao lado do card do PR (mesmo projeto, tipo, pai, time e responsável), um por PR e decisão (`pr_care_cards`), com DM ao dono na hora e linha na DM da rodada. É a única escrita no Jira além de mover raia e comentar.
+- **Contexto**: `justracker` (repo `justracker-*`/`kor-dbjus`), `gdc` (FT filho ou neto do épico FT-3866) ou `other`; decide a base de regras do agente e o revisor.
+- Só o agente por PR usa LLM. Coleta, Jira, canal, DM e estado são código: rodada sem pendência não chama modelo.
+- Env opcionais: `PR_CARE_REPOS_ROOT` (pasta dos checkouts; padrão `JUSFY_ROOT` ou `~/jusfy`), `PR_CARE_WORK_DIR` (worktrees e resultados; padrão `/tmp/cuidar-prs`), `PR_FLOW_BASE_URL` (links dos botões da DM).
+_Avoid_: "babysit"; chamar pendência de "task"; renumerar decisão pela posição

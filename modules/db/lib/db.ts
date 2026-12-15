@@ -18,6 +18,7 @@ import { summaries } from "@/modules/dashboard/lib/dashboard-briefing-schema";
 import { whiteboardMeta, whiteboardRecords } from "@/modules/whiteboard/lib/schema";
 import { artifactTabs, artifactVersions, artifacts } from "@/modules/artifacts/lib/schema";
 import { slackPrivateMessageDedupe } from "@/modules/slack/lib/schema";
+import { prCareCards, prCareConfig, prCarePrs, prCareRounds } from "@/modules/pr-care/lib/schema";
 import { openNodeSqlite, type NodeSqliteClient } from "@/modules/db/lib/node-sqlite";
 
 const schema = {
@@ -36,7 +37,11 @@ const schema = {
   artifacts,
   artifactTabs,
   artifactVersions,
-  slackPrivateMessageDedupe
+  slackPrivateMessageDedupe,
+  prCareCards,
+  prCareConfig,
+  prCarePrs,
+  prCareRounds
 };
 
 const POSTGRES_URL_ERROR =

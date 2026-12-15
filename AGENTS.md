@@ -31,7 +31,8 @@ Implementação dos tokens: `app/globals.css` (`.dark`).
 |------|--------|
 | `/dashboard` | Hub + férias + eventos do dia (iCal Google) + deck de atalhos + streak do journal + briefing (IA, horária) |
 | `/prs` | Minhas pull requests (monitor completo) |
-| `/prs/decisoes?repo=&pr=&ids=D1,D2` | Atalho (aberto pelo botão da DM do cuidar-prs) para montar e postar no PR `jusfy/<repo>` o comentário de decisões (`aceito D1`, `recuso D2`, `D4: texto`); POST em `/api/prs/decisions`, módulo `modules/pr-decisions/`. Decisão já respondida (comando seu no PR ou item que a rotina já tirou do estado) fica só leitura e o POST recusa com 409 |
+| `/prs/decisoes?repo=&pr=&ids=D1,D2` | Atalho (aberto pelo botão da DM do cuidar-prs) para montar e postar no PR `jusfy/<repo>` o comentário de decisões (`aceito D1`, `recuso D2`, `D4: texto`); item já comentado por você (e ainda não lido pela rotina) ou já fechado no estado do cuidar-prs aparece travado e o POST recusa com 409; as decisões vêm do estado do `pr-care` (do `estado.json` da skill antiga enquanto a rotina não rodou aqui); POST em `/api/prs/decisions`, módulo `modules/pr-decisions/` |
+| `/prs/cuidar` | Rotina "Cuidar dos PRs" (antiga skill `cuidar-prs`): liga/desliga, intervalo, agente e modelo por PR, rodada avulsa e log das rodadas. Módulo `modules/pr-care/`, cron `cron:pr-care`, APIs em `/api/prs/care/{config,run,rounds,cards}`; `POST /api/prs/care/cards` é chamado pelo agente por PR para abrir o card do Jira que uma decisão aceita pediu (um por decisão) e avisa o dono por DM |
 | `/prs/reviews` | PRs em que sou revisor + Revisor IA (agente local revisa a fila filtrada e reage ✅/💬 no anúncio do canal) |
 | `/journal` | Notas markdown por dia |
 | `/jira` | Tickets Jira atribuídos ao usuário |
@@ -57,7 +58,7 @@ npm run check                     # lint + typecheck + testes
 npm run build
 ```
 
-Ver `README.md` para `GH_TOKEN`, `GEMINI_API_KEY`, `JIRA_EMAIL`, `JIRA_TOKEN` e `GOOGLE_CALENDAR_ICAL_URL` (feed iCal secreto). Repositórios GitHub monitorados: cadastro em **Configurações → Repositórios** (tabela `monitored_repositories`); na primeira execução importa `MONITORED_REPOSITORIES` do `.env` se o banco estiver vazio. Crons: `modules/cron-scheduling/` (`startAllCrons` em `instrumentation.ts`). Jira sync 10 min (`DISABLE_JIRA_SYNC_CRON=1`). Briefing horário (`DISABLE_DASHBOARD_BRIEFING_CRON=1`). Revisor IA: `cron:pr-ai-review` a cada minuto, ciclo no intervalo configurado em `/prs/reviews` (`DISABLE_PR_AI_REVIEW_CRON=1`); módulo `modules/pr-ai-review/`.
+Ver `README.md` para `GH_TOKEN`, `GEMINI_API_KEY`, `JIRA_EMAIL`, `JIRA_TOKEN` e `GOOGLE_CALENDAR_ICAL_URL` (feed iCal secreto). Repositórios GitHub monitorados: cadastro em **Configurações → Repositórios** (tabela `monitored_repositories`); na primeira execução importa `MONITORED_REPOSITORIES` do `.env` se o banco estiver vazio. Crons: `modules/cron-scheduling/` (`startAllCrons` em `instrumentation.ts`). Jira sync 10 min (`DISABLE_JIRA_SYNC_CRON=1`). Briefing horário (`DISABLE_DASHBOARD_BRIEFING_CRON=1`). Cuidar dos PRs: `cron:pr-care` a cada minuto, rodada no intervalo configurado em `/prs/cuidar`, contado do fim da anterior (`DISABLE_PR_CARE_CRON=1`); módulo `modules/pr-care/`. Revisor IA: `cron:pr-ai-review` a cada minuto, ciclo no intervalo configurado em `/prs/reviews` (`DISABLE_PR_AI_REVIEW_CRON=1`); módulo `modules/pr-ai-review/`.
 
 ## Convenções de código
 

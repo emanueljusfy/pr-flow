@@ -2,7 +2,7 @@ import { PageHeader } from "@/components/layout/page-header";
 import { Surface } from "@/components/ui/surface";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { PrDecisionsForm } from "@/modules/pr-decisions/components/pr-decisions-form";
-import { loadPrDecisionsView } from "@/modules/pr-decisions/lib/pr-decisions-service";
+import { loadPrDecisionStatuses } from "@/modules/pr-decisions/lib/pr-decisions-service";
 import {
   PR_DECISIONS_OWNER,
   buildPrDecisionsPrUrl,
@@ -37,7 +37,7 @@ export default async function PrDecisionsRoutePage({ searchParams }: { searchPar
   }
 
   const { repo, pr, ids } = parsed.data;
-  const { lookup, statuses, checkError } = await loadPrDecisionsView({ repo, pr, ids });
+  const { lookup, statuses, commentsChecked } = await loadPrDecisionStatuses({ repo, pr, ids });
   const itemsById = new Map(lookup.items.map((item) => [item.id, item]));
   const label = `${PR_DECISIONS_OWNER}/${repo}#${pr}`;
 
@@ -49,20 +49,23 @@ export default async function PrDecisionsRoutePage({ searchParams }: { searchPar
         pr={pr}
         prUrl={buildPrDecisionsPrUrl(repo, pr)}
         prLabel={label}
-        notices={[
-          lookup.status === "missing" ? copy.stateMissing : lookup.status === "invalid" ? copy.stateInvalid : null,
-          checkError ? copy.checkUnavailable(checkError) : null
-        ].filter((notice): notice is string => notice !== null)}
+        stateNotice={
+          lookup.status === "missing"
+            ? copy.stateMissing
+            : lookup.status === "invalid"
+              ? copy.stateInvalid
+              : commentsChecked
+                ? null
+                : copy.commentsUnchecked
+        }
         items={ids.map((id) => {
           const item = itemsById.get(id);
-          const status = statuses.get(id) ?? { state: "open" as const };
           return {
             id,
             what: item?.o_que ?? null,
             proposal: item?.proposta ?? null,
             link: item?.link ?? null,
-            status: status.state,
-            answerUrl: status.state === "answered" ? status.commentUrl : null
+            status: statuses[id] ?? { state: "open" }
           };
         })}
       />

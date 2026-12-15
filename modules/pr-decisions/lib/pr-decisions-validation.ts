@@ -121,10 +121,11 @@ export const cuidarPrsStateSchema = z.object({
         decisoes: z
           .object({
             itens: z.array(z.unknown()).catch([]),
-            desde: z.string().optional().catch(undefined)
+            desde: z.string().nullish().catch(null)
           })
           .nullish()
-          .catch(null)
+          .catch(null),
+        conversa: z.record(z.string(), z.unknown()).nullish().catch(null)
       })
       .catch({})
   )

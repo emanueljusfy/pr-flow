@@ -192,12 +192,46 @@ export async function runPrAiReviewCron(ctx: RunContext): Promise<CronRunResult>
   }
 }
 
+export async function runPrCareCron(ctx: RunContext): Promise<CronRunResult> {
+  const source: CronJobId = "cron:pr-care";
+  logStart(source, `Iniciando verificação ${ctx.manual ? "manual" : "agendada"} da rotina de PRs.`);
+
+  try {
+    // Dynamic import so a long-lived Next process picks up round-service changes after HMR.
+    const { runCareCronTick } = await import("@/modules/pr-care/lib/round-service");
+    const result = await runCareCronTick();
+    if (result.status !== "ran") {
+      const messages = {
+        disabled: "Rotina de PRs desligada.",
+        not_due: "Rotina de PRs ainda não está no horário.",
+        busy: "Rotina de PRs já está em execução."
+      } as const;
+      const message = messages[result.status];
+      logOutcome(source, "info", message, result);
+      return { jobId: source, status: "ok", message, details: result };
+    }
+    if (!result.outcome) {
+      const message = "Rotina de PRs: a rodada falhou; veja o log em /prs/cuidar.";
+      logOutcome(source, "warn", message, result);
+      return { jobId: source, status: "error", message, details: result };
+    }
+    const message = `Rotina de PRs: ${result.outcome.summary}.`;
+    logOutcome(source, "info", message, result);
+    return { jobId: source, status: "ok", message, details: result };
+  } catch (error) {
+    const message = "Erro inesperado na rotina de PRs.";
+    logOutcome(source, "error", message, error instanceof Error ? error.message : error);
+    return { jobId: source, status: "error", message, details: error };
+  }
+}
+
 const RUNNERS: Record<CronJobId, (ctx: RunContext) => Promise<CronRunResult>> = {
   "cron:prs-sync": runPrSyncCron,
   "cron:pr-review-reminders": runPrReviewRemindersCron,
   "cron:jira-sync": runJiraSyncCron,
   "cron:dashboard-briefing": runDashboardBriefingCron,
-  "cron:pr-ai-review": runPrAiReviewCron
+  "cron:pr-ai-review": runPrAiReviewCron,
+  "cron:pr-care": runPrCareCron
 };
 
 export async function runCronJob(jobId: CronJobId, manual: boolean): Promise<CronRunResult> {

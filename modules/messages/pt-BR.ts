@@ -12,6 +12,16 @@ export const ptBR = {
     stateMissing: "Arquivo de estado do cuidar-prs não encontrado; mostrando só os IDs.",
     stateInvalid: "Arquivo de estado do cuidar-prs em formato inesperado; mostrando só os IDs.",
     itemMissing: "Sem texto desta decisão no estado do cuidar-prs.",
+    decidedLabel: {
+      accept: "Você já aceitou",
+      reject: "Você já recusou",
+      other: "Você já respondeu"
+    },
+    decidedHint: "A rotina aplica na próxima rodada.",
+    closed: "Decisão já fechada pela rotina; não tem mais o que responder.",
+    nothingOpen: "Nenhuma decisão deste link está em aberto.",
+    commentsUnchecked:
+      "Não deu para ler os comentários do PR; pode ter decisão já comentada que não aparece aqui.",
     proposal: "Proposta",
     thread: "Ver thread",
     actionsAriaLabel: (id: string) => `Decisão ${id}`,
@@ -31,13 +41,6 @@ export const ptBR = {
     commentLink: "Ver comentário",
     postedNoLink: "Comentário postado (o gh não devolveu o link).",
     invalidQuery: (message: string) => `Link inválido: ${message}`,
-    answered: "Já respondida no PR",
-    closed: "Já tratada pela rotina",
-    answerLink: "Ver resposta",
-    lockedHint: "Decisão já respondida não muda mais por aqui.",
-    allLocked: "Todas as decisões deste link já foram respondidas; não tem o que mudar.",
-    checkUnavailable: (detail: string) =>
-      `Não deu pra conferir as respostas no PR (${detail}); o envio confere de novo antes de comentar.`,
     validation: {
       repoInvalid: "Repositório inválido: use só letras, números, ponto, hífen e sublinhado.",
       prInvalid: "Número do PR inválido.",
@@ -56,10 +59,10 @@ export const ptBR = {
       notOpen: (label: string, state: string) => `O PR ${label} não está aberto (estado ${state}).`,
       notAuthor: (label: string, author: string, login: string) =>
         `O PR ${label} é de ${author}, não de ${login}; só dá para decidir em PR seu.`,
+      alreadyDecided: (ids: string) =>
+        `${ids}: já decidido ou fechado pela rotina. Recarregue a página.`,
       ghFailed: (label: string, detail: string) =>
         detail ? `Falha no gh para ${label}: ${detail}` : `Falha no gh para ${label}.`,
-      alreadyDecided: (label: string, ids: string) =>
-        `Já respondida em ${label}: ${ids}. Recarregue a página; decisão respondida não muda mais.`,
       unexpected: "Não foi possível comentar no PR.",
       network: "Não foi possível falar com o PR Flow."
     }
@@ -466,6 +469,46 @@ export const ptBR = {
     markRead: "Marcar como lida",
     markUnread: "Marcar como não lida",
     removeItem: "Apagar alerta"
+  },
+  prCare: {
+    title: "Cuidar dos PRs",
+    description:
+      "Rotina que cuida dos seus PRs abertos até ficarem prontos para merge: resolve conflito, conserta CI, trata comentário de review, confere a raia no Jira, avisa merges no canal e manda a DM. Nunca mergeia.",
+    enabledLabel: "Ligada",
+    intervalLabel: "Entre rodadas",
+    intervalOption: (minutes: number) => (minutes >= 60 ? `${minutes / 60} h` : `${minutes} min`),
+    agentLabel: "Agente por PR",
+    agentNotInstalled: "não instalado",
+    modelLabel: "Modelo",
+    runNow: "Rodar agora",
+    running: "Rodando…",
+    started: "Rodada iniciada.",
+    busy: "Já tem rodada em andamento.",
+    saveFailed: "Não foi possível salvar a configuração.",
+    runFailed: "Não foi possível iniciar a rodada.",
+    nextRun: (when: string) => `Próxima rodada: ${when}`,
+    off: "Desligada: só roda pelo botão.",
+    legacyPending:
+      "O estado da skill antiga (estado.json) entra aqui na primeira rodada. Pare o laço do Herdr antes de ligar, para as duas não cuidarem do mesmo PR.",
+    roundsTitle: "Rodadas",
+    roundsEmpty: "Nenhuma rodada ainda.",
+    trigger: { cron: "agendada", manual: "manual" },
+    status: { running: "rodando", succeeded: "ok", failed: "falhou" },
+    showLog: "Ver log",
+    validation: {
+      invalidBody: "Corpo da requisição inválido.",
+      interval: (presets: string) => `O intervalo deve ser um de: ${presets} minutos.`,
+      agent: "Agente não suportado pela rotina (use claude ou kiro).",
+      model: "Modelo inválido."
+    },
+    cards: {
+      invalidBody: "Corpo inválido: mande repo, pr, ft, decisionId (D1), summary e description.",
+      unknownDecision: (id: string, pr: string) => `${id} não é uma decisão conhecida de ${pr}.`,
+      jiraOff: "Jira não configurado no PR Flow.",
+      failed: (detail: string) => `Não consegui abrir o card no Jira (${detail}).`,
+      origin: (id: string, prUrl: string) => `Aberto pela rotina de PRs do Emanuel a partir da decisão ${id} do PR ${prUrl}.`,
+      dm: (card: string, summary: string, id: string, pr: string) => `🎫 Abri o card ${card} — ${summary}. Saiu da decisão ${id} que você aceitou em ${pr}.`
+    }
   },
   aiReview: {
     panelTitle: "Revisor IA",

@@ -64,7 +64,6 @@ describe("POST /api/prs/decisions", () => {
     const cases: Array<{ code: ConstructorParameters<typeof PrDecisionsError>[1]; status: number }> = [
       { code: "not_author", status: 403 },
       { code: "not_open", status: 409 },
-      { code: "already_decided", status: 409 },
       { code: "no_login", status: 503 },
       { code: "unauthenticated", status: 401 },
       { code: "gh_failed", status: 502 }

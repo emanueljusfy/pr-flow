@@ -1,0 +1,144 @@
+import { careIsoSeconds, careLocalDay } from "@/modules/pr-care/lib/care-time";
+import type {
+  CareDecisionItem,
+  CarePrState,
+  CareResult,
+  CareState
+} from "@/modules/pr-care/lib/domain";
+import type { CareCollection } from "@/modules/pr-care/lib/pending";
+
+function idNumber(id: string | undefined): number {
+  return id && /^D\d+$/i.test(id) ? Number(id.slice(1)) : 0;
+}
+
+/**
+ * IDs for the list an agent returned: an item keeps its ID, an unnumbered one that repeats
+ * a stored item (same link and text) gets that ID back, a new one gets the next never-used number.
+ */
+export function assignDecisionIds(
+  items: ReadonlyArray<Omit<CareDecisionItem, "id"> & { id?: string }>,
+  previous: readonly CareDecisionItem[],
+  lastId: number
+): CareDecisionItem[] {
+  const known = new Map(previous.map((item) => [`${item.link ?? ""}\u0000${item.what}`, item.id]));
+  let next = Math.max(lastId, ...previous.map((item) => idNumber(item.id)), ...items.map((item) => idNumber(item.id))) + 1;
+  return items.map((item) => {
+    if (item.id) {
+      return { ...item, id: item.id.toUpperCase() };
+    }
+    const reused = known.get(`${item.link ?? ""}\u0000${item.what}`);
+    return { ...item, id: reused ?? `D${next++}` };
+  });
+}
+
+function prState(state: CareState, key: string): CarePrState {
+  state.prs[key] ??= { threads: {}, conversation: {} };
+  state.prs[key].threads ??= {};
+  state.prs[key].conversation ??= {};
+  return state.prs[key];
+}
+
+/**
+ * State after a round. A PR without a result keeps what it had, so its pending work comes back.
+ * `lanesChecked` is false when Jira could not be read: the lane check then repeats next round.
+ */
+export function applyCareRound(input: {
+  state: CareState;
+  collection: CareCollection;
+  results: ReadonlyMap<string, CareResult>;
+  lanesChecked: boolean;
+  now: Date;
+}): CareState {
+  const state: CareState = structuredClone(input.state);
+  const { collection, results, now } = input;
+  const today = careLocalDay(now);
+
+  if (input.lanesChecked) {
+    for (const pr of collection.prs) {
+      if (pr.pending.includes("lane")) {
+        prState(state, pr.key).laneSeen = `${pr.ft}|${pr.draft}`;
+      }
+    }
+    if (collection.laneDaily) {
+      state.global.laneDay = today;
+    }
+  }
+
+  for (const pr of collection.prs) {
+    const result = results.get(pr.key);
+    if (!result) {
+      continue;
+    }
+    if (pr.ft && result.inEpic === true && !state.global.epicFts.includes(pr.ft)) {
+      state.global.epicFts.push(pr.ft);
+    }
+    if (pr.ft && result.inEpic === false && !state.global.outsideFts.includes(pr.ft)) {
+      state.global.outsideFts.push(pr.ft);
+    }
+    const seen = prState(state, pr.key);
+    seen.url = pr.url;
+    seen.sha = pr.sha;
+    for (const thread of pr.threads) {
+      if (thread.id in result.threads) {
+        seen.threads[thread.id] = thread.lastId;
+      }
+    }
+    for (const comment of pr.conversation) {
+      if (comment.id in result.threads) {
+        seen.conversation[comment.id] = comment.version;
+      }
+    }
+    if (pr.pending.includes("ci")) {
+      seen.ciSeen = { sha: pr.sha, failures: pr.checks.failures };
+    }
+    if (pr.pending.includes("conflict")) {
+      seen.conflictSha = pr.sha;
+    }
+    if (pr.pending.includes("changes_requested")) {
+      seen.changesRequestedSha = pr.sha;
+    }
+    if (pr.pending.includes("hygiene")) {
+      seen.hygieneSha = pr.sha;
+    }
+    if (pr.pending.includes("no_ft")) {
+      seen.noFtSha = pr.sha;
+    }
+    if (result.needsYou) {
+      const previous = seen.decisions;
+      const items = assignDecisionIds(result.needsYou, previous?.items ?? [], previous?.lastId ?? 0);
+      if (items.length > 0) {
+        const hadItems = (previous?.items.length ?? 0) > 0;
+        seen.decisions = {
+          items,
+          since: hadItems ? (previous?.since ?? null) : careIsoSeconds(now),
+          remindedOn: hadItems ? (previous?.remindedOn ?? null) : today,
+          lastId: Math.max(previous?.lastId ?? 0, ...items.map((item) => idNumber(item.id)))
+        };
+      } else {
+        delete seen.decisions;
+      }
+    }
+    seen.last = result.summary;
+  }
+
+  for (const key of collection.closed) {
+    prState(state, key).closed = true;
+  }
+  return state;
+}
+
+/** After the DM went out: the daily reminder and the ready notice are not repeated. */
+export function markCareNotified(state: CareState, collection: CareCollection, now: Date): CareState {
+  const next: CareState = structuredClone(state);
+  const today = careLocalDay(now);
+  for (const pr of collection.prs) {
+    const seen = next.prs[pr.key];
+    if (pr.pending.includes("remind_decision") && seen?.decisions) {
+      seen.decisions.remindedOn = today;
+    }
+    if (pr.pending.includes("notify_ready")) {
+      prState(next, pr.key).readySha = pr.sha;
+    }
+  }
+  return next;
+}

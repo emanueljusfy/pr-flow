@@ -3,7 +3,8 @@ import {
   runJiraSyncCron,
   runPrReviewRemindersCron,
   runPrSyncCron,
-  runPrAiReviewCron
+  runPrAiReviewCron,
+  runPrCareCron
 } from "@/modules/devtools/lib/cron-job-runners";
 import { CRON_JOB_SCHEDULE_SPECS } from "@/modules/cron-scheduling/lib/schedules";
 import type { CronJobSchedule } from "@/modules/cron-scheduling/lib/types";
@@ -13,7 +14,8 @@ const RUNNERS = {
   "cron:pr-review-reminders": () => runPrReviewRemindersCron({ manual: false }),
   "cron:jira-sync": () => runJiraSyncCron({ manual: false }),
   "cron:dashboard-briefing": () => runDashboardBriefingCron({ manual: false }),
-  "cron:pr-ai-review": () => runPrAiReviewCron({ manual: false })
+  "cron:pr-ai-review": () => runPrAiReviewCron({ manual: false }),
+  "cron:pr-care": () => runPrCareCron({ manual: false })
 } as const;
 
 export function buildScheduledCronJobs(): CronJobSchedule[] {
