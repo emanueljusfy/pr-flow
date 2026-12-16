@@ -76,6 +76,7 @@ describe("PrCarePanel layout", () => {
     await waitFor(() => expect(screen.getByLabelText(copy.enabledLabel)).toBeInTheDocument());
     expect(screen.getByTestId("pr-care-toolbar")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: copy.runNow })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: copy.legend.openLabel })).toBeInTheDocument();
     expect(screen.queryByText(copy.roundsSheetDescription)).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: copy.roundsTitle }));
@@ -85,6 +86,22 @@ describe("PrCarePanel layout", () => {
     expect(page1Items[0]).toHaveTextContent("rodada 1");
     expect(screen.getByTestId("pr-care-rounds-page")).toHaveTextContent(copy.roundsPage(1, 10, TOTAL));
     expect(page1Items.some((item) => item.textContent?.includes("rodada 11"))).toBe(false);
+  });
+
+  it("opens the flow legend drawer from the toolbar", async () => {
+    render(<PrCarePanel />);
+
+    await waitFor(() => expect(screen.getByRole("button", { name: copy.legend.openLabel })).toBeInTheDocument());
+    expect(screen.queryByText(copy.legend.sheetDescription)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: copy.legend.openLabel }));
+    expect(await screen.findByText(copy.legend.sheetDescription)).toBeInTheDocument();
+    expect(screen.getByTestId("pr-care-legend-body")).toBeInTheDocument();
+    expect(screen.getByTestId("pr-care-legend-item-collect")).toHaveTextContent(copy.flow.phase("collect"));
+    expect(screen.getByTestId("pr-care-legend-item-collect")).toHaveTextContent(copy.legend.phase.collect);
+    expect(screen.getByTestId("pr-care-legend-item-orchestrator")).toHaveTextContent(copy.legend.orchestratorLabel);
+    expect(screen.getByTestId("pr-care-legend-item-ready")).toHaveTextContent(copy.flow.agentStatus("ready"));
+    expect(screen.getByTestId("pr-care-legend-item-conflict")).toHaveTextContent(copy.flow.pending("conflict"));
   });
 
   it("paginates rounds 10 at a time in the drawer", async () => {

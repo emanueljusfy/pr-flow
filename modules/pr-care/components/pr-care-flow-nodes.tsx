@@ -25,10 +25,17 @@ import {
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import type { CarePending } from "@/modules/pr-care/lib/domain";
-import type { CareAgentNodeStatus } from "@/modules/pr-care/lib/live-graph";
+import {
+  careAgentAwaitingApproval,
+  careAgentHasPendingDecision,
+  type CareAgentNodeStatus
+} from "@/modules/pr-care/lib/live-graph";
 import {
   CARE_AGENT_CARD_WIDTH,
+  CARE_ORCH_PHASE_HANDLE,
+  CARE_ORCH_TICKET_HANDLE,
   CARE_PHASE_NODE_WIDTH,
+  CARE_PHASE_ORCH_HANDLE,
   careDecideUrl,
   carePrGithubUrl,
   careTicketBrowseUrl,
@@ -174,6 +181,15 @@ export function CareOrchestratorNode({ data }: NodeProps & { data: CareOrchestra
       data-busy={busy ? "true" : "false"}
     >
       {busy ? <span className="care-orch-busy-ring" aria-hidden /> : null}
+      <Handle
+        type="source"
+        id={CARE_ORCH_PHASE_HANDLE}
+        position={Position.Top}
+        className={cn(
+          "!size-2 !border-0",
+          failed ? "!bg-[#e25560]" : done ? "!bg-[#2ecf78]" : "!bg-[var(--brand)]"
+        )}
+      />
       <div className="relative flex items-center gap-1.5">
         {failed ? (
           <XCircle className="size-3.5 shrink-0 text-[#e25560]" aria-hidden />
@@ -193,6 +209,7 @@ export function CareOrchestratorNode({ data }: NodeProps & { data: CareOrchestra
       </div>
       <Handle
         type="source"
+        id={CARE_ORCH_TICKET_HANDLE}
         position={Position.Bottom}
         className={cn(
           "!size-2 !border-0",
@@ -229,7 +246,6 @@ export function CarePhaseNode({ data }: NodeProps & { data: CarePhaseNodeData })
           aria-hidden
         />
       ) : null}
-      <Handle type="target" position={Position.Top} className="!size-2 !border-0 !bg-[var(--care-phase-ink)]" />
       <div className="relative flex items-center gap-1.5">
         {completed ? (
           <CheckCircle2 className="size-3.5 shrink-0 text-[var(--care-phase-ink)]" aria-hidden />
@@ -244,6 +260,12 @@ export function CarePhaseNode({ data }: NodeProps & { data: CarePhaseNodeData })
         )}
         <p className="truncate text-[11px] font-medium text-[var(--care-phase-ink)]">{data.label}</p>
       </div>
+      <Handle
+        type="target"
+        id={CARE_PHASE_ORCH_HANDLE}
+        position={Position.Bottom}
+        className="!size-2 !border-0 !bg-[var(--care-phase-ink)]"
+      />
     </div>
   );
 }
@@ -300,6 +322,10 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
   const href = carePrGithubUrl(data.repo, data.number);
   const decisionIds = data.decisionIds ?? [];
   const decideHref = decisionIds.length > 0 ? careDecideUrl(data.repo, data.number, decisionIds) : null;
+  const pendingDecision = careAgentHasPendingDecision(data);
+  const awaitingApproval = careAgentAwaitingApproval(data);
+  const showSituation =
+    data.status === "ready" || pendingDecision || awaitingApproval || data.pending.length > 0;
 
   return (
     <div
@@ -344,16 +370,46 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
         </span>
       </div>
 
-      {data.status === "ready" || data.pending.length > 0 ? (
+      {showSituation ? (
         <div className="mt-2 flex flex-wrap gap-1 pl-1.5">
           {data.status === "ready" ? (
-            <span className="status-pill status-approved inline-flex items-center gap-1">
+            <span
+              className="status-pill status-approved inline-flex items-center gap-1"
+              data-testid={`care-agent-badge-ready-${data.prKey}`}
+            >
               <GitPullRequestArrow className="size-2.5" aria-hidden />
               {copy.readyBadge}
             </span>
           ) : null}
+          {pendingDecision ? (
+            <span
+              className="status-pill status-pending inline-flex items-center gap-1"
+              data-testid={`care-agent-badge-decision-${data.prKey}`}
+            >
+              <CircleHelp className="size-2.5" aria-hidden />
+              {copy.pendingDecisionBadge}
+            </span>
+          ) : null}
+          {awaitingApproval ? (
+            <span
+              className="status-pill status-pending inline-flex items-center gap-1"
+              data-testid={`care-agent-badge-approval-${data.prKey}`}
+            >
+              <UserRound className="size-2.5" aria-hidden />
+              {copy.awaitingApprovalBadge}
+            </span>
+          ) : null}
           {data.pending
-            .filter((item) => data.status !== "ready" || item !== "notify_ready")
+            .filter((item) => {
+              if (data.status === "ready" && item === "notify_ready") {
+                return false;
+              }
+              // Situation badges already cover these.
+              if (pendingDecision && (item === "decision" || item === "remind_decision")) {
+                return false;
+              }
+              return true;
+            })
             .map((item) => {
               const pending = PENDING_META[item];
               const PendingIcon = pending.Icon;

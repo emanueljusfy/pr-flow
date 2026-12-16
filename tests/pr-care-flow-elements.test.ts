@@ -258,15 +258,15 @@ describe("careGraphToFlowElements phase nodes", () => {
     );
   });
 
-  it("fans phase nodes under orchestrator above tickets", () => {
-    const { nodes } = careGraphToFlowElements(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]));
+  it("fans phase nodes above orchestrator, tickets below", () => {
+    const { nodes, edges } = careGraphToFlowElements(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]));
     const orch = nodes.find((node) => node.id === CARE_ORCHESTRATOR_ID)!;
     const phases = CARE_PHASE_NODE_KINDS.map(
       (kind) => nodes.find((node) => node.id === carePhaseNodeId(kind))!
     );
     const tickets = nodes.filter((node) => node.type === "careTicket");
 
-    expect(phases.every((node) => node.position.y > orch.position.y)).toBe(true);
+    expect(phases.every((node) => node.position.y < orch.position.y)).toBe(true);
     expect(phases.every((node) => node.position.y === phases[0]!.position.y)).toBe(true);
     for (let index = 1; index < phases.length; index += 1) {
       expect(phases[index]!.position.x - phases[index - 1]!.position.x).toBe(
@@ -274,7 +274,14 @@ describe("careGraphToFlowElements phase nodes", () => {
       );
     }
     expect(phases.map((node) => (node.data as CarePhaseNodeData).kind)).toEqual([...CARE_PHASE_NODE_KINDS]);
-    expect(tickets.every((ticket) => ticket.position.y > phases[0]!.position.y)).toBe(true);
+    expect(tickets.every((ticket) => ticket.position.y > orch.position.y)).toBe(true);
+
+    const phaseEdges = edges.filter((edge) => edge.data?.kind === "phase");
+    expect(phaseEdges.every((edge) => edge.sourceHandle === "phases" && edge.targetHandle === "orch")).toBe(
+      true
+    );
+    const dispatchEdges = edges.filter((edge) => edge.data?.kind === "dispatch");
+    expect(dispatchEdges.every((edge) => edge.sourceHandle === "tickets")).toBe(true);
   });
 
   it("marks only the current phase node active when busy", () => {

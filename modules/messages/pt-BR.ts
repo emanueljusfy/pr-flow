@@ -550,6 +550,8 @@ export const ptBR = {
           } as Record<string, string>
         )[status] ?? status,
       readyBadge: "pronta p/ merge",
+      awaitingApprovalBadge: "corrigida · falta aprove",
+      pendingDecisionBadge: "decisão pendente",
       pending: (kind: string) =>
         (
           {
@@ -586,6 +588,65 @@ export const ptBR = {
       openPrAria: (prKey: string) => `Abrir ${prKey} no GitHub`,
       decide: "Decidir",
       decideAria: (prKey: string) => `Decidir pendências de ${prKey}`
+    },
+    legend: {
+      title: "Legenda do fluxo",
+      openLabel: "Legenda",
+      sheetDescription: "O que cada nó, status e ícone do quadro significa.",
+      sections: {
+        phases: "Fases da rodada",
+        orchestrator: "Orquestrador",
+        tickets: "Grupos de ticket",
+        agentStatus: "Status do card",
+        badges: "Situação do PR",
+        pending: "Pendências"
+      },
+      phase: {
+        collect: "Lista os PRs abertos seus nos repos monitorados e monta o que está pendente em cada um.",
+        classify: "Olha os cards FT no Jira e marca se estão no épico do GDC ou fora.",
+        lanes: "Confere a raia do board e move o card quando o estado do PR pede.",
+        hygiene: "Garante assignee (você) e o revisor certo no GitHub.",
+        channel: "No canal de merges, marca as threads dos PRs que já mergearam.",
+        dm: "Monta e manda a DM com o que precisa da sua decisão ou de ação manual."
+      },
+      orchestratorLabel: "Orquestrador",
+      orchestrator:
+        "Nó central da rodada: liga as fases de cima aos grupos de ticket embaixo. Nunca mergeia.",
+      orchestratorStates: {
+        busy: "Anel tracejado laranja: rodada em andamento.",
+        done: "Check verde: rodada concluída.",
+        failed: "X vermelho: rodada falhou."
+      },
+      ticketLabel: "Grupo de ticket (FT)",
+      ticket:
+        "Caixa tracejada que agrupa os PRs do mesmo card Jira (FT-…). O link do FT abre o Jira; o meta conta agentes, prontas e PRs.",
+      agentStatus: {
+        queued: "Vai rodar o agente nesta rodada.",
+        running: "Agente trabalhando neste PR agora.",
+        succeeded: "Agente terminou neste PR nesta rodada.",
+        failed: "Agente falhou; tenta de novo na próxima rodada.",
+        ready: "PR pronta pra merge (sem conflito, CI ok, review aprovada, sem decisão aberta).",
+        watching: "PR aberta sem trabalho do agente nesta rodada.",
+        merged: "Mergeou recentemente; some do quadro em cerca de 5 minutos."
+      },
+      badges: {
+        ready: "PR está pronta pra merge.",
+        pendingDecision: "Tem decisão aberta esperando você (botão Decidir).",
+        awaitingApproval: "Rotina já corrigiu; falta só o aprove do revisor."
+      },
+      pending: {
+        conflict: "Conflito com a base.",
+        ci: "CI falhou ou ainda está rodando.",
+        changes_requested: "Review pediu mudanças.",
+        comments: "Tem comentário ou thread aberta.",
+        decision: "Decisão pendente na rotina.",
+        remind_decision: "Lembrete de decisão que ainda não fechou.",
+        classify: "Ainda precisa classificar o FT no Jira.",
+        no_ft: "PR sem ticket FT no título/corpo.",
+        lane: "Raia do card no board pode estar errada.",
+        hygiene: "Falta assignee ou revisor no GitHub.",
+        notify_ready: "PR pronta e ainda não avisou no canal/DM."
+      }
     }
   },
   aiReview: {

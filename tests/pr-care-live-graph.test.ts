@@ -4,6 +4,8 @@ import {
   CARE_ORCHESTRATOR_ID,
   CARE_ORCHESTRATOR_PHASES,
   buildCareAgentGraph,
+  careAgentAwaitingApproval,
+  careAgentHasPendingDecision,
   careAgentNodeId,
   careRecentlyMergedForDash,
   emptyCareLiveGraph,
@@ -92,6 +94,74 @@ describe("care live graph agent nodes", () => {
 
     expect(graph.agents.find((node) => node.prKey === withDecisions.key)?.decisionIds).toEqual(["D1", "D2"]);
     expect(graph.agents.find((node) => node.prKey === without.key)?.decisionIds).toBeUndefined();
+  });
+
+  it("publishes reviewDecision on live agent nodes", () => {
+    const awaiting = asCarePr({
+      repo: "jusfy-backend",
+      number: 1,
+      pending: [],
+      review: "REVIEW_REQUIRED",
+      decisions: []
+    });
+    const approved = asCarePr({
+      repo: "jusfy-backend",
+      number: 2,
+      pending: [],
+      review: "APPROVED",
+      ready: true,
+      decisions: []
+    });
+    const graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [], [awaiting, approved]);
+
+    expect(graph.agents.find((node) => node.prKey === awaiting.key)?.review).toBe("REVIEW_REQUIRED");
+    expect(graph.agents.find((node) => node.prKey === approved.key)?.review).toBe("APPROVED");
+  });
+});
+
+describe("care agent situation helpers", () => {
+  it("marks pending decision from decisionIds", () => {
+    expect(careAgentHasPendingDecision({ decisionIds: ["D1"] })).toBe(true);
+    expect(careAgentHasPendingDecision({ decisionIds: [] })).toBe(false);
+    expect(careAgentHasPendingDecision({})).toBe(false);
+  });
+
+  it("marks awaiting approval when review is open and blockers are clear", () => {
+    expect(
+      careAgentAwaitingApproval({
+        status: "watching",
+        pending: [],
+        review: "REVIEW_REQUIRED"
+      })
+    ).toBe(true);
+    expect(
+      careAgentAwaitingApproval({
+        status: "succeeded",
+        pending: ["hygiene"],
+        review: "CHANGES_REQUESTED"
+      })
+    ).toBe(true);
+    expect(
+      careAgentAwaitingApproval({
+        status: "watching",
+        pending: ["ci"],
+        review: "REVIEW_REQUIRED"
+      })
+    ).toBe(false);
+    expect(
+      careAgentAwaitingApproval({
+        status: "ready",
+        pending: [],
+        review: "APPROVED"
+      })
+    ).toBe(false);
+    expect(
+      careAgentAwaitingApproval({
+        status: "watching",
+        pending: [],
+        review: "APPROVED"
+      })
+    ).toBe(false);
   });
 });
 

@@ -56,11 +56,53 @@ export type CareLiveAgentNode = {
   ft: string | null;
   pending: CarePending[];
   status: CareAgentNodeStatus;
+  /** GitHub reviewDecision (`APPROVED`, `CHANGES_REQUESTED`, …); omit on merged grace cards. */
+  review?: string;
   /** Open decision ids (`D1`, …) for the Decidir deep link; omit or empty when none. */
   decisionIds?: string[];
   summary?: string;
   error?: string;
 };
+
+/** Pendings that mean the PR still needs mechanical work before "falta aprove". */
+export const CARE_APPROVAL_BLOCKING_PENDING: ReadonlySet<CarePending> = new Set([
+  "conflict",
+  "ci",
+  "changes_requested"
+]);
+
+/** True when the card should show "decisão pendente" (open owner decisions). */
+export function careAgentHasPendingDecision(
+  agent: Pick<CareLiveAgentNode, "decisionIds">
+): boolean {
+  return (agent.decisionIds?.length ?? 0) > 0;
+}
+
+/**
+ * True when work is clear of blockers but review is not APPROVED yet
+ * ("corrigida, mas falta aprove"). Skips cards that already show decisão pendente.
+ */
+export function careAgentAwaitingApproval(
+  agent: Pick<CareLiveAgentNode, "status" | "pending" | "review" | "decisionIds">
+): boolean {
+  if (agent.status === "ready" || agent.status === "merged") {
+    return false;
+  }
+  if (agent.status === "running" || agent.status === "queued") {
+    return false;
+  }
+  if (careAgentHasPendingDecision(agent)) {
+    return false;
+  }
+  const review = (agent.review ?? "").toUpperCase();
+  if (!review || review === "APPROVED") {
+    return false;
+  }
+  if (agent.pending.some((item) => CARE_APPROVAL_BLOCKING_PENDING.has(item))) {
+    return false;
+  }
+  return true;
+}
 
 export function careTicketNodeId(ft: string | null): string {
   return ft ? `ticket:${ft}` : "ticket:none";
@@ -180,6 +222,7 @@ function toLiveAgentNode(pr: CarePr, status: CareAgentNodeStatus): CareLiveAgent
     ft: pr.ft,
     pending: displayPending(pr),
     status,
+    ...(pr.review ? { review: pr.review } : {}),
     ...(decisionIds.length > 0 ? { decisionIds } : {})
   };
 }

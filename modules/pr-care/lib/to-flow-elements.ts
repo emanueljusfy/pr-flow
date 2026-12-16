@@ -77,10 +77,15 @@ export const CARE_TICKET_GAP_Y = 40;
 export const CARE_LAYOUT_MAX_ROW_WIDTH = 1120;
 export const CARE_PHASE_NODE_WIDTH = 148;
 export const CARE_PHASE_NODE_GAP = 12;
-const ORCH_Y = 24;
-const PHASE_ROW_Y = 100;
-const TICKET_START_Y = 210;
+/** Phase strip sits above the orchestrator so phase edges do not cross ticket dispatch. */
+const PHASE_ROW_Y = 24;
+const ORCH_Y = 120;
+const TICKET_START_Y = 230;
 const ORCH_HALF_WIDTH = 90;
+/** Orch source handle for phase fan (top); dispatch uses the bottom handle. */
+export const CARE_ORCH_PHASE_HANDLE = "phases";
+export const CARE_ORCH_TICKET_HANDLE = "tickets";
+export const CARE_PHASE_ORCH_HANDLE = "orch";
 
 /** Pipeline index for comparing phase progress (agents sits between lanes and hygiene). */
 const PHASE_PIPELINE_INDEX: Record<CareOrchestratorPhase, number> = {
@@ -387,7 +392,9 @@ export function careGraphToFlowElements(
     edges.push({
       id: `phase:${kind}`,
       source: CARE_ORCHESTRATOR_ID,
+      sourceHandle: CARE_ORCH_PHASE_HANDLE,
       target: carePhaseNodeId(kind),
+      targetHandle: CARE_PHASE_ORCH_HANDLE,
       type: "smoothstep",
       animated: busy && phase === kind,
       data: { kind: "phase" }
@@ -406,6 +413,7 @@ export function careGraphToFlowElements(
       edges.push({
         id: `dispatch:${ticketId}`,
         source: CARE_ORCHESTRATOR_ID,
+        sourceHandle: CARE_ORCH_TICKET_HANDLE,
         target: ticketId,
         type: "smoothstep",
         animated: true,
@@ -431,6 +439,7 @@ export function careGraphToFlowElements(
       edges.push({
         id: `dispatch:${ticket.id}`,
         source: CARE_ORCHESTRATOR_ID,
+        sourceHandle: CARE_ORCH_TICKET_HANDLE,
         target: ticket.id,
         type: "smoothstep",
         animated: true,

@@ -12,6 +12,10 @@ import { Surface } from "@/components/ui/surface";
 import { ptBR } from "@/modules/messages/pt-BR";
 import type { AiReviewAgentInfo } from "@/modules/pr-ai-review/lib/domain";
 import {
+  PrCareFlowLegendButton,
+  PrCareFlowLegendSheet
+} from "@/modules/pr-care/components/pr-care-flow-legend";
+import {
   CARE_INTERVAL_PRESETS,
   CARE_ROUNDS_PAGE_SIZE,
   type PrCareConfigDto,
@@ -53,6 +57,7 @@ export function PrCarePanel() {
   const [modelText, setModelText] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [roundsOpen, setRoundsOpen] = useState(false);
+  const [legendOpen, setLegendOpen] = useState(false);
 
   const refresh = useCallback(async (page = roundsPage) => {
     try {
@@ -232,6 +237,7 @@ export function PrCarePanel() {
           ) : null}
 
           <div className="ml-auto flex flex-wrap items-center gap-2">
+            <PrCareFlowLegendButton open={legendOpen} onClick={() => setLegendOpen(true)} />
             <Button
               type="button"
               size="sm"
@@ -254,6 +260,8 @@ export function PrCarePanel() {
           <p className="text-xs text-[var(--app-text-muted)]">{copy.legacyPending}</p>
         ) : null}
       </Surface>
+
+      <PrCareFlowLegendSheet open={legendOpen} onOpenChange={setLegendOpen} />
 
       <Sheet open={roundsOpen} onOpenChange={setRoundsOpen}>
         <SheetContent

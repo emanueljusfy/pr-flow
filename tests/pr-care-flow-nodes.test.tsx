@@ -175,6 +175,76 @@ describe("CareAgentNode links", () => {
     expect(screen.getByText(copy.agentStatus("merged"))).toBeInTheDocument();
   });
 
+  it("shows ready, pending-decision and awaiting-approval situation badges", () => {
+    const { unmount } = render(
+      <CareAgentNode
+        id="agent:repo#ready"
+        data={{
+          id: "agent:repo#ready",
+          prKey: "repo#ready",
+          repo: "repo",
+          number: 1,
+          ft: "FT-1",
+          pending: ["notify_ready"],
+          status: "ready",
+          review: "APPROVED",
+          label: "repo#ready"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-agent-badge-ready-repo#ready")).toHaveTextContent(copy.readyBadge);
+    unmount();
+
+    const { unmount: unmountDecision } = render(
+      <CareAgentNode
+        id="agent:repo#decide"
+        data={{
+          id: "agent:repo#decide",
+          prKey: "repo#decide",
+          repo: "repo",
+          number: 2,
+          ft: "FT-1",
+          pending: ["decision"],
+          decisionIds: ["D1"],
+          status: "watching",
+          review: "REVIEW_REQUIRED",
+          label: "repo#decide"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-agent-badge-decision-repo#decide")).toHaveTextContent(
+      copy.pendingDecisionBadge
+    );
+    expect(screen.queryByText(copy.pending("decision"))).toBeNull();
+    unmountDecision();
+
+    render(
+      <CareAgentNode
+        id="agent:repo#approve"
+        data={{
+          id: "agent:repo#approve",
+          prKey: "repo#approve",
+          repo: "repo",
+          number: 3,
+          ft: "FT-1",
+          pending: [],
+          status: "watching",
+          review: "REVIEW_REQUIRED",
+          label: "repo#approve"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-agent-badge-approval-repo#approve")).toHaveTextContent(
+      copy.awaitingApprovalBadge
+    );
+  });
+
   it("shows Decidir when decisionIds present", () => {
     render(
       <CareAgentNode
