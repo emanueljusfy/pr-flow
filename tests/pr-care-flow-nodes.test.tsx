@@ -368,6 +368,54 @@ describe("CareAgentNode links", () => {
     expect(screen.queryByRole("button", { name: copy.decideAria("front#13") })).toBeNull();
     expect(screen.queryByText(copy.decide)).toBeNull();
   });
+
+  it("shows Fazer when actionIds present", () => {
+    render(
+      <CareAgentNode
+        id="agent:repo#act"
+        data={{
+          id: "agent:repo#act",
+          prKey: "repo#act",
+          repo: "repo",
+          number: 20,
+          ft: "FT-1",
+          pending: ["decision"],
+          actionIds: ["D2"],
+          status: "watching",
+          label: "repo#act"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-agent-badge-action-repo#act")).toHaveTextContent(copy.pendingActionBadge);
+    expect(screen.getByRole("button", { name: copy.actionAria("repo#act") })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: copy.decideAria("repo#act") })).toBeNull();
+  });
+
+  it("shows wait badge without Decidir or Fazer", () => {
+    render(
+      <CareAgentNode
+        id="agent:repo#wait"
+        data={{
+          id: "agent:repo#wait",
+          prKey: "repo#wait",
+          repo: "repo",
+          number: 21,
+          ft: "FT-1",
+          pending: ["decision"],
+          hasWait: true,
+          status: "watching",
+          label: "repo#wait"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-agent-badge-wait-repo#wait")).toHaveTextContent(copy.pendingWaitBadge);
+    expect(screen.queryByRole("button", { name: copy.decideAria("repo#wait") })).toBeNull();
+    expect(screen.queryByRole("button", { name: copy.actionAria("repo#wait") })).toBeNull();
+  });
 });
 
 describe("CarePhaseNode duration and live counter", () => {

@@ -30,6 +30,7 @@ const item = (
   link: null,
   task: null,
   manual: false,
+  wait: false,
   status,
   ...extra
 });
@@ -43,11 +44,11 @@ describe("PrDecisionsForm", () => {
 
     expect(screen.getByText("Você já aceitou.")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: /Ver comentário/ })).toHaveAttribute("href", commentUrl);
-    expect(screen.getByText(/já fechada pela rotina/)).toBeInTheDocument();
+    expect(screen.getByText(/já fechado pela rotina/)).toBeInTheDocument();
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Comentar no PR" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Aceitar tudo" })).toBeDisabled();
-    expect(screen.getByText("Nenhuma decisão deste link está em aberto.")).toBeInTheDocument();
+    expect(screen.getByText("Nenhum item deste link está em aberto.")).toBeInTheDocument();
   });
 
   it("accepts all only among the open decisions", () => {
@@ -67,5 +68,27 @@ describe("PrDecisionsForm", () => {
     expect(screen.getByRole("button", { name: "Aceitar tudo" })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Já fiz" }));
     expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/^\*\*Já fiz:\*\* fechar o #258$/);
+  });
+
+  it("wait item is read-only", () => {
+    renderForm([
+      item("D3", { state: "open" }, {
+        what: "depende do jusfy-lawsuit#622 subir em prd",
+        wait: true
+      })
+    ]);
+
+    expect(screen.getByTestId("pr-decision-wait-D3")).toHaveTextContent(/Nada pra você fazer agora/);
+    expect(screen.getByText("depende do jusfy-lawsuit#622 subir em prd")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Aceitar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Recusar" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Já fiz" })).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Aceitar tudo" })).toBeDisabled();
+  });
+
+  it("manual item copy", () => {
+    renderForm([item("D2", { state: "open" }, { task: "pedir permissão ao SRE", manual: true })]);
+    expect(screen.getByText(/Só você consegue fazer isso/)).toBeInTheDocument();
+    expect(screen.queryByText(/decisão/i)).not.toBeInTheDocument();
   });
 });

@@ -5,13 +5,13 @@ export const ptBR = {
     ariaLabel: "Mais informações"
   },
   prDecisions: {
-    title: "Decisões do PR",
+    title: "Itens do PR",
     description:
-      "Escolha o que fazer em cada item. O comentário sai no PR descrevendo o que vai ser feito, e a rotina cuida do resto.",
+      "Escolha o que fazer em cada item. Em decisão e ação o comentário sai no PR; em espera só dá pra acompanhar o que falta.",
     prLink: (label: string) => `Abrir ${label} no GitHub`,
     stateMissing: "Arquivo de estado do cuidar-prs não encontrado; mostrando só os IDs.",
     stateInvalid: "Arquivo de estado do cuidar-prs em formato inesperado; mostrando só os IDs.",
-    itemMissing: "Sem texto desta decisão no estado do cuidar-prs.",
+    itemMissing: "Sem texto deste item no estado do cuidar-prs.",
     decidedLabel: {
       accept: "Você já aceitou",
       reject: "Você já recusou",
@@ -19,24 +19,25 @@ export const ptBR = {
       done: "Você já marcou como feito"
     },
     decidedHint: "A rotina aplica na próxima rodada.",
-    closed: "Decisão já fechada pela rotina; não tem mais o que responder.",
-    nothingOpen: "Nenhuma decisão deste link está em aberto.",
+    closed: "Item já fechado pela rotina; não tem mais o que responder.",
+    nothingOpen: "Nenhum item deste link está em aberto.",
     commentsUnchecked:
-      "Não deu para ler os comentários do PR; pode ter decisão já comentada que não aparece aqui.",
+      "Não deu para ler os comentários do PR; pode ter item já comentado que não aparece aqui.",
     proposal: "Proposta",
     thread: "Ver thread",
-    actionsAriaLabel: (id: string) => `Decisão ${id}`,
+    actionsAriaLabel: (id: string) => `Item ${id}`,
     accept: "Aceitar",
     reject: "Recusar",
     other: "Outra",
     done: "Já fiz",
-    none: "Sem decisão",
+    none: "Sem resposta",
     manualHint: "Só você consegue fazer isso; a rotina não tem permissão.",
+    waitHint: "Nada pra você fazer agora; a rotina tira isso quando a dependência cair.",
     acceptAll: "Aceitar tudo",
-    otherPlaceholder: "Decisão em uma linha",
-    otherAriaLabel: (id: string) => `Texto da decisão ${id}`,
+    otherPlaceholder: "Resposta em uma linha",
+    otherAriaLabel: (id: string) => `Texto do item ${id}`,
     previewTitle: "Comentário que vai sair",
-    previewEmpty: "Escolha ao menos uma decisão.",
+    previewEmpty: "Escolha ao menos um item.",
     otherTextMissing: (ids: string) => `Escreva o texto de ${ids}.`,
     submit: "Comentar no PR",
     submitting: "Comentando…",
@@ -47,13 +48,13 @@ export const ptBR = {
     validation: {
       repoInvalid: "Repositório inválido: use só letras, números, ponto, hífen e sublinhado.",
       prInvalid: "Número do PR inválido.",
-      idInvalid: "ID de decisão inválido: use o formato D1, D2…",
-      idsMissing: "Informe ao menos um ID de decisão (ids=D1,D2).",
-      noDecisions: "Escolha ao menos uma decisão.",
-      duplicateId: (id: string) => `A decisão ${id} aparece mais de uma vez.`,
-      textRequired: "O texto da decisão é obrigatório em \"Outra\".",
-      textMultiline: "O texto da decisão precisa ficar numa linha só.",
-      textTooLong: (max: number) => `O texto da decisão passa de ${max} caracteres.`
+      idInvalid: "ID inválido: use o formato D1, D2…",
+      idsMissing: "Informe ao menos um ID (ids=D1,D2).",
+      noDecisions: "Escolha ao menos um item.",
+      duplicateId: (id: string) => `O item ${id} aparece mais de uma vez.`,
+      textRequired: "O texto é obrigatório em \"Outra\".",
+      textMultiline: "O texto precisa ficar numa linha só.",
+      textTooLong: (max: number) => `O texto passa de ${max} caracteres.`
     },
     errors: {
       invalidBody: "Corpo da requisição inválido.",
@@ -552,6 +553,8 @@ export const ptBR = {
       readyBadge: "pronta p/ merge",
       awaitingApprovalBadge: "corrigida · falta aprove",
       pendingDecisionBadge: "decisão pendente",
+      pendingActionBadge: "ação sua",
+      pendingWaitBadge: "em espera",
       pending: (kind: string) =>
         (
           {
@@ -587,7 +590,9 @@ export const ptBR = {
       openTicketAria: (ft: string) => `Abrir ${ft} no Jira`,
       openPrAria: (prKey: string) => `Abrir ${prKey} no GitHub`,
       decide: "Decidir",
-      decideAria: (prKey: string) => `Decidir pendências de ${prKey}`
+      decideAria: (prKey: string) => `Decidir pendências de ${prKey}`,
+      action: "Fazer",
+      actionAria: (prKey: string) => `Marcar ações de ${prKey}`
     },
     legend: {
       title: "Legenda do fluxo",
@@ -607,7 +612,7 @@ export const ptBR = {
         lanes: "Confere a raia do board e move o card quando o estado do PR pede.",
         hygiene: "Garante assignee (você) e o revisor certo no GitHub.",
         channel: "No canal de merges, marca as threads dos PRs que já mergearam.",
-        dm: "Monta e manda a DM com o que precisa da sua decisão ou de ação manual."
+        dm: "Monta e manda a DM com decisão, ação sua ou espera."
       },
       orchestratorLabel: "Orquestrador",
       orchestrator:
@@ -625,13 +630,15 @@ export const ptBR = {
         running: "Agente trabalhando neste PR agora.",
         succeeded: "Agente terminou neste PR nesta rodada.",
         failed: "Agente falhou; tenta de novo na próxima rodada.",
-        ready: "PR pronta pra merge (sem conflito, CI ok, review aprovada, sem decisão aberta).",
+        ready: "PR pronta pra merge (sem conflito, CI ok, review aprovada, sem item aberto).",
         watching: "PR aberta sem trabalho do agente nesta rodada.",
         merged: "Mergeou recentemente; some do quadro em cerca de 5 minutos."
       },
       badges: {
         ready: "PR está pronta pra merge.",
         pendingDecision: "Tem decisão aberta esperando você (botão Decidir).",
+        pendingAction: "Tem ação que só você consegue fazer (botão Fazer).",
+        pendingWait: "Esperando outro PR ou outra pessoa; sem botão pra você.",
         awaitingApproval: "Rotina já corrigiu; falta só o aprove do revisor."
       },
       pending: {
@@ -639,8 +646,8 @@ export const ptBR = {
         ci: "CI falhou ou ainda está rodando.",
         changes_requested: "Review pediu mudanças.",
         comments: "Tem comentário ou thread aberta.",
-        decision: "Decisão pendente na rotina.",
-        remind_decision: "Lembrete de decisão que ainda não fechou.",
+        decision: "Item pendente na rotina (decisão, ação ou espera).",
+        remind_decision: "Lembrete de item que ainda não fechou.",
         classify: "Ainda precisa classificar o FT no Jira.",
         no_ft: "PR sem ticket FT no título/corpo.",
         lane: "Raia do card no board pode estar errada.",

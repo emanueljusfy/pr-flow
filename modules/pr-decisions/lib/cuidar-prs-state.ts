@@ -45,6 +45,7 @@ export async function readPrDecisionLookup(repo: string, pr: number): Promise<Cu
       proposta: item.proposal,
       fazer: item.task,
       manual: item.manual,
+      wait: item.wait,
       link: isHttpUrl(item.link) ? item.link : undefined
     })),
     since: state?.decisions?.since ?? null,

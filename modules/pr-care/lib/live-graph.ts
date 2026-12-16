@@ -1,5 +1,6 @@
 import {
   CARE_MERGED_DASH_MS,
+  careItemKind,
   type CarePending,
   type CarePr,
   type CareRoundStatus,
@@ -60,6 +61,10 @@ export type CareLiveAgentNode = {
   review?: string;
   /** Open decision ids (`D1`, …) for the Decidir deep link; omit or empty when none. */
   decisionIds?: string[];
+  /** Open manual-action ids for the Fazer deep link; omit or empty when none. */
+  actionIds?: string[];
+  /** True when at least one wait item is open. */
+  hasWait?: boolean;
   summary?: string;
   error?: string;
 };
@@ -78,12 +83,26 @@ export function careAgentHasPendingDecision(
   return (agent.decisionIds?.length ?? 0) > 0;
 }
 
+/** True when the card should show "ação sua" (open manual items). */
+export function careAgentHasPendingAction(
+  agent: Pick<CareLiveAgentNode, "actionIds">
+): boolean {
+  return (agent.actionIds?.length ?? 0) > 0;
+}
+
+/** True when the card should show "em espera". */
+export function careAgentHasPendingWait(
+  agent: Pick<CareLiveAgentNode, "hasWait">
+): boolean {
+  return agent.hasWait === true;
+}
+
 /**
  * True when work is clear of blockers but review is not APPROVED yet
- * ("corrigida, mas falta aprove"). Skips cards that already show decisão pendente.
+ * ("corrigida, mas falta aprove"). Skips cards that already show decisão/ação/espera.
  */
 export function careAgentAwaitingApproval(
-  agent: Pick<CareLiveAgentNode, "status" | "pending" | "review" | "decisionIds">
+  agent: Pick<CareLiveAgentNode, "status" | "pending" | "review" | "decisionIds" | "actionIds" | "hasWait">
 ): boolean {
   if (agent.status === "ready" || agent.status === "merged") {
     return false;
@@ -91,7 +110,7 @@ export function careAgentAwaitingApproval(
   if (agent.status === "running" || agent.status === "queued") {
     return false;
   }
-  if (careAgentHasPendingDecision(agent)) {
+  if (careAgentHasPendingDecision(agent) || careAgentHasPendingAction(agent) || careAgentHasPendingWait(agent)) {
     return false;
   }
   const review = (agent.review ?? "").toUpperCase();
@@ -217,7 +236,9 @@ function displayPending(pr: CarePr): CarePending[] {
 }
 
 function toLiveAgentNode(pr: CarePr, status: CareAgentNodeStatus): CareLiveAgentNode {
-  const decisionIds = pr.decisions.map((item) => item.id);
+  const decisionIds = pr.decisions.filter((item) => careItemKind(item) === "decision").map((item) => item.id);
+  const actionIds = pr.decisions.filter((item) => careItemKind(item) === "manual").map((item) => item.id);
+  const hasWait = pr.decisions.some((item) => careItemKind(item) === "wait");
   return {
     id: careAgentNodeId(pr.key),
     prKey: pr.key,
@@ -227,7 +248,9 @@ function toLiveAgentNode(pr: CarePr, status: CareAgentNodeStatus): CareLiveAgent
     pending: displayPending(pr),
     status,
     ...(pr.review ? { review: pr.review } : {}),
-    ...(decisionIds.length > 0 ? { decisionIds } : {})
+    ...(decisionIds.length > 0 ? { decisionIds } : {}),
+    ...(actionIds.length > 0 ? { actionIds } : {}),
+    ...(hasWait ? { hasWait: true } : {})
   };
 }
 

@@ -111,6 +111,8 @@ export const cuidarPrsDecisionItemSchema = z.object({
   fazer: z.string().optional(),
   /** Something only the owner can do (close a PR, change another repo). */
   manual: z.boolean().optional(),
+  /** Waiting on another PR or person; owner has nothing to do now. */
+  wait: z.boolean().optional(),
   link: z.string().optional()
 });
 

@@ -59,7 +59,7 @@ export const careAgentResultSchema = z
           link: optionalText,
           proposta: optionalText,
           fazer: optionalText,
-          tipo: z.enum(["decisao", "manual"]).optional().catch(undefined)
+          tipo: z.enum(["decisao", "manual", "espera"]).optional().catch(undefined)
         })
       )
       .optional(),
@@ -72,7 +72,15 @@ export const careAgentResultSchema = z
     threads: raw.threads ?? {},
     commits: (raw.commits ?? []).filter((commit) => commit.url).map((commit) => ({ url: commit.url, description: commit.descricao })),
     pushed: raw.empurrou === true,
-    needsYou: raw.precisa_de_voce?.map((item) => ({ id: item.id, what: item.o_que, link: item.link, proposal: item.proposta, task: item.fazer, manual: item.tipo === "manual" || undefined })),
+    needsYou: raw.precisa_de_voce?.map((item) => ({
+      id: item.id,
+      what: item.o_que,
+      link: item.link,
+      proposal: item.proposta,
+      task: item.fazer,
+      manual: item.tipo === "manual" || undefined,
+      wait: item.tipo === "espera" || undefined
+    })),
     waiting: raw.esperando?.trim() ?? "",
     summary: raw.resumo?.trim() ?? ""
   }));

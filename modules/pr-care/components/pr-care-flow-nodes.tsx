@@ -27,7 +27,9 @@ import { Button } from "@/components/ui/button";
 import type { CarePending } from "@/modules/pr-care/lib/domain";
 import {
   careAgentAwaitingApproval,
+  careAgentHasPendingAction,
   careAgentHasPendingDecision,
+  careAgentHasPendingWait,
   type CareAgentNodeStatus
 } from "@/modules/pr-care/lib/live-graph";
 import { formatCareDurationMs } from "@/modules/pr-care/lib/phase-duration";
@@ -354,11 +356,20 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
   const StatusIcon = meta.Icon;
   const href = carePrGithubUrl(data.repo, data.number);
   const decisionIds = data.decisionIds ?? [];
+  const actionIds = data.actionIds ?? [];
   const decideHref = decisionIds.length > 0 ? careDecideUrl(data.repo, data.number, decisionIds) : null;
+  const actionHref = actionIds.length > 0 ? careDecideUrl(data.repo, data.number, actionIds) : null;
   const pendingDecision = careAgentHasPendingDecision(data);
+  const pendingAction = careAgentHasPendingAction(data);
+  const pendingWait = careAgentHasPendingWait(data);
   const awaitingApproval = careAgentAwaitingApproval(data);
   const showSituation =
-    data.status === "ready" || pendingDecision || awaitingApproval || data.pending.length > 0;
+    data.status === "ready" ||
+    pendingDecision ||
+    pendingAction ||
+    pendingWait ||
+    awaitingApproval ||
+    data.pending.length > 0;
 
   return (
     <div
@@ -423,6 +434,24 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
               {copy.pendingDecisionBadge}
             </span>
           ) : null}
+          {pendingAction ? (
+            <span
+              className="status-pill status-pending inline-flex items-center gap-1"
+              data-testid={`care-agent-badge-action-${data.prKey}`}
+            >
+              <Wrench className="size-2.5" aria-hidden />
+              {copy.pendingActionBadge}
+            </span>
+          ) : null}
+          {pendingWait ? (
+            <span
+              className="status-pill status-pending inline-flex items-center gap-1"
+              data-testid={`care-agent-badge-wait-${data.prKey}`}
+            >
+              <Clock3 className="size-2.5" aria-hidden />
+              {copy.pendingWaitBadge}
+            </span>
+          ) : null}
           {awaitingApproval ? (
             <span
               className="status-pill status-pending inline-flex items-center gap-1"
@@ -437,8 +466,10 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
               if (data.status === "ready" && item === "notify_ready") {
                 return false;
               }
-              // Situation badges already cover these.
-              if (pendingDecision && (item === "decision" || item === "remind_decision")) {
+              if (
+                (pendingDecision || pendingAction || pendingWait) &&
+                (item === "decision" || item === "remind_decision")
+              ) {
                 return false;
               }
               return true;
@@ -456,21 +487,38 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
         </div>
       ) : null}
 
-      {decideHref ? (
-        <div className="mt-2 pl-1.5">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="nodrag nopan h-7 px-2 text-[11px]"
-            data-testid={`care-agent-decide-${data.prKey}`}
-            aria-label={copy.decideAria(data.prKey)}
-            onClick={(event) => openExternal(event, decideHref)}
-            onMouseDown={(event) => event.stopPropagation()}
-            onKeyDown={(event) => event.stopPropagation()}
-          >
-            {copy.decide}
-          </Button>
+      {decideHref || actionHref ? (
+        <div className="mt-2 flex flex-wrap gap-1 pl-1.5">
+          {decideHref ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="nodrag nopan h-7 px-2 text-[11px]"
+              data-testid={`care-agent-decide-${data.prKey}`}
+              aria-label={copy.decideAria(data.prKey)}
+              onClick={(event) => openExternal(event, decideHref)}
+              onMouseDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              {copy.decide}
+            </Button>
+          ) : null}
+          {actionHref ? (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="nodrag nopan h-7 px-2 text-[11px]"
+              data-testid={`care-agent-action-${data.prKey}`}
+              aria-label={copy.actionAria(data.prKey)}
+              onClick={(event) => openExternal(event, actionHref)}
+              onMouseDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+            >
+              {copy.action}
+            </Button>
+          ) : null}
         </div>
       ) : null}
 

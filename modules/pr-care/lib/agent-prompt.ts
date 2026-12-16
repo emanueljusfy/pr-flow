@@ -92,15 +92,19 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
  "conflito":"nao_havia|resolvido|abortado","ci":"ok|corrigido|rerun|base|precisa_de_voce",
  "threads":{"<id da thread ou conversa:<id>>":"resolvida|respondida|precisa_de_voce"},
  "commits":[{"url":"","descricao":""}],"empurrou":false,
- "precisa_de_voce":[{"id":"D1","o_que":"","link":"","proposta":"","fazer":"","tipo":"decisao|manual"}],
+ "precisa_de_voce":[{"id":"D1","o_que":"","link":"","proposta":"","fazer":"","tipo":"decisao|manual|espera"}],
  "esperando":"","resumo":"<uma linha>"}
 \`\`\`
 
-Item que já estava em \`decisoes\` mantém o \`id\`; item novo vai sem \`id\`. \`precisa_de_voce\` é a lista **completa** do que segue com o Emanuel neste PR depois da rodada: os itens de \`decisoes\` que continuam abertos mais os novos. Lista vazia (\`[]\`) significa que não sobrou decisão. Item que o revisor deu como resolvido ou que o Emanuel decidiu sai da lista. Em cada item, \`o_que\` e \`proposta\` vêm completos (a proposta de mudança e a de resposta já escritas) e \`link\` aponta a thread ou o comentário.
+Item que já estava em \`decisoes\` mantém o \`id\`; item novo vai sem \`id\`. \`precisa_de_voce\` é a lista **completa** do que segue com o Emanuel neste PR depois da rodada: os itens de \`decisoes\` que continuam abertos mais os novos. Lista vazia (\`[]\`) significa que não sobrou item. Item que o revisor deu como resolvido, que o Emanuel decidiu ou fez, ou cuja dependência de espera já caiu, sai da lista. Em cada item, \`o_que\` e \`proposta\` vêm completos (a proposta de mudança e a de resposta já escritas) e \`link\` aponta a thread ou o comentário.
 
-\`fazer\` é obrigatório: uma frase curta, começando por verbo no infinitivo, que diz o que vai ser feito se ele aceitar (ex.: "abrir um card só para os eventos Segment do Confronto e citar aqui"). É o texto que sai publicado no PR quando o Emanuel decide, então quem lê é o revisor: sem \`D<n>\`, sem opções, sem a resposta pronta e sem a assinatura da rotina.
+\`fazer\` é obrigatório em \`decisao\` e \`manual\`: uma frase curta, começando por verbo no infinitivo, que diz o que vai ser feito (ex.: "abrir um card só para os eventos Segment do Confronto e citar aqui"). Em \`decisao\` é o texto que sai publicado no PR quando o Emanuel decide, então quem lê é o revisor: sem \`D<n>\`, sem opções, sem a resposta pronta e sem a assinatura da rotina. Em \`manual\` é a ação que só ele consegue fazer. Em \`espera\`, \`fazer\` pode repetir em uma frase o que ou quem falta.
 
-\`tipo\` é \`manual\` quando você não pode executar nem com o aceite: fechar ou mergear PR, mexer em outro PR ou repo, comentar ou mover card no Jira, agir em stg ou prd. O resto é \`decisao\`. Nunca pedir aceite para uma ação manual.
+\`tipo\` — use **um** por item:
+- \`decisao\`: a rotina consegue aplicar se o Emanuel aceitar (código/teste neste PR, resposta na thread, abrir card via API). Ele escolhe aceitar, recusar ou outra.
+- \`manual\`: só o Emanuel consegue fazer; a rotina não executa nem com aceite: fechar ou mergear PR, mexer em outro PR ou repo, comentar ou mover card no Jira, validar ou agir em stg/prd, pedir permissão a outra equipe. Nunca pedir aceite; ele marca "Já fiz".
+- \`espera\`: depende de outro PR, de deploy, ou de outra pessoa (review, SRE, etc.) e o Emanuel **não tem o que fazer agora**. Em \`o_que\` diga o que ou quem falta. Não peça aceite nem "Já fiz".
+Nunca classifique ação manual ou espera como \`decisao\`.
 
 Toda thread lida entra em \`threads\`, inclusive as \`precisa_de_voce\`; o mesmo vale para os comentários da conversa, pela chave \`conversa:<id>\`: é isso que impede a rodada seguinte de tratá-los de novo. Sem o arquivo gravado, a rodada conta como não feita e o PR volta na próxima.`;
 }
@@ -171,7 +175,14 @@ export function toAgentPr(pr: CarePr, related: CareRelatedWork = { cards: [], st
       url: entry.url
     })),
     conversa_nova: pr.newConversation,
-    decisoes: pr.decisions.map((item) => ({ id: item.id, o_que: item.what, link: item.link, proposta: item.proposal, fazer: item.task, tipo: item.manual ? "manual" : "decisao" })),
+    decisoes: pr.decisions.map((item) => ({
+      id: item.id,
+      o_que: item.what,
+      link: item.link,
+      proposta: item.proposal,
+      fazer: item.task,
+      tipo: item.wait ? "espera" : item.manual ? "manual" : "decisao"
+    })),
     decididas: pr.settled.map((item) => ({
       id: item.id,
       acao: ACTION_LABEL[item.action],

@@ -3,7 +3,7 @@ import { careAgentArgs, careAgentResultSchema } from "@/modules/pr-care/lib/agen
 import { buildCareAgentPrompt } from "@/modules/pr-care/lib/agent-prompt";
 import { careChannelPrRefs, careMergeMessage, isCareChannelDue, runCareChannel } from "@/modules/pr-care/lib/channel";
 import { buildCareDm } from "@/modules/pr-care/lib/dm";
-import type { CareResult } from "@/modules/pr-care/lib/domain";
+import { careItemKind, type CareResult } from "@/modules/pr-care/lib/domain";
 import { planCareLanes } from "@/modules/pr-care/lib/lanes";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import { buildCareCollection, computeCarePr, summarizeChecks } from "@/modules/pr-care/lib/pending";
@@ -361,8 +361,146 @@ describe("merge channel", () => {
   });
 });
 
+describe("careItemKind", () => {
+  it("treats missing flags and decisao as decision, manual and wait as their kinds", () => {
+    expect(careItemKind({})).toBe("decision");
+    expect(careItemKind({ manual: false, wait: false })).toBe("decision");
+    expect(careItemKind({ manual: true })).toBe("manual");
+    expect(careItemKind({ wait: true })).toBe("wait");
+    expect(careItemKind({ wait: true, manual: true })).toBe("wait");
+  });
+});
+
 describe("buildCareDm", () => {
   const base = { lanes: null, laneDaily: false, channel: null, notes: [], baseUrl: "http://localhost:3847", now: NOW };
+
+  it("DM only decision", () => {
+    const state = withDecision();
+    const prs = buildCareCollection([rawPr()], state, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: careState(), after: state, results: new Map() });
+    expect(dm.main.buttons).toEqual([
+      { text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }
+    ]);
+    expect(dm.main.text).toContain("1 decisão(ões) nova(s)");
+    expect(dm.main.text).toContain("1 decisão na thread");
+  });
+
+  it("DM only manual", () => {
+    const after = withDecision({
+      decisions: {
+        items: [{ id: "D1", what: "stg", task: "validar em stg a renovação da visibilidade", manual: true }],
+        since: "2026-12-15T12:30:25Z",
+        remindedOn: "2026-12-15",
+        lastId: 1
+      }
+    });
+    const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() });
+    expect(dm.main.buttons).toEqual([
+      { text: "Fazer jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }
+    ]);
+    expect(dm.main.text).toContain("validar em stg a renovação da visibilidade");
+    expect(dm.main.text).not.toContain("Decidir");
+    expect(dm.thread[0]?.buttons[0]?.text).toContain("Fazer D1");
+  });
+
+  it("DM only wait", () => {
+    const after = withDecision({
+      decisions: {
+        items: [{ id: "D1", what: "depende do jusfy-lawsuit#622 subir em prd e de novo review do Leo", wait: true }],
+        since: "2026-12-15T12:30:25Z",
+        remindedOn: "2026-12-15",
+        lastId: 1
+      }
+    });
+    const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() });
+    expect(dm.main.buttons).toEqual([]);
+    expect(dm.main.text).toContain("Esperando outra pessoa");
+    expect(dm.main.text).toContain("depende do jusfy-lawsuit#622");
+    expect(dm.thread[0]?.buttons).toEqual([]);
+  });
+
+  it("DM mixed kinds", () => {
+    const after = withDecision({
+      decisions: {
+        items: [
+          { id: "D1", what: "contrato", proposal: "Sugiro (a)" },
+          { id: "D2", what: "stg", task: "validar em stg", manual: true },
+          { id: "D3", what: "falta o Leo", wait: true }
+        ],
+        since: "2026-12-15T12:30:25Z",
+        remindedOn: "2026-12-15",
+        lastId: 3
+      }
+    });
+    const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() });
+    expect(dm.main.buttons).toEqual([
+      { text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" },
+      { text: "Fazer jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D2" }
+    ]);
+    expect(dm.main.text).toContain("1 decisão(ões) nova(s)");
+    expect(dm.main.text).toContain("validar em stg");
+    expect(dm.main.text).toContain("falta o Leo");
+    expect(dm.main.text).toMatch(/1 decisão, 1 ação, 1 espera na thread/);
+  });
+
+  it("DM unchanged with manuals", () => {
+    const state = withDecision({
+      decisions: {
+        items: [
+          { id: "D1", what: "stg", task: "validar em stg a renovação da visibilidade", manual: true },
+          { id: "D2", what: "sre", task: "pedir ao SRE a permissão sqs:GetQueueAttributes nas DLQs", manual: true }
+        ],
+        since: "2026-12-15T12:30:25Z",
+        remindedOn: "2026-12-15",
+        lastId: 2
+      }
+    });
+    const prs = buildCareCollection([rawPr()], state, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: state, after: state, results: new Map() });
+    expect(dm.changed).toBe(false);
+    expect(dm.main.text).toContain("_sem mudança desde a última rodada_");
+    expect(dm.main.text).toContain("**Ação sua**");
+    expect(dm.main.text).toContain("validar em stg a renovação da visibilidade");
+    expect(dm.main.text).toContain("pedir ao SRE a permissão sqs:GetQueueAttributes nas DLQs");
+    expect(dm.main.buttons).toEqual([
+      { text: "Fazer jusfy-lawsuit-front#256 (2)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1,D2" }
+    ]);
+    expect(dm.thread).toEqual([]);
+  });
+
+  it("DM decision copy counts", () => {
+    const after = withDecision({
+      decisions: {
+        items: [
+          { id: "D1", what: "a", proposal: "x" },
+          { id: "D2", what: "b", task: "fazer b", manual: true }
+        ],
+        since: "2026-12-10T12:00:00Z",
+        remindedOn: "2026-12-14",
+        lastId: 2
+      }
+    });
+    const before = withDecision({
+      decisions: {
+        items: [
+          { id: "D1", what: "a", proposal: "x" },
+          { id: "D2", what: "b", task: "fazer b", manual: true }
+        ],
+        since: "2026-12-10T12:00:00Z",
+        remindedOn: "2026-12-14",
+        lastId: 2
+      }
+    });
+    const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before, after, results: new Map() });
+    expect(dm.main.text).toContain("Esperando sua decisão");
+    expect(dm.main.text).toContain("Ação sua");
+    expect(dm.main.text).not.toContain("decisão(ões) nova(s)");
+    expect(dm.main.text).toMatch(/1 decisão, 1 ação na thread/);
+  });
 
   it("sends one line with the decide buttons when nothing changed", () => {
     const state = withDecision();
@@ -496,20 +634,62 @@ describe("agent contract", () => {
     const parsed = careAgentResultSchema.parse({
       repo: "x", numero: 1, conflito: "resolvido", ci: "inventado", threads: { T1: "resolvida" },
       commits: [{ url: "https://c", descricao: "merge" }, { url: "" }], empurrou: true,
-      precisa_de_voce: [{ id: "d2", o_que: "a", link: "", proposta: null, fazer: "fechar o PR", tipo: "manual" }, { id: "ruim", o_que: "b" }],
+      precisa_de_voce: [
+        { id: "d2", o_que: "a", link: "", proposta: null, fazer: "fechar o PR", tipo: "manual" },
+        { id: "d3", o_que: "falta review", fazer: "esperar o Leo", tipo: "espera" },
+        { id: "ruim", o_que: "b" }
+      ],
       resumo: " ok "
     });
     expect(parsed).toEqual({
       conflict: "resolved", ci: undefined, threads: { T1: "resolvida" },
       commits: [{ url: "https://c", description: "merge" }], pushed: true,
       needsYou: [
-        { id: "D2", what: "a", link: undefined, proposal: undefined, task: "fechar o PR", manual: true },
-        { id: undefined, what: "b", link: undefined, proposal: undefined, task: undefined, manual: undefined }
+        { id: "D2", what: "a", link: undefined, proposal: undefined, task: "fechar o PR", manual: true, wait: undefined },
+        { id: "D3", what: "falta review", link: undefined, proposal: undefined, task: "esperar o Leo", manual: undefined, wait: true },
+        { id: undefined, what: "b", link: undefined, proposal: undefined, task: undefined, manual: undefined, wait: undefined }
       ],
       waiting: "", summary: "ok"
     });
     expect(careAgentResultSchema.parse({}).needsYou).toBeUndefined();
     expect(careAgentResultSchema.safeParse({ precisa_de_voce: [{ o_que: "" }] }).success).toBe(false);
+  });
+
+  it("documents decisao manual espera", () => {
+    const pr = computeCarePr(rawPr(), withDecision(), AUTHOR, NOW);
+    const prompt = buildCareAgentPrompt({
+      pr,
+      card: null,
+      paths: { reposRoot: "/r", workDir: "/w", resultFile: "/w/r.json", baseUrl: "http://app" }
+    });
+    expect(prompt).toContain("tipo\":\"decisao|manual|espera\"");
+    expect(prompt).toContain("`espera`");
+    expect(prompt).toContain("`manual`");
+    expect(prompt).toContain("`decisao`");
+  });
+
+  it("wait or manual blocks ready", () => {
+    const approved = rawPr({ review: "APPROVED" });
+    const manualState = withDecision({
+      decisions: {
+        items: [{ id: "D1", what: "stg", task: "validar", manual: true }],
+        since: null,
+        remindedOn: null,
+        lastId: 1
+      },
+      laneSeen: "FT-6161|false"
+    });
+    const waitState = withDecision({
+      decisions: {
+        items: [{ id: "D1", what: "falta Leo", wait: true }],
+        since: null,
+        remindedOn: null,
+        lastId: 1
+      },
+      laneSeen: "FT-6161|false"
+    });
+    expect(computeCarePr(approved, manualState, AUTHOR, NOW).ready).toBe(false);
+    expect(computeCarePr(approved, waitState, AUTHOR, NOW).ready).toBe(false);
   });
 
   it("gives the agent the PR, its paths and the context rules", () => {

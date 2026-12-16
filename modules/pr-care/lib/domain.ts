@@ -113,6 +113,9 @@ export type CareRawPr = {
   history: CareHistoryEntry[];
 };
 
+/** How the owner relates to an open item from the routine. */
+export type CareNeedKind = "decision" | "manual" | "wait";
+
 export type CareDecisionItem = {
   id: string;
   what: string;
@@ -122,7 +125,20 @@ export type CareDecisionItem = {
   task?: string;
   /** Only the owner can do it (close a PR, change another repo or PR, act on stg). */
   manual?: boolean;
+  /** Waiting on another PR or person; the owner has nothing to do now. */
+  wait?: boolean;
 };
+
+/** Classify an item; missing flags (old state) mean decision. */
+export function careItemKind(item: Pick<CareDecisionItem, "manual" | "wait">): CareNeedKind {
+  if (item.wait) {
+    return "wait";
+  }
+  if (item.manual) {
+    return "manual";
+  }
+  return "decision";
+}
 
 /** A decision the owner took and the routine closed. */
 export type CareSettledDecision = {

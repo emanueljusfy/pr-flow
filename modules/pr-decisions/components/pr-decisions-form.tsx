@@ -28,6 +28,8 @@ export type PrDecisionsFormItem = {
   task: string | null;
   /** Only the owner can do it: offers "done" in place of "accept". */
   manual: boolean;
+  /** Waiting on someone/PR else: read-only, no actions. */
+  wait: boolean;
   link: string | null;
   status: PrDecisionStatus;
 };
@@ -69,13 +71,17 @@ export function PrDecisionsForm({
   const [error, setError] = useState<string | null>(null);
 
   const openItems = useMemo(() => items.filter((item) => item.status.state === "open"), [items]);
+  const actionableItems = useMemo(() => openItems.filter((item) => !item.wait), [openItems]);
 
-  const acceptable = useMemo(() => openItems.filter((item) => !item.manual), [openItems]);
+  const acceptable = useMemo(
+    () => actionableItems.filter((item) => !item.manual),
+    [actionableItems]
+  );
 
   const { decisions, missingText } = useMemo(() => {
     const list: PrDecision[] = [];
     const missing: string[] = [];
-    for (const item of openItems) {
+    for (const item of actionableItems) {
       const choice = choices[item.id] ?? "none";
       if (choice === "accept" || choice === "reject" || choice === "done") {
         list.push({ id: item.id, action: choice });
@@ -89,9 +95,9 @@ export function PrDecisionsForm({
       }
     }
     return { decisions: list, missingText: missing };
-  }, [choices, openItems, texts]);
+  }, [choices, actionableItems, texts]);
 
-  const preview = withoutPrDecisionMarkers(buildPrDecisionComment(decisions, openItems));
+  const preview = withoutPrDecisionMarkers(buildPrDecisionComment(decisions, actionableItems));
   const canSubmit = !posted && !submitting && decisions.length > 0 && missingText.length === 0;
 
   function choose(id: string, choice: Choice) {
@@ -190,12 +196,19 @@ export function PrDecisionsForm({
                       <span className="font-medium">{copy.proposal}:</span> {item.proposal}
                     </p>
                   ) : null}
-                  {item.manual ? (
+                  {item.manual && !item.wait ? (
                     <p className="text-xs text-[var(--app-text-muted)]">{copy.manualHint}</p>
                   ) : null}
                 </div>
 
-                {item.status.state === "decided" ? (
+                {item.wait && item.status.state === "open" ? (
+                  <p
+                    className="text-sm text-[var(--app-text-muted)]"
+                    data-testid={`pr-decision-wait-${item.id}`}
+                  >
+                    {copy.waitHint}
+                  </p>
+                ) : item.status.state === "decided" ? (
                   <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--app-text)]">
                     <span className="font-medium">{copy.decidedLabel[item.status.action]}.</span>
                     <span className="text-[var(--app-text-muted)]">{copy.decidedHint}</span>
@@ -228,7 +241,7 @@ export function PrDecisionsForm({
                   </div>
                 )}
 
-                {item.status.state === "open" && choice === "other" ? (
+                {item.status.state === "open" && !item.wait && choice === "other" ? (
                   <Input
                     value={texts[item.id] ?? ""}
                     maxLength={PR_DECISION_TEXT_MAX}

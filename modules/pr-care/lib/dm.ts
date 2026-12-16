@@ -2,6 +2,7 @@ import { careShortDay, careStamp } from "@/modules/pr-care/lib/care-time";
 import {
   CARE_ORG,
   CARE_SLACK_MESSAGE_MAX,
+  careItemKind,
   type CareChannelOutcome,
   type CareDecisionItem,
   type CareLanePlan,
@@ -93,23 +94,71 @@ function splitMessage(text: string): string[] {
   return [text.slice(0, at), ...splitMessage(text.slice(at).trimStart())];
 }
 
+function itemTaskLine(item: CareDecisionItem): string {
+  return (item.task ?? item.what).replace(/\s+/g, " ").trim();
+}
+
+function waitDetail(item: CareDecisionItem): string {
+  return (item.what || item.proposal || item.task || "a confirmar").replace(/\s+/g, " ").trim();
+}
+
 function decisionReply(pr: CarePr, item: CareDecisionItem, baseUrl: string): CareDmMessage[] {
+  const kind = careItemKind(item);
+  if (kind === "wait") {
+    const text = [
+      `**${item.id}** · ${prLink(pr)} · ${pr.ft ?? "—"}`,
+      item.link ? `${item.what} ([thread](${item.link}))` : item.what,
+      `**Esperando:** ${waitDetail(item)}`,
+      `_Nada pra você fazer agora; a rotina tira isso quando a dependência cair._`
+    ].join("\n");
+    return splitMessage(text).map((chunk) => ({ text: chunk, buttons: [] }));
+  }
+  if (kind === "manual") {
+    const text = [
+      `**${item.id}** · ${prLink(pr)} · ${pr.ft ?? "—"}`,
+      item.link ? `${item.what} ([thread](${item.link}))` : item.what,
+      `**Só você consegue fazer:** ${item.proposal ?? itemTaskLine(item)}`,
+      `_Quando fizer, marque "Já fiz" no botão ou comente no PR: \`feito ${item.id}\`._`
+    ].join("\n");
+    const button = { text: `Fazer ${item.id} · ${pr.repo}#${pr.number}`.slice(0, 75), url: decideUrl(baseUrl, pr, [item.id]) };
+    const chunks = splitMessage(text);
+    return chunks.map((chunk, index) => ({ text: chunk, buttons: index === chunks.length - 1 ? [button] : [] }));
+  }
   const text = [
     `**${item.id}** · ${prLink(pr)} · ${pr.ft ?? "—"}`,
     item.link ? `${item.what} ([thread](${item.link}))` : item.what,
-    `**${item.manual ? "Só você consegue fazer" : "Recomendação"}:** ${item.proposal ?? "a confirmar"}`,
-    item.manual
-      ? `_Quando fizer, marque "Já fiz" no botão ou comente no PR: \`feito ${item.id}\`._`
-      : `_Ou comente no PR: \`aceito ${item.id}\`, \`recuso ${item.id}\` ou \`${item.id}: <o que fazer>\`._`
+    `**Recomendação:** ${item.proposal ?? "a confirmar"}`,
+    `_Ou comente no PR: \`aceito ${item.id}\`, \`recuso ${item.id}\` ou \`${item.id}: <o que fazer>\`._`
   ].join("\n");
   const button = { text: `Decidir ${item.id} · ${pr.repo}#${pr.number}`.slice(0, 75), url: decideUrl(baseUrl, pr, [item.id]) };
   const chunks = splitMessage(text);
   return chunks.map((chunk, index) => ({ text: chunk, buttons: index === chunks.length - 1 ? [button] : [] }));
 }
 
+function pushPrButtons(
+  buttons: CareDmButton[],
+  baseUrl: string,
+  pr: Pick<CarePr, "repo" | "number">,
+  decisions: readonly CareDecisionItem[],
+  manuals: readonly CareDecisionItem[]
+): void {
+  if (decisions.length > 0) {
+    buttons.push({
+      text: `Decidir ${pr.repo}#${pr.number} (${decisions.length})`.slice(0, 75),
+      url: decideUrl(baseUrl, pr, decisions.map((item) => item.id))
+    });
+  }
+  if (manuals.length > 0) {
+    buttons.push({
+      text: `Fazer ${pr.repo}#${pr.number} (${manuals.length})`.slice(0, 75),
+      url: decideUrl(baseUrl, pr, manuals.map((item) => item.id))
+    });
+  }
+}
+
 /**
- * The owner DM of a round: a table with every open PR, one thread reply per decision to show,
- * and a "Decidir" button per PR with open decisions. Nothing changed → one line.
+ * The owner DM of a round: a table with every open PR, one thread reply per item to show,
+ * and Decidir/Fazer buttons by kind. Nothing changed → one line plus open actions/waits.
  */
 export function buildCareDm(input: CareDmInput): CareDm {
   const { prs, before, after, results, baseUrl, now } = input;
@@ -117,8 +166,12 @@ export function buildCareDm(input: CareDmInput): CareDm {
   const rows: Row[] = [];
   const thread: CareDmMessage[] = [];
   const buttons: CareDmButton[] = [];
+  const openManualLines: string[] = [];
+  const openWaitLines: string[] = [];
   let changed = false;
   let threadDecisions = 0;
+  let threadActions = 0;
+  let threadWaits = 0;
 
   for (const pr of prs) {
     const result = results.get(pr.key);
@@ -128,10 +181,17 @@ export function buildCareDm(input: CareDmInput): CareDm {
       rows.push({ rank, line: `| ${situation} | ${prLink(pr)} | ${team} | ${ft} | ${cell(detail)} |` });
 
     const previousIds = new Set((before.prs[pr.key]?.decisions?.items ?? []).map((item) => item.id));
-    const decisions = after.prs[pr.key]?.decisions;
-    const items = decisions?.items ?? [];
-    const fresh = items.filter((item) => !previousIds.has(item.id));
-    const waiting = items.filter((item) => previousIds.has(item.id));
+    const decisionsState = after.prs[pr.key]?.decisions;
+    const items = decisionsState?.items ?? [];
+    const decisionItems = items.filter((item) => careItemKind(item) === "decision");
+    const manualItems = items.filter((item) => careItemKind(item) === "manual");
+    const waitItems = items.filter((item) => careItemKind(item) === "wait");
+    const freshDecisions = decisionItems.filter((item) => !previousIds.has(item.id));
+    const freshManuals = manualItems.filter((item) => !previousIds.has(item.id));
+    const freshWaits = waitItems.filter((item) => !previousIds.has(item.id));
+    const waitingDecisions = decisionItems.filter((item) => previousIds.has(item.id));
+    const waitingManuals = manualItems.filter((item) => previousIds.has(item.id));
+    const waitingWaits = waitItems.filter((item) => previousIds.has(item.id));
     const reminder = pr.pending.includes("remind_decision");
     const stillReady = pr.ready && items.length === 0 && !fixed(result);
 
@@ -141,8 +201,15 @@ export function buildCareDm(input: CareDmInput): CareDm {
     }
 
     const ownerNotes: string[] = [];
-    if (fresh.length > 0) {
-      ownerNotes.push(`${fresh.length} decisão(ões) nova(s); ver thread`);
+    if (freshDecisions.length > 0) {
+      ownerNotes.push(
+        `${freshDecisions.length} decisão(ões) nova(s); ver thread`
+      );
+    }
+    if (freshManuals.length > 0) {
+      ownerNotes.push(
+        `${freshManuals.length} ação(ões) pra você: ${freshManuals.map(itemTaskLine).join("; ")}`
+      );
     }
     if (pr.pending.includes("no_ft")) {
       ownerNotes.push("sem FT no título, na branch ou no corpo");
@@ -157,10 +224,18 @@ export function buildCareDm(input: CareDmInput): CareDm {
       row(1, "🙋 Precisa de você", ownerNotes.join("; "));
       changed = true;
     }
-    if (waiting.length > 0) {
-      const since = decisions?.since ? careShortDay(new Date(decisions.since)) : "?";
+    if (waitingDecisions.length > 0) {
+      const since = decisionsState?.since ? careShortDay(new Date(decisionsState.since)) : "?";
       row(2, "⏳ Esperando sua decisão", `desde ${since}${reminder ? "; ver thread" : ""} (responda no próprio PR)`);
       changed ||= reminder;
+    }
+    if (waitingManuals.length > 0) {
+      row(2, "🙋 Ação sua", waitingManuals.map(itemTaskLine).join("; "));
+      changed ||= reminder;
+    }
+    if (freshWaits.length > 0 || waitingWaits.length > 0) {
+      row(2, "👀 Esperando outra pessoa", [...freshWaits, ...waitingWaits].map(waitDetail).join("; "));
+      changed ||= freshWaits.length > 0;
     }
     if (fixed(result) && result) {
       const commits = result.commits.map((commit) => `[commit](${commit.url})`).join(" ");
@@ -179,19 +254,33 @@ export function buildCareDm(input: CareDmInput): CareDm {
       row(5, "👀 Esperando outra pessoa", waitingDetail(pr, result));
     }
 
-    for (const item of [...fresh, ...(reminder ? waiting : [])]) {
+    const threadItems = [
+      ...freshDecisions,
+      ...freshManuals,
+      ...freshWaits,
+      ...(reminder ? [...waitingDecisions, ...waitingManuals, ...waitingWaits] : [])
+    ];
+    for (const item of threadItems) {
       thread.push(...decisionReply(pr, item, baseUrl));
-      threadDecisions += 1;
+      const kind = careItemKind(item);
+      if (kind === "decision") {
+        threadDecisions += 1;
+      } else if (kind === "manual") {
+        threadActions += 1;
+      } else {
+        threadWaits += 1;
+      }
     }
     for (const command of pr.commands.filter((item) => !item.known)) {
       thread.push({ text: `Comando ${command.id} não reconhecido em ${prLink(pr)} ([comentário](${command.commentUrl})).`, buttons: [] });
       changed = true;
     }
-    if (items.length > 0) {
-      buttons.push({
-        text: `Decidir ${pr.repo}#${pr.number} (${items.length})`.slice(0, 75),
-        url: decideUrl(baseUrl, pr, items.map((item) => item.id))
-      });
+    pushPrButtons(buttons, baseUrl, pr, decisionItems, manualItems);
+    for (const item of manualItems) {
+      openManualLines.push(`- ${prLink(pr)}: ${itemTaskLine(item)}`);
+    }
+    for (const item of waitItems) {
+      openWaitLines.push(`- ${prLink(pr)}: ${waitDetail(item)}`);
     }
   }
 
@@ -219,7 +308,14 @@ export function buildCareDm(input: CareDmInput): CareDm {
 
   const title = `**Seus PRs** · ${careStamp(now)}`;
   if (!changed) {
-    return { main: { text: `${title} · _sem mudança desde a última rodada_`, buttons }, thread: [], changed };
+    const idleBlocks = [`${title} · _sem mudança desde a última rodada_`];
+    if (openManualLines.length > 0) {
+      idleBlocks.push(["**Ação sua**", ...openManualLines].join("\n"));
+    }
+    if (openWaitLines.length > 0) {
+      idleBlocks.push(["**Esperando**", ...openWaitLines].join("\n"));
+    }
+    return { main: { text: idleBlocks.join("\n\n"), buttons }, thread: [], changed };
   }
 
   const blocks: string[] = [title];
@@ -228,8 +324,18 @@ export function buildCareDm(input: CareDmInput): CareDm {
       ["| Situação | PR | Time | FT | Detalhe |", "|---|---|---|---|---|", ...rows.sort((a, b) => a.rank - b.rank).map((r) => r.line)].join("\n")
     );
   }
+  const threadBits: string[] = [];
   if (threadDecisions > 0) {
-    blocks.push(`🙋 **${threadDecisions} ${threadDecisions === 1 ? "decisão" : "decisões"} na thread** 👇`);
+    threadBits.push(`${threadDecisions} ${threadDecisions === 1 ? "decisão" : "decisões"}`);
+  }
+  if (threadActions > 0) {
+    threadBits.push(`${threadActions} ${threadActions === 1 ? "ação" : "ações"}`);
+  }
+  if (threadWaits > 0) {
+    threadBits.push(`${threadWaits} ${threadWaits === 1 ? "espera" : "esperas"}`);
+  }
+  if (threadBits.length > 0) {
+    blocks.push(`🙋 **${threadBits.join(", ")} na thread** 👇`);
   }
   if (laneLines.length > 0) {
     blocks.push(["**Jira**", ...laneLines].join("\n"));

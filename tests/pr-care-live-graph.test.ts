@@ -5,7 +5,9 @@ import {
   CARE_ORCHESTRATOR_PHASES,
   buildCareAgentGraph,
   careAgentAwaitingApproval,
+  careAgentHasPendingAction,
   careAgentHasPendingDecision,
+  careAgentHasPendingWait,
   careAgentNodeId,
   careRecentlyMergedForDash,
   emptyCareLiveGraph,
@@ -79,21 +81,27 @@ describe("care live graph agent nodes", () => {
     expect(graph.agents.find((node) => node.prKey === b.key)).toMatchObject({ status: "failed", error: "timeout" });
   });
 
-  it("publishes decisionIds from open CarePr decisions", () => {
-    const withDecisions = asCarePr({
+  it("publishes decision and action ids by kind", () => {
+    const mixed = asCarePr({
       repo: "jusfy-lawsuit-front",
       number: 256,
       pending: ["decision"],
       decisions: [
         { id: "D1", what: "Muda contrato" },
-        { id: "D2", what: "Ajusta host", manual: true }
+        { id: "D2", what: "Ajusta host", manual: true },
+        { id: "D3", what: "Falta o Leo", wait: true }
       ]
     });
     const without = asCarePr({ repo: "other", number: 1, pending: ["ci"], decisions: [] });
-    const graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [[withDecisions], [without]]);
+    const graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [[mixed], [without]]);
+    const node = graph.agents.find((agent) => agent.prKey === mixed.key);
 
-    expect(graph.agents.find((node) => node.prKey === withDecisions.key)?.decisionIds).toEqual(["D1", "D2"]);
-    expect(graph.agents.find((node) => node.prKey === without.key)?.decisionIds).toBeUndefined();
+    expect(node?.decisionIds).toEqual(["D1"]);
+    expect(node?.actionIds).toEqual(["D2"]);
+    expect(node?.hasWait).toBe(true);
+    expect(graph.agents.find((agent) => agent.prKey === without.key)?.decisionIds).toBeUndefined();
+    expect(graph.agents.find((agent) => agent.prKey === without.key)?.actionIds).toBeUndefined();
+    expect(graph.agents.find((agent) => agent.prKey === without.key)?.hasWait).toBeUndefined();
   });
 
   it("publishes reviewDecision on live agent nodes", () => {
@@ -124,6 +132,10 @@ describe("care agent situation helpers", () => {
     expect(careAgentHasPendingDecision({ decisionIds: ["D1"] })).toBe(true);
     expect(careAgentHasPendingDecision({ decisionIds: [] })).toBe(false);
     expect(careAgentHasPendingDecision({})).toBe(false);
+    expect(careAgentHasPendingAction({ actionIds: ["D2"] })).toBe(true);
+    expect(careAgentHasPendingAction({})).toBe(false);
+    expect(careAgentHasPendingWait({ hasWait: true })).toBe(true);
+    expect(careAgentHasPendingWait({})).toBe(false);
   });
 
   it("marks awaiting approval when review is open and blockers are clear", () => {
