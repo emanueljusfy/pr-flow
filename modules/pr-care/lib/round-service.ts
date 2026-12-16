@@ -25,6 +25,7 @@ import {
   buildCareAgentGraph,
   careRecentlyMergedForDash,
   emptyCareLiveGraph,
+  markCareConflictResolved,
   refreshCareAgentGraph,
   setCareAgentStatus,
   type CareLiveGraph,
@@ -307,8 +308,17 @@ export async function executeCareRound(
         for (const item of reopened) {
           notes.push(`não reabri em [${pr.key}](${pr.url}) um assunto que você já decidiu: ${(item.task ?? item.what).slice(0, 200)}`);
         }
-        graph = setCareAgentStatus(graph, pr.key, "succeeded", { summary: outcome.result.summary || undefined });
-        log(`${pr.key}: ${outcome.result.summary || "sem resumo"}`);
+        let pending: CarePr["pending"] | undefined;
+        if (result.conflict === "resolved") {
+          markCareConflictResolved(pr);
+          const current = graph.agents.find((agent) => agent.prKey === pr.key)?.pending ?? pr.pending;
+          pending = current.filter((item) => item !== "conflict");
+        }
+        graph = setCareAgentStatus(graph, pr.key, "succeeded", {
+          summary: result.summary || undefined,
+          pending
+        });
+        log(`${pr.key}: ${result.summary || "sem resumo"}`);
       } else {
         notes.push(`agente falhou em [${pr.key}](${pr.url}): ${outcome.error}; tento de novo na próxima rodada`);
         graph = setCareAgentStatus(graph, pr.key, "failed", { error: outcome.error });

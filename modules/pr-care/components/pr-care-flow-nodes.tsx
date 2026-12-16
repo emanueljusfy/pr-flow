@@ -475,10 +475,22 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
       ) : null}
 
       {data.summary ? (
-        <p className="mt-2 line-clamp-3 pl-1.5 text-[10px] leading-snug text-[var(--app-text)]">{data.summary}</p>
+        <p
+          className="mt-2 line-clamp-1 pl-1.5 text-[10px] leading-snug text-[var(--app-text-muted)]"
+          title={data.summary}
+          data-testid={`care-agent-summary-${data.prKey}`}
+        >
+          {data.summary}
+        </p>
       ) : null}
       {data.error ? (
-        <p className="mt-2 line-clamp-2 pl-1.5 text-[10px] leading-snug text-[#e25560]">{data.error}</p>
+        <p
+          className="mt-2 line-clamp-1 pl-1.5 text-[10px] leading-snug text-[#e25560]"
+          title={data.error}
+          data-testid={`care-agent-error-${data.prKey}`}
+        >
+          {data.error}
+        </p>
       ) : null}
 
       <Handle type="source" position={Position.Bottom} className={cn("!size-2 !border-0", meta.handle)} />

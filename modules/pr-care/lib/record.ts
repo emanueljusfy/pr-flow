@@ -123,7 +123,8 @@ export function applyCareRound(input: {
     if (pr.pending.includes("ci")) {
       seen.ciSeen = { sha: pr.sha, failures: pr.checks.failures };
     }
-    if (pr.pending.includes("conflict")) {
+    // Pending may already be cleared when the agent reported conflict resolved this round.
+    if (pr.pending.includes("conflict") || result.conflict === "resolved" || result.conflict === "aborted") {
       seen.conflictSha = pr.sha;
     }
     if (pr.pending.includes("changes_requested")) {
