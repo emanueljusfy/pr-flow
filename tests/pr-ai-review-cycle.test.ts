@@ -222,11 +222,29 @@ describe("AI review cycle", () => {
   });
 
   it("uses env defaults for filters and cwd left empty", async () => {
-    vi.stubEnv("PR_AI_REVIEW_AUTHORS", "felipegmotta");
-    vi.stubEnv("PR_AI_REVIEW_REPO_PATTERN", "justracker-*");
     vi.stubEnv("PR_AI_REVIEW_CWD", os.tmpdir());
     try {
       await withAiReviewTestDb(async () => {
+        const { insertMonitoredRepository } = await import(
+          "@/modules/prs/lib/monitored-repository-repository"
+        );
+        const { resetMonitoredRepositoriesSeedCache } = await import(
+          "@/modules/prs/lib/monitored-repositories-service"
+        );
+        const { resetRepositoryActionsMigrationCache } = await import(
+          "@/modules/prs/lib/repository-actions-migration"
+        );
+        resetMonitoredRepositoriesSeedCache();
+        resetRepositoryActionsMigrationCache();
+        await insertMonitoredRepository({
+          repository: "jusfy/justracker-thanos",
+          defaultBranch: "master",
+          sortOrder: 0,
+          monitorEnabled: true,
+          careEnabled: false,
+          reviewAuthors: ["felipegmotta"]
+        });
+
         const h = harness([
           queuePr(1, { authorLogin: "felipegmotta" }),
           queuePr(2, { authorLogin: "cavanus" }),

@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   composeMainCatalog,
-  composeSearchCatalog
+  composeSearchCatalog,
+  type ConfiguredRepositoryRow
 } from "@/modules/settings/lib/repository-catalog-compose";
 import type { GithubAccessibleRepository } from "@/modules/settings/lib/repository-discovery-types";
 
@@ -13,14 +14,28 @@ function repo(
   return { repository, defaultBranch, lastAuthoredCommitAt };
 }
 
+function configured(
+  repository: string,
+  overrides: Partial<ConfiguredRepositoryRow> = {}
+): ConfiguredRepositoryRow {
+  return {
+    repository,
+    defaultBranch: "main",
+    monitorEnabled: true,
+    careEnabled: false,
+    reviewAuthors: null,
+    ...overrides
+  };
+}
+
 describe("composeMainCatalog", () => {
   it("catalog without q is top 10 union monitored", () => {
     const accessible = Array.from({ length: 12 }, (_, index) =>
       repo(`acme/app-${index}`, `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00Z`)
     );
-    const monitored = [{ repository: "acme/legacy", defaultBranch: "master" }];
+    const rows = [configured("acme/legacy", { defaultBranch: "master" })];
 
-    const catalog = composeMainCatalog(accessible, monitored);
+    const catalog = composeMainCatalog(accessible, rows);
 
     expect(catalog).toHaveLength(11);
     expect(catalog.map((row) => row.repository).slice(0, 10)).toEqual([
@@ -35,7 +50,9 @@ describe("composeMainCatalog", () => {
       "acme/app-3",
       "acme/app-2"
     ]);
-    expect(catalog.some((row) => row.repository === "acme/legacy" && row.enabled)).toBe(true);
+    expect(
+      catalog.some((row) => row.repository === "acme/legacy" && row.monitorEnabled)
+    ).toBe(true);
     expect(catalog.some((row) => row.repository === "acme/app-0")).toBe(false);
     expect(catalog.some((row) => row.repository === "acme/app-1")).toBe(false);
   });
@@ -45,12 +62,10 @@ describe("composeMainCatalog", () => {
       repo("acme/a", "2026-02-01T00:00:00Z"),
       repo("acme/b", "2026-01-01T00:00:00Z")
     ];
-    const catalog = composeMainCatalog(accessible, [
-      { repository: "acme/a", defaultBranch: "main" }
-    ]);
+    const catalog = composeMainCatalog(accessible, [configured("acme/a")]);
 
-    expect(catalog.find((row) => row.repository === "acme/a")?.enabled).toBe(true);
-    expect(catalog.find((row) => row.repository === "acme/b")?.enabled).toBe(false);
+    expect(catalog.find((row) => row.repository === "acme/a")?.monitorEnabled).toBe(true);
+    expect(catalog.find((row) => row.repository === "acme/b")?.monitorEnabled).toBe(false);
   });
 
   it("empty catalog when no accessible and no monitored", () => {
@@ -62,9 +77,7 @@ describe("composeMainCatalog", () => {
       repo(`acme/app-${index}`, `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00Z`)
     );
 
-    const withMonitored = composeMainCatalog(accessible, [
-      { repository: "acme/app-0", defaultBranch: "main" }
-    ]);
+    const withMonitored = composeMainCatalog(accessible, [configured("acme/app-0")]);
     expect(withMonitored.some((row) => row.repository === "acme/app-0")).toBe(true);
 
     const withoutMonitored = composeMainCatalog(accessible, []);
@@ -77,16 +90,25 @@ describe("composeSearchCatalog", () => {
     const accessible = Array.from({ length: 12 }, (_, index) =>
       repo(`acme/app-${index}`, `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00Z`)
     );
-    const results = composeSearchCatalog(
-      accessible,
-      [{ repository: "acme/app-0", defaultBranch: "main" }],
-      "APP-0"
-    );
+    const results = composeSearchCatalog(accessible, [configured("acme/app-0")], "APP-0");
 
     expect(results).toEqual([
       expect.objectContaining({
         repository: "acme/app-0",
-        enabled: true
+        monitorEnabled: true
+      })
+    ]);
+  });
+
+  it("search includes accessible org repo for import", () => {
+    const accessible = [repo("jusfy/jusfy-lawsuit", "2026-01-01T00:00:00Z")];
+    const results = composeSearchCatalog(accessible, [], "lawsuit");
+    expect(results).toEqual([
+      expect.objectContaining({
+        repository: "jusfy/jusfy-lawsuit",
+        monitorEnabled: false,
+        careEnabled: false,
+        reviewAuthors: null
       })
     ]);
   });

@@ -1,11 +1,8 @@
 import { saveGithubLogin } from "@/modules/app/lib/github-login-repository";
 import {
-  matchesAuthor,
-  matchesRepoPattern,
+  matchesRepositoryReviewFilter,
   type CandidateFilter
 } from "@/modules/pr-ai-review/lib/candidates";
-import { resolveAiReviewSettings } from "@/modules/pr-ai-review/lib/env-defaults";
-import { getAiReviewConfig } from "@/modules/pr-ai-review/lib/repository";
 import type { MonitoredPrRaw, ReviewerQueueApiResponse, ReviewerQueuePr } from "@/modules/prs/lib/domain";
 import {
   getMyReviewStatus,
@@ -15,6 +12,7 @@ import {
 import { collectOpenPrsFromRepos, GhCommandError, GhUnauthenticatedError } from "@/modules/prs/lib/gh-client";
 import {
   getMonitoredRepositorySlugsForSync,
+  listReviewRepositoryFilters,
   noMonitoredRepositoriesMessage
 } from "@/modules/prs/lib/monitored-repositories-service";
 
@@ -42,20 +40,12 @@ function isOwnPullRequest(pr: MonitoredPrRaw, githubLogin: string): boolean {
   return Boolean(pr.authorLogin && normalizeLogin(pr.authorLogin) === normalizeLogin(githubLogin));
 }
 
-function hasAuthorRepoFilter(filter: ReviewerQueueFilter): boolean {
-  return filter.authorLogins.length > 0 || filter.repoPattern.trim().length > 0;
-}
-
-function matchesAuthorAndRepo(pr: MonitoredPrRaw, filter: ReviewerQueueFilter): boolean {
-  return matchesAuthor(pr.authorLogin, filter.authorLogins) && matchesRepoPattern(pr.repository, filter.repoPattern);
-}
-
 export function buildReviewerQueue(
   raw: MonitoredPrRaw[],
   githubLogin: string,
   filter?: ReviewerQueueFilter
 ): ReviewerQueuePr[] {
-  const useAuthorRepo = filter !== undefined && hasAuthorRepoFilter(filter);
+  const useAuthorRepo = filter !== undefined && filter.repositories.length > 0;
 
   return raw
     .filter((pr) => {
@@ -63,7 +53,7 @@ export function buildReviewerQueue(
         return false;
       }
       if (useAuthorRepo && filter) {
-        return matchesAuthorAndRepo(pr, filter);
+        return matchesRepositoryReviewFilter(pr.repository, pr.authorLogin, filter);
       }
       return isReviewerPullRequest(pr, githubLogin);
     })
@@ -79,12 +69,8 @@ export function buildReviewerQueue(
 }
 
 export async function loadReviewerQueueFilter(): Promise<ReviewerQueueFilter> {
-  const config = await getAiReviewConfig();
-  const effective = resolveAiReviewSettings(config);
-  return {
-    authorLogins: effective.authorLogins,
-    repoPattern: effective.repoPattern
-  };
+  const repositories = await listReviewRepositoryFilters();
+  return { repositories };
 }
 
 export type GetReviewerQueueDataOptions = {

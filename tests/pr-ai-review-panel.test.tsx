@@ -51,31 +51,19 @@ describe("AiReviewPanel", () => {
     expect(await screen.findByRole("checkbox", { name: "Ligado" })).toBeInTheDocument();
     expect(screen.getByLabelText("Entre execuções")).toHaveTextContent("15 min");
     expect(screen.getByLabelText("Agente")).toHaveTextContent("Claude Code");
-    expect(screen.getByLabelText("Autores")).toHaveValue("cavanus");
-    expect(screen.getByLabelText("Repositórios")).toHaveValue("justracker-*");
     expect(screen.getByRole("button", { name: /Editar prompt/ })).toBeEnabled();
     expect(screen.getByRole("button", { name: /Rodar agora/ })).toBeEnabled();
     // Latest cycle c2: started at its first run, 2 PRs; single-PR runs do not count as a cycle.
     expect(screen.getByTestId("ai-review-last-run")).toHaveTextContent(/Última execução: 23 nov, \d{2}:00 · 2 PRs revisadas/);
   });
 
-  it("shows env defaults as placeholders when fields were not edited", async () => {
-    setup({
-      "GET /api/prs/ai-review/config": {
-        body: aiConfig({
-          authorLogins: [],
-          repoPattern: "",
-          cwd: null,
-          defaults: { authorLogins: ["cavanus", "felipegmotta"], repoPattern: "justracker-*", cwd: "/home/me/jusfy" }
-        })
-      }
-    });
+  it("hides authors repos and cwd fields", async () => {
+    setup();
     render(<AiReviewPanel runs={[]} onRunStarted={vi.fn()} />);
-    const authors = await screen.findByLabelText("Autores");
-    expect(authors).toHaveValue("");
-    expect(authors).toHaveAttribute("placeholder", "cavanus, felipegmotta");
-    expect(screen.getByLabelText("Repositórios")).toHaveAttribute("placeholder", "justracker-*");
-    expect(screen.getByLabelText("Diretório de trabalho")).toHaveAttribute("placeholder", "/home/me/jusfy");
+    expect(await screen.findByRole("checkbox", { name: "Ligado" })).toBeInTheDocument();
+    expect(screen.queryByLabelText("Autores")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Repositórios")).not.toBeInTheDocument();
+    expect(screen.queryByLabelText("Diretório de trabalho")).not.toBeInTheDocument();
   });
 
   it("shows no runs yet", async () => {
@@ -95,15 +83,6 @@ describe("AiReviewPanel", () => {
     fireEvent.click(toggle);
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("Revisor IA atualizado"));
     expect(stub.calls.find((call) => call.method === "PUT")?.body).toEqual({ enabled: true });
-
-    const authors = screen.getByLabelText("Autores");
-    fireEvent.change(authors, { target: { value: "cavanus, @felipegmotta" } });
-    fireEvent.blur(authors);
-    await waitFor(() =>
-      expect(stub.calls.filter((call) => call.method === "PUT").at(-1)?.body).toEqual({
-        authorLogins: ["cavanus", "@felipegmotta"]
-      })
-    );
   });
 
   it("shows template error", async () => {

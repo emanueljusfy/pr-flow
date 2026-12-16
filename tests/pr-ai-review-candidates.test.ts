@@ -18,37 +18,91 @@ function pr(overrides: Partial<ReviewerQueuePr> & { number: number }): ReviewerQ
 
 const urls = (prs: ReviewerQueuePr[]) => prs.map((item) => item.number);
 
-describe("selectAiReviewCandidates", () => {
-  it("filters by repo pattern and author", () => {
-    const queue = [
-      pr({ number: 1, repository: "jusfy/justracker-thanos" }),
-      pr({ number: 2, repository: "jusfy/jusfy-backend" }),
-      pr({ number: 3, repository: "jusfy/justracker-stats-ui", authorLogin: "Cavanus" }),
-      pr({ number: 4, authorLogin: "someone-else" }),
-      pr({ number: 5, myReviewStatus: "dismissed" })
-    ];
-    const filter = { authorLogins: ["cavanus"], repoPattern: "justracker-*" };
-    expect(urls(selectAiReviewCandidates(queue, filter, []))).toEqual([1, 3, 5]);
+const anyFilter = { repositories: [] as Array<{ repository: string; authorLogins: string[] }> };
 
-    // Empty pattern admits any repo (author filter still applies).
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: ["cavanus"], repoPattern: "" }, []))).toEqual([
-      1, 2, 3, 5
-    ]);
-    // Empty author list admits any author (repo filter still applies).
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "justracker-*" }, []))).toEqual([
-      1, 3, 4, 5
-    ]);
-    // Several globs separated by comma; author list with a leading @.
+describe("selectAiReviewCandidates", () => {
+  it("per-repo reviewAuthors filter", () => {
+    const queue = [
+      pr({ number: 1, repository: "jusfy/jusfy-lawsuit", authorLogin: "LeoCaldeiraJusfy" }),
+      pr({ number: 2, repository: "jusfy/jusfy-lawsuit", authorLogin: "other" }),
+      pr({ number: 3, repository: "jusfy/jusfy-lawsuit", authorLogin: "anyone" }),
+      pr({ number: 4, repository: "jusfy/jusfy-front", authorLogin: "leocaldeirajusfy" })
+    ];
+
     expect(
       urls(
-        selectAiReviewCandidates(queue, { authorLogins: ["@CAVANUS"], repoPattern: "jusfy-backend, justracker-stats-*" }, [])
+        selectAiReviewCandidates(
+          queue,
+          {
+            repositories: [{ repository: "jusfy/jusfy-lawsuit", authorLogins: ["leocaldeirajusfy"] }]
+          },
+          []
+        )
       )
-    ).toEqual([2, 3]);
+    ).toEqual([1]);
+
+    expect(
+      urls(
+        selectAiReviewCandidates(
+          queue,
+          { repositories: [{ repository: "jusfy/jusfy-lawsuit", authorLogins: [] }] },
+          []
+        )
+      )
+    ).toEqual([1, 2, 3]);
+
+    expect(
+      urls(
+        selectAiReviewCandidates(
+          queue,
+          {
+            repositories: [
+              { repository: "jusfy/jusfy-lawsuit", authorLogins: ["leocaldeirajusfy"] },
+              { repository: "jusfy/jusfy-front", authorLogins: null as unknown as string[] }
+            ].filter((entry) => Array.isArray(entry.authorLogins))
+          },
+          []
+        )
+      )
+    ).toEqual([1]);
+  });
+
+  it("empty reviewAuthors on repo admits any author", () => {
+    const queue = [
+      pr({ number: 1, repository: "jusfy/jusfy-lawsuit", authorLogin: "a" }),
+      pr({ number: 2, repository: "jusfy/jusfy-front", authorLogin: "b" })
+    ];
+    expect(
+      urls(
+        selectAiReviewCandidates(
+          queue,
+          { repositories: [{ repository: "jusfy/jusfy-lawsuit", authorLogins: [] }] },
+          []
+        )
+      )
+    ).toEqual([1]);
+  });
+
+  it("does not match via repo_pattern glob", () => {
+    const queue = [
+      pr({ number: 1, repository: "jusfy/justracker-thanos" }),
+      pr({ number: 2, repository: "jusfy/justracker-stats-ui" })
+    ];
+    // Only exact configured slug — a glob-like name is not special-cased.
+    expect(
+      urls(
+        selectAiReviewCandidates(
+          queue,
+          { repositories: [{ repository: "jusfy/justracker-thanos", authorLogins: [] }] },
+          []
+        )
+      )
+    ).toEqual([1]);
   });
 
   it("skips drafts", () => {
     const queue = [pr({ number: 1, isDraft: true }), pr({ number: 2 })];
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, []))).toEqual([2]);
+    expect(urls(selectAiReviewCandidates(queue, anyFilter, []))).toEqual([2]);
   });
 
   it("skips head sha already attempted", () => {
@@ -59,12 +113,10 @@ describe("selectAiReviewCandidates", () => {
     ];
     const attempted = [
       { prUrl: queue[0].url, headSha: "abc" },
-      // PR 2 was attempted on its previous head; the new head is reviewed again.
       { prUrl: queue[1].url, headSha: "abc" },
-      // PR 3 finished on "abc" without a verdict — same head still skips.
       { prUrl: queue[2].url, headSha: "abc" }
     ];
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([2]);
+    expect(urls(selectAiReviewCandidates(queue, anyFilter, attempted))).toEqual([2]);
   });
 
   it("keeps empty headSha as candidate", () => {
@@ -73,32 +125,23 @@ describe("selectAiReviewCandidates", () => {
       { prUrl: queue[0].url, headSha: "" },
       { prUrl: queue[1].url, headSha: "abc" }
     ];
-    // Empty SHA cannot fingerprint — still a candidate even if a finished row exists.
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([1]);
+    expect(urls(selectAiReviewCandidates(queue, anyFilter, attempted))).toEqual([1]);
   });
 
   it("skips reviewed status when current head was already attempted", () => {
     const queue = [
       pr({ number: 1, myReviewStatus: "reviewed", headSha: "abc" }),
-      pr({ number: 2, myReviewStatus: "pending", headSha: "def" })
+      pr({ number: 2, myReviewStatus: "reviewed", headSha: "def" })
     ];
     const attempted = [{ prUrl: queue[0].url, headSha: "abc" }];
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([2]);
+    expect(urls(selectAiReviewCandidates(queue, anyFilter, attempted))).toEqual([2]);
   });
 
-  it("re-queues reviewed when head moved past the last AI attempt", () => {
+  it("skips reviewed without headSha", () => {
     const queue = [
-      pr({ number: 1, myReviewStatus: "reviewed", headSha: "new-sha" }),
-      pr({ number: 2, myReviewStatus: "reviewed", headSha: "same" }),
-      pr({ number: 3, myReviewStatus: "reviewed", headSha: "" })
+      pr({ number: 1, myReviewStatus: "reviewed", headSha: "" }),
+      pr({ number: 2, myReviewStatus: "pending", headSha: "" })
     ];
-    const attempted = [
-      { prUrl: queue[0].url, headSha: "old-sha" },
-      { prUrl: queue[1].url, headSha: "same" }
-    ];
-    // PR 1: approval still "reviewed" but head advanced → revalidate.
-    // PR 2: same head already attempted → skip.
-    // PR 3: reviewed without head fingerprint → skip (would loop every cycle).
-    expect(urls(selectAiReviewCandidates(queue, { authorLogins: [], repoPattern: "" }, attempted))).toEqual([1]);
+    expect(urls(selectAiReviewCandidates(queue, anyFilter, []))).toEqual([2]);
   });
 });

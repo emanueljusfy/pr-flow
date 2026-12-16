@@ -15,7 +15,6 @@ import {
   DialogHeader,
   DialogTitle
 } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Surface } from "@/components/ui/surface";
 import { Textarea } from "@/components/ui/textarea";
@@ -41,16 +40,10 @@ import { DEFAULT_AI_REVIEW_PROMPT_TEMPLATE } from "@/modules/pr-ai-review/lib/pr
 
 const copy = ptBR.aiReview;
 
-/** Edited values in full text color; env defaults show as the muted placeholder. */
-const FIELD_INPUT_CLASS = "mt-1 text-[var(--app-text)] placeholder:text-[var(--app-text-muted)]";
-
 type ConfigPatch = Partial<{
   enabled: boolean;
   intervalMinutes: number;
   agentId: string;
-  cwd: string | null;
-  authorLogins: string[];
-  repoPattern: string;
   promptTemplate: string | null;
 }>;
 
@@ -60,13 +53,6 @@ function formatWhen(iso: string): string {
   } catch {
     return iso;
   }
-}
-
-function parseLogins(text: string): string[] {
-  return text
-    .split(/[\s,]+/)
-    .map((login) => login.trim())
-    .filter(Boolean);
 }
 
 type AiReviewPanelProps = {
@@ -79,9 +65,6 @@ export function AiReviewPanel({ runs, onRunStarted, onRunStartFailed }: AiReview
   const [config, setConfig] = useState<PrAiReviewConfigDto | null>(null);
   const [agents, setAgents] = useState<AiReviewAgentInfo[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
-  const [authorsText, setAuthorsText] = useState("");
-  const [repoPattern, setRepoPattern] = useState("");
-  const [cwd, setCwd] = useState("");
   const [promptOpen, setPromptOpen] = useState(false);
   const [promptDraft, setPromptDraft] = useState("");
   const [promptError, setPromptError] = useState<string | null>(null);
@@ -90,9 +73,6 @@ export function AiReviewPanel({ runs, onRunStarted, onRunStartFailed }: AiReview
 
   const applyConfig = useCallback((next: PrAiReviewConfigDto) => {
     setConfig(next);
-    setAuthorsText(next.authorLogins.join(", "));
-    setRepoPattern(next.repoPattern);
-    setCwd(next.cwd ?? "");
   }, []);
 
   const refreshConfig = useCallback(async (): Promise<boolean> => {
@@ -350,50 +330,6 @@ export function AiReviewPanel({ runs, onRunStarted, onRunStartFailed }: AiReview
               </SelectContent>
             </Select>
           </div>
-          <label className="block text-xs text-[var(--app-text-muted)]">
-            {copy.authorsLabel}
-            <Input
-              className={FIELD_INPUT_CLASS}
-              value={authorsText}
-              placeholder={config.defaults.authorLogins.join(", ") || copy.authorsPlaceholder}
-              onChange={(event) => setAuthorsText(event.target.value)}
-              onBlur={() => {
-                const next = parseLogins(authorsText);
-                if (next.join(",") !== config.authorLogins.join(",")) {
-                  void save({ authorLogins: next });
-                }
-              }}
-            />
-          </label>
-          <label className="block text-xs text-[var(--app-text-muted)]">
-            {copy.repoPatternLabel}
-            <Input
-              className={FIELD_INPUT_CLASS}
-              value={repoPattern}
-              placeholder={config.defaults.repoPattern || copy.repoPatternPlaceholder}
-              onChange={(event) => setRepoPattern(event.target.value)}
-              onBlur={() => {
-                if (repoPattern.trim() !== config.repoPattern) {
-                  void save({ repoPattern: repoPattern.trim() });
-                }
-              }}
-            />
-          </label>
-          <label className="block text-xs text-[var(--app-text-muted)]">
-            {copy.cwdLabel}
-            <Input
-              className={FIELD_INPUT_CLASS}
-              value={cwd}
-              placeholder={config.defaults.cwd ?? copy.cwdPlaceholder}
-              onChange={(event) => setCwd(event.target.value)}
-              onBlur={() => {
-                const next = cwd.trim() || null;
-                if (next !== config.cwd) {
-                  void save({ cwd: next });
-                }
-              }}
-            />
-          </label>
         </div>
       ) : null}
 

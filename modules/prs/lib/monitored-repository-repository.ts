@@ -1,6 +1,11 @@
 import { asc, eq } from "drizzle-orm";
 import { getDb } from "@/modules/db/lib/db";
 import {
+  parseReviewAuthorsJson,
+  serializeReviewAuthors,
+  type RepositoryActions
+} from "@/modules/prs/lib/repository-actions";
+import {
   monitoredRepositories,
   type MonitoredRepositoryInsert,
   type MonitoredRepositoryRow
@@ -11,6 +16,9 @@ export type MonitoredRepositoryRecord = {
   repository: string;
   defaultBranch: string;
   sortOrder: number;
+  monitorEnabled: boolean;
+  careEnabled: boolean;
+  reviewAuthors: string[] | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -21,6 +29,9 @@ function toRecord(row: MonitoredRepositoryRow): MonitoredRepositoryRecord {
     repository: row.repository,
     defaultBranch: row.defaultBranch,
     sortOrder: row.sortOrder,
+    monitorEnabled: Boolean(row.monitorEnabled),
+    careEnabled: Boolean(row.careEnabled),
+    reviewAuthors: parseReviewAuthorsJson(row.reviewAuthors),
     createdAt: row.createdAt,
     updatedAt: row.updatedAt
   };
@@ -75,8 +86,14 @@ export async function getMonitoredRepositoryById(
   return row ? toRecord(row) : null;
 }
 
+export type InsertMonitoredRepositoryInput = Pick<
+  MonitoredRepositoryInsert,
+  "repository" | "defaultBranch" | "sortOrder"
+> &
+  Partial<RepositoryActions>;
+
 export async function insertMonitoredRepository(
-  input: Pick<MonitoredRepositoryInsert, "repository" | "defaultBranch" | "sortOrder">
+  input: InsertMonitoredRepositoryInput
 ): Promise<MonitoredRepositoryRecord> {
   const db = getDb();
   const now = new Date();
@@ -86,6 +103,9 @@ export async function insertMonitoredRepository(
       repository: input.repository,
       defaultBranch: input.defaultBranch,
       sortOrder: input.sortOrder ?? 0,
+      monitorEnabled: input.monitorEnabled ?? false,
+      careEnabled: input.careEnabled ?? false,
+      reviewAuthors: serializeReviewAuthors(input.reviewAuthors ?? null),
       createdAt: now,
       updatedAt: now
     })
@@ -96,16 +116,39 @@ export async function insertMonitoredRepository(
 
 export async function updateMonitoredRepository(
   id: string,
-  input: Partial<Pick<MonitoredRepositoryInsert, "repository" | "defaultBranch" | "sortOrder">>
+  input: Partial<
+    Pick<MonitoredRepositoryInsert, "repository" | "defaultBranch" | "sortOrder"> & {
+      monitorEnabled: boolean;
+      careEnabled: boolean;
+      reviewAuthors: string[] | null;
+    }
+  >
 ): Promise<MonitoredRepositoryRecord | null> {
   const db = getDb();
   const now = new Date();
+  const patch: Record<string, unknown> = { updatedAt: now };
+  if (input.repository !== undefined) {
+    patch.repository = input.repository;
+  }
+  if (input.defaultBranch !== undefined) {
+    patch.defaultBranch = input.defaultBranch;
+  }
+  if (input.sortOrder !== undefined) {
+    patch.sortOrder = input.sortOrder;
+  }
+  if (input.monitorEnabled !== undefined) {
+    patch.monitorEnabled = input.monitorEnabled;
+  }
+  if (input.careEnabled !== undefined) {
+    patch.careEnabled = input.careEnabled;
+  }
+  if (input.reviewAuthors !== undefined) {
+    patch.reviewAuthors = serializeReviewAuthors(input.reviewAuthors);
+  }
+
   const rows = await db
     .update(monitoredRepositories)
-    .set({
-      ...input,
-      updatedAt: now
-    })
+    .set(patch)
     .where(eq(monitoredRepositories.id, id))
     .returning();
 
@@ -134,7 +177,7 @@ export async function deleteMonitoredRepositoryBySlug(repository: string): Promi
 }
 
 export async function insertMonitoredRepositoriesBatch(
-  items: Array<Pick<MonitoredRepositoryInsert, "repository" | "defaultBranch" | "sortOrder">>
+  items: Array<InsertMonitoredRepositoryInput>
 ): Promise<void> {
   if (items.length === 0) {
     return;
@@ -148,6 +191,9 @@ export async function insertMonitoredRepositoriesBatch(
       repository: item.repository,
       defaultBranch: item.defaultBranch,
       sortOrder: item.sortOrder ?? index,
+      monitorEnabled: item.monitorEnabled ?? true,
+      careEnabled: item.careEnabled ?? false,
+      reviewAuthors: serializeReviewAuthors(item.reviewAuthors ?? null),
       createdAt: now,
       updatedAt: now
     }))

@@ -77,4 +77,69 @@ describe("repository monitoring toggle consumers", () => {
       await expect(getMonitoredRepositorySlugsForSync()).resolves.not.toContain("acme/watched");
     });
   });
+
+  it("sync slugs union monitor care and review", async () => {
+    await withArtifactTestDb(async () => {
+      const { resetMonitoredRepositoriesSeedCache } = await import(
+        "@/modules/prs/lib/monitored-repositories-service"
+      );
+      resetMonitoredRepositoriesSeedCache();
+      delete process.env.MONITORED_REPOSITORIES;
+
+      const { setRepositoryActions } = await import(
+        "@/modules/settings/lib/repository-discovery-service"
+      );
+
+      await setRepositoryActions({ repository: "acme/watched", monitorEnabled: true });
+      await setRepositoryActions({ repository: "acme/care-only", careEnabled: true });
+      await setRepositoryActions({
+        repository: "acme/review-only",
+        reviewAuthors: ["cavanus"]
+      });
+
+      // Force catalog resolve for care/review-only by mocking — resolve may 404 without gh.
+      // Insert via repository layer when resolve fails for fake slugs.
+      const { insertMonitoredRepository, listMonitoredRepositories } = await import(
+        "@/modules/prs/lib/monitored-repository-repository"
+      );
+      const existing = await listMonitoredRepositories();
+      if (!existing.some((row) => row.repository === "acme/care-only")) {
+        await insertMonitoredRepository({
+          repository: "acme/care-only",
+          defaultBranch: "main",
+          sortOrder: 1,
+          monitorEnabled: false,
+          careEnabled: true,
+          reviewAuthors: null
+        });
+      }
+      if (!existing.some((row) => row.repository === "acme/review-only")) {
+        await insertMonitoredRepository({
+          repository: "acme/review-only",
+          defaultBranch: "main",
+          sortOrder: 2,
+          monitorEnabled: false,
+          careEnabled: false,
+          reviewAuthors: ["cavanus"]
+        });
+      }
+
+      const { getMonitoredRepositorySlugsForSync } = await import(
+        "@/modules/prs/lib/monitored-repositories-service"
+      );
+      const slugs = await getMonitoredRepositorySlugsForSync();
+      expect(slugs).toEqual(
+        expect.arrayContaining(["acme/watched", "acme/care-only", "acme/review-only"])
+      );
+
+      await setRepositoryActions({
+        repository: "acme/watched",
+        monitorEnabled: false,
+        careEnabled: false,
+        reviewAuthors: null
+      });
+      const after = await getMonitoredRepositorySlugsForSync();
+      expect(after).not.toContain("acme/watched");
+    });
+  });
 });

@@ -5,7 +5,7 @@ import type { CareResult } from "@/modules/pr-care/lib/domain";
 import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import type { CareLiveGraph, CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
-import { resetCareLiveHubForTests } from "@/modules/pr-care/lib/live-hub";
+import { getCareLiveSnapshot, resetCareLiveHubForTests } from "@/modules/pr-care/lib/live-hub";
 import {
   getCareConfig,
   insertCareRound,
@@ -131,6 +131,11 @@ describe("PR care round", () => {
       expect(rounds[0]).toMatchObject({ trigger: "manual", status: "succeeded" });
       expect(rounds[0].log).toContain("agente em jusfy-lawsuit-front#256");
       expect((await getCareConfig()).legacyImported).toBe(true);
+
+      const live = await getCareLiveSnapshot();
+      const liveAgent = live.graph?.agents.find((agent) => agent.prKey === conflicted.key);
+      expect(liveAgent).toMatchObject({ status: "succeeded", summary: "conflito resolvido" });
+      expect(liveAgent?.pending).not.toContain("conflict");
 
       const lookup = await readPrDecisionLookup(conflicted.repo, 256);
       expect(lookup).toMatchObject({ status: "ok", items: [{ id: "D1", o_que: "Muda contrato", proposta: "Sugiro (a)" }] });
@@ -400,7 +405,7 @@ describe("PR care GitHub and Jira calls", () => {
       });
     };
 
-    const [pr] = await collectCarePrs(AUTHOR, run);
+    const [pr] = await collectCarePrs(AUTHOR, run, ["jusfy/lilsuit"]);
 
     expect(calls[0].slice(0, 8)).toEqual(["search", "prs", "--owner", "jusfy", "--author", AUTHOR, "--state", "open"]);
     expect(pr).toMatchObject({

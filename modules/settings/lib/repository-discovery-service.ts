@@ -1,3 +1,4 @@
+import { getAiReviewConfig, updateAiReviewConfig } from "@/modules/pr-ai-review/lib/repository";
 import {
   GhCommandError,
   GhUnauthenticatedError
@@ -6,9 +7,11 @@ import {
   deleteMonitoredRepositoryBySlug,
   getMonitoredRepositoryBySlug,
   insertMonitoredRepository,
-  listMonitoredRepositories
+  listMonitoredRepositories,
+  updateMonitoredRepository
 } from "@/modules/prs/lib/monitored-repository-repository";
 import { ensureMonitoredRepositoriesReady } from "@/modules/prs/lib/monitored-repositories-service";
+import { hasAnyRepositoryAction } from "@/modules/prs/lib/repository-actions";
 import {
   composeMainCatalog,
   composeSearchCatalog
@@ -20,11 +23,11 @@ import type {
 } from "@/modules/settings/lib/repository-discovery-types";
 
 export type RepositoryCatalogResult =
-  | { status: "ok"; repositories: RepositoryCatalogItem[] }
+  | { status: "ok"; repositories: RepositoryCatalogItem[]; cwd: string | null }
   | { status: "unavailable"; message: string };
 
-export type RepositoryMonitoringToggleResult =
-  | { status: "ok"; repository: RepositoryCatalogItem }
+export type RepositoryActionsUpdateResult =
+  | { status: "ok"; repository?: RepositoryCatalogItem; cwd?: string | null }
   | { status: "invalid"; message: string }
   | { status: "not_found"; message: string }
   | { status: "unavailable"; message: string };
@@ -39,6 +42,53 @@ function unavailableMessage(error: unknown): string {
   return DEFAULT_UNAVAILABLE;
 }
 
+function toConfiguredRows(
+  rows: Awaited<ReturnType<typeof listMonitoredRepositories>>
+) {
+  return rows.map((row) => ({
+    repository: row.repository,
+    defaultBranch: row.defaultBranch,
+    monitorEnabled: row.monitorEnabled,
+    careEnabled: row.careEnabled,
+    reviewAuthors: row.reviewAuthors
+  }));
+}
+
+async function lastAuthoredFor(
+  catalog: RepositoryCatalogPort,
+  slug: string
+): Promise<string | null> {
+  try {
+    const accessible = await catalog.listAccessibleRepositories();
+    return (
+      accessible.find((row) => row.repository.toLowerCase() === slug.toLowerCase())
+        ?.lastAuthoredCommitAt ?? null
+    );
+  } catch {
+    return null;
+  }
+}
+
+function toCatalogItem(
+  row: {
+    repository: string;
+    defaultBranch: string;
+    monitorEnabled: boolean;
+    careEnabled: boolean;
+    reviewAuthors: string[] | null;
+  },
+  lastAuthoredCommitAt: string | null
+): RepositoryCatalogItem {
+  return {
+    repository: row.repository,
+    defaultBranch: row.defaultBranch,
+    monitorEnabled: row.monitorEnabled,
+    careEnabled: row.careEnabled,
+    reviewAuthors: row.reviewAuthors,
+    lastAuthoredCommitAt
+  };
+}
+
 export async function getRepositoryCatalog(options?: {
   q?: string;
   catalog?: RepositoryCatalogPort;
@@ -47,25 +97,24 @@ export async function getRepositoryCatalog(options?: {
 
   try {
     await ensureMonitoredRepositoriesReady();
-    const [accessible, monitored] = await Promise.all([
+    const [accessible, configured, aiConfig] = await Promise.all([
       catalog.listAccessibleRepositories(),
-      listMonitoredRepositories()
+      listMonitoredRepositories(),
+      getAiReviewConfig()
     ]);
 
-    const monitoredRows = monitored.map((row) => ({
-      repository: row.repository,
-      defaultBranch: row.defaultBranch
-    }));
+    const configuredRows = toConfiguredRows(configured);
+    const cwd = aiConfig.cwd;
 
     const query = options?.q?.trim() ?? "";
     if (!query) {
       return {
         status: "ok",
-        repositories: composeMainCatalog(accessible, monitoredRows)
+        repositories: composeMainCatalog(accessible, configuredRows),
+        cwd
       };
     }
 
-    // Private org repos are often missing from viewer.repositories; search fills that gap.
     const searched = await catalog.searchRepositories(query);
     const bySlug = new Map(
       accessible.map((row) => [row.repository.toLowerCase(), row] as const)
@@ -84,76 +133,91 @@ export async function getRepositoryCatalog(options?: {
 
     return {
       status: "ok",
-      repositories: composeSearchCatalog([...bySlug.values()], monitoredRows, query)
+      repositories: composeSearchCatalog([...bySlug.values()], configuredRows, query),
+      cwd
     };
   } catch (error) {
     return { status: "unavailable", message: unavailableMessage(error) };
   }
 }
 
-export async function setRepositoryMonitoringEnabled(options: {
-  repository: string;
-  enabled: boolean;
+export type RepositoryActionsPatch = {
+  repository?: string;
+  monitorEnabled?: boolean;
+  careEnabled?: boolean;
+  reviewAuthors?: string[] | null;
+  cwd?: string | null;
   catalog?: RepositoryCatalogPort;
-}): Promise<RepositoryMonitoringToggleResult> {
+};
+
+export async function setRepositoryActions(
+  options: RepositoryActionsPatch
+): Promise<RepositoryActionsUpdateResult> {
   const catalog = options.catalog ?? createGithubRepositoryCatalog();
-  const slug = options.repository.trim();
+  const hasCwd = options.cwd !== undefined;
+  const hasRepoPatch =
+    options.repository !== undefined &&
+    (options.monitorEnabled !== undefined ||
+      options.careEnabled !== undefined ||
+      options.reviewAuthors !== undefined);
+
+  if (!hasCwd && !hasRepoPatch) {
+    return { status: "invalid", message: "Informe uma ação de repositório ou o diretório de trabalho." };
+  }
 
   try {
     await ensureMonitoredRepositoriesReady();
 
-    if (!options.enabled) {
-      const existing = await getMonitoredRepositoryBySlug(slug);
+    let cwdOut: string | null | undefined;
+    if (hasCwd) {
+      const updated = await updateAiReviewConfig({ cwd: options.cwd ?? null });
+      cwdOut = updated.cwd;
+    }
+
+    if (!hasRepoPatch) {
+      return { status: "ok", cwd: cwdOut };
+    }
+
+    const slug = options.repository!.trim();
+    const existing = await getMonitoredRepositoryBySlug(slug);
+
+    const nextMonitor = options.monitorEnabled ?? existing?.monitorEnabled ?? false;
+    const nextCare = options.careEnabled ?? existing?.careEnabled ?? false;
+    const nextAuthors =
+      options.reviewAuthors !== undefined ? options.reviewAuthors : (existing?.reviewAuthors ?? null);
+
+    const nextActions = {
+      monitorEnabled: nextMonitor,
+      careEnabled: nextCare,
+      reviewAuthors: nextAuthors
+    };
+
+    if (!hasAnyRepositoryAction(nextActions)) {
       if (existing) {
         await deleteMonitoredRepositoryBySlug(existing.repository);
       }
-
-      let defaultBranch = existing?.defaultBranch ?? "master";
-      let lastAuthoredCommitAt: string | null = null;
-      try {
-        const accessible = await catalog.listAccessibleRepositories();
-        const match = accessible.find(
-          (row) => row.repository.toLowerCase() === slug.toLowerCase()
-        );
-        if (match) {
-          defaultBranch = match.defaultBranch;
-          lastAuthoredCommitAt = match.lastAuthoredCommitAt;
-        }
-      } catch {
-        // Keep last known branch when GitHub is down on disable.
-      }
-
+      const lastAuthoredCommitAt = await lastAuthoredFor(catalog, slug);
       return {
         status: "ok",
-        repository: {
-          repository: existing?.repository ?? slug,
-          defaultBranch,
-          enabled: false,
+        repository: toCatalogItem(
+          {
+            repository: existing?.repository ?? slug,
+            defaultBranch: existing?.defaultBranch ?? "master",
+            ...nextActions
+          },
           lastAuthoredCommitAt
-        }
+        ),
+        cwd: cwdOut
       };
     }
 
-    const existing = await getMonitoredRepositoryBySlug(slug);
     if (existing) {
-      let lastAuthoredCommitAt: string | null = null;
-      try {
-        const accessible = await catalog.listAccessibleRepositories();
-        lastAuthoredCommitAt =
-          accessible.find((row) => row.repository.toLowerCase() === slug.toLowerCase())
-            ?.lastAuthoredCommitAt ?? null;
-      } catch {
-        // ignore
-      }
-
+      const updated = await updateMonitoredRepository(existing.id, nextActions);
+      const lastAuthoredCommitAt = await lastAuthoredFor(catalog, slug);
       return {
         status: "ok",
-        repository: {
-          repository: existing.repository,
-          defaultBranch: existing.defaultBranch,
-          enabled: true,
-          lastAuthoredCommitAt
-        }
+        repository: toCatalogItem(updated!, lastAuthoredCommitAt),
+        cwd: cwdOut
       };
     }
 
@@ -166,7 +230,6 @@ export async function setRepositoryMonitoringEnabled(options: {
       const accessible = await catalog.listAccessibleRepositories();
       match =
         accessible.find((row) => row.repository.toLowerCase() === slug.toLowerCase()) ?? null;
-      // Affiliation list is incomplete for many private org repos — fall back to direct lookup.
       if (!match) {
         match = await catalog.resolveRepository(slug);
       }
@@ -181,23 +244,33 @@ export async function setRepositoryMonitoringEnabled(options: {
       };
     }
 
-    const monitored = await listMonitoredRepositories();
+    const configured = await listMonitoredRepositories();
     const inserted = await insertMonitoredRepository({
       repository: match.repository,
       defaultBranch: match.defaultBranch,
-      sortOrder: monitored.length
+      sortOrder: configured.length,
+      ...nextActions
     });
 
     return {
       status: "ok",
-      repository: {
-        repository: inserted.repository,
-        defaultBranch: inserted.defaultBranch,
-        enabled: true,
-        lastAuthoredCommitAt: match.lastAuthoredCommitAt
-      }
+      repository: toCatalogItem(inserted, match.lastAuthoredCommitAt),
+      cwd: cwdOut
     };
   } catch (error) {
     return { status: "unavailable", message: unavailableMessage(error) };
   }
+}
+
+/** @deprecated Prefer setRepositoryActions — kept for older tests during transition. */
+export async function setRepositoryMonitoringEnabled(options: {
+  repository: string;
+  enabled: boolean;
+  catalog?: RepositoryCatalogPort;
+}): Promise<RepositoryActionsUpdateResult> {
+  return setRepositoryActions({
+    repository: options.repository,
+    monitorEnabled: options.enabled,
+    catalog: options.catalog
+  });
 }

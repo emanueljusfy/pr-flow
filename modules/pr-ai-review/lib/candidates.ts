@@ -1,42 +1,12 @@
 import type { ReviewerQueuePr } from "@/modules/prs/lib/domain";
+import { repositoriesMatch } from "@/modules/prs/lib/repository-actions";
 
+/** Per-repo AI review allowlist. Empty `repositories` means no review filter (caller falls back). */
 export type CandidateFilter = {
-  authorLogins: string[];
-  repoPattern: string;
+  repositories: Array<{ repository: string; authorLogins: string[] }>;
 };
 
 export type ReviewedHead = { prUrl: string; headSha: string };
-
-function repoName(repository: string): string {
-  const slash = repository.lastIndexOf("/");
-  return (slash === -1 ? repository : repository.slice(slash + 1)).toLowerCase();
-}
-
-function globToRegExp(glob: string): RegExp {
-  const escaped = glob
-    .trim()
-    .toLowerCase()
-    .replace(/[.+?^${}()|[\]\\]/g, "\\$&")
-    .replace(/\*/g, ".*");
-  return new RegExp(`^${escaped}$`);
-}
-
-export function parseRepoPatterns(repoPattern: string): string[] {
-  return repoPattern
-    .split(",")
-    .map((part) => part.trim())
-    .filter((part) => part.length > 0);
-}
-
-/** Empty pattern admits any repository. Globs match the repo name without owner. */
-export function matchesRepoPattern(repository: string, repoPattern: string): boolean {
-  const patterns = parseRepoPatterns(repoPattern);
-  if (patterns.length === 0) {
-    return true;
-  }
-  const name = repoName(repository);
-  return patterns.some((pattern) => globToRegExp(pattern).test(name));
-}
 
 /** Empty list admits any author. Comparison ignores case and a leading `@`. */
 export function matchesAuthor(authorLogin: string | undefined, authorLogins: string[]): boolean {
@@ -50,6 +20,27 @@ export function matchesAuthor(authorLogin: string | undefined, authorLogins: str
   return allowed.includes(authorLogin.toLowerCase());
 }
 
+export function findReviewFilterForRepository(
+  repository: string,
+  filter: CandidateFilter
+): { repository: string; authorLogins: string[] } | null {
+  return (
+    filter.repositories.find((entry) => repositoriesMatch(entry.repository, repository)) ?? null
+  );
+}
+
+export function matchesRepositoryReviewFilter(
+  repository: string,
+  authorLogin: string | undefined,
+  filter: CandidateFilter
+): boolean {
+  const entry = findReviewFilterForRepository(repository, filter);
+  if (!entry) {
+    return false;
+  }
+  return matchesAuthor(authorLogin, entry.authorLogins);
+}
+
 function headKey(prUrl: string, headSha: string): string {
   return `${prUrl.toLowerCase().replace(/\/+$/, "")}@${headSha.toLowerCase()}`;
 }
@@ -57,8 +48,11 @@ function headKey(prUrl: string, headSha: string): string {
 /**
  * Queue PRs the cycle reviews: pending/dismissed always, plus reviewed when the head moved
  * (GitHub may keep APPROVED without dismissing while branch protection still needs a fresh
- * review on the latest push). Not draft, inside the author/repo filter, and without a
+ * review on the latest push). Not draft, inside the per-repo author filter, and without a
  * finished AI attempt on the current head.
+ *
+ * When `filter.repositories` is empty, repo/author gates are skipped (queue membership already
+ * applied the fallback).
  */
 export function selectAiReviewCandidates(
   queue: ReviewerQueuePr[],
@@ -66,6 +60,7 @@ export function selectAiReviewCandidates(
   reviewedHeads: ReviewedHead[]
 ): ReviewerQueuePr[] {
   const reviewed = new Set(reviewedHeads.map((head) => headKey(head.prUrl, head.headSha)));
+  const hasRepoFilter = filter.repositories.length > 0;
   return queue.filter((pr) => {
     // Reviewed with unknown head cannot detect movement — avoid re-reviewing every cycle.
     if (pr.myReviewStatus === "reviewed" && !pr.headSha) {
@@ -74,10 +69,7 @@ export function selectAiReviewCandidates(
     if (pr.isDraft) {
       return false;
     }
-    if (!matchesRepoPattern(pr.repository, filter.repoPattern)) {
-      return false;
-    }
-    if (!matchesAuthor(pr.authorLogin, filter.authorLogins)) {
+    if (hasRepoFilter && !matchesRepositoryReviewFilter(pr.repository, pr.authorLogin, filter)) {
       return false;
     }
     if (pr.headSha && reviewed.has(headKey(pr.url, pr.headSha))) {

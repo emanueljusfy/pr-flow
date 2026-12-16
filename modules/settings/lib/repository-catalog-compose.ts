@@ -4,9 +4,12 @@ import {
   type RepositoryCatalogItem
 } from "@/modules/settings/lib/repository-discovery-types";
 
-export type MonitoredSlugRow = {
+export type ConfiguredRepositoryRow = {
   repository: string;
   defaultBranch: string;
+  monitorEnabled: boolean;
+  careEnabled: boolean;
+  reviewAuthors: string[] | null;
 };
 
 function compareByRecentCommit(a: RepositoryCatalogItem, b: RepositoryCatalogItem): number {
@@ -22,26 +25,35 @@ function compareByRecentCommit(a: RepositoryCatalogItem, b: RepositoryCatalogIte
   return a.repository.localeCompare(b.repository);
 }
 
+function emptyActions(): Pick<
+  RepositoryCatalogItem,
+  "monitorEnabled" | "careEnabled" | "reviewAuthors"
+> {
+  return { monitorEnabled: false, careEnabled: false, reviewAuthors: null };
+}
+
 function toItem(
   repo: GithubAccessibleRepository,
-  enabled: boolean
+  configured: ConfiguredRepositoryRow | undefined
 ): RepositoryCatalogItem {
   return {
     repository: repo.repository,
     defaultBranch: repo.defaultBranch,
-    enabled,
+    monitorEnabled: configured?.monitorEnabled ?? false,
+    careEnabled: configured?.careEnabled ?? false,
+    reviewAuthors: configured?.reviewAuthors ?? null,
     lastAuthoredCommitAt: repo.lastAuthoredCommitAt
   };
 }
 
-/** Top N by author's most recent commit, union every monitored slug. */
+/** Top N by author's most recent commit, union every configured slug. */
 export function composeMainCatalog(
   accessible: GithubAccessibleRepository[],
-  monitored: MonitoredSlugRow[],
+  configured: ConfiguredRepositoryRow[],
   limit: number = REPOSITORY_CATALOG_TOP_LIMIT
 ): RepositoryCatalogItem[] {
-  const monitoredBySlug = new Map(
-    monitored.map((row) => [row.repository.toLowerCase(), row] as const)
+  const configuredBySlug = new Map(
+    configured.map((row) => [row.repository.toLowerCase(), row] as const)
   );
   const accessibleBySlug = new Map(
     accessible.map((row) => [row.repository.toLowerCase(), row] as const)
@@ -60,10 +72,10 @@ export function composeMainCatalog(
 
   for (const row of ranked) {
     const key = row.repository.toLowerCase();
-    selected.set(key, toItem(row, monitoredBySlug.has(key)));
+    selected.set(key, toItem(row, configuredBySlug.get(key)));
   }
 
-  for (const row of monitored) {
+  for (const row of configured) {
     const key = row.repository.toLowerCase();
     if (selected.has(key)) {
       continue;
@@ -72,7 +84,9 @@ export function composeMainCatalog(
     selected.set(key, {
       repository: row.repository,
       defaultBranch: accessibleRow?.defaultBranch ?? row.defaultBranch,
-      enabled: true,
+      monitorEnabled: row.monitorEnabled,
+      careEnabled: row.careEnabled,
+      reviewAuthors: row.reviewAuthors,
       lastAuthoredCommitAt: accessibleRow?.lastAuthoredCommitAt ?? null
     });
   }
@@ -83,18 +97,22 @@ export function composeMainCatalog(
 /** Case-insensitive substring match on owner/name across accessible repos. */
 export function composeSearchCatalog(
   accessible: GithubAccessibleRepository[],
-  monitored: MonitoredSlugRow[],
+  configured: ConfiguredRepositoryRow[],
   query: string
 ): RepositoryCatalogItem[] {
   const needle = query.trim().toLowerCase();
   if (!needle) {
-    return composeMainCatalog(accessible, monitored);
+    return composeMainCatalog(accessible, configured);
   }
 
-  const monitoredKeys = new Set(monitored.map((row) => row.repository.toLowerCase()));
+  const configuredBySlug = new Map(
+    configured.map((row) => [row.repository.toLowerCase(), row] as const)
+  );
 
   return accessible
     .filter((row) => row.repository.toLowerCase().includes(needle))
-    .map((row) => toItem(row, monitoredKeys.has(row.repository.toLowerCase())))
+    .map((row) => toItem(row, configuredBySlug.get(row.repository.toLowerCase())))
     .sort(compareByRecentCommit);
 }
+
+export { emptyActions };
