@@ -85,23 +85,40 @@ describe("getRepositoryCatalog", () => {
     }));
   });
 
-  it("catalog without q is top 10 union monitored", async () => {
-    const accessible = Array.from({ length: 12 }, (_, index) =>
-      repo(`acme/app-${index}`, `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00Z`)
-    );
+  it("catalog without q returns only configured repos and skips GitHub", async () => {
+    const catalog = fakeCatalog([
+      repo("acme/app-0", "2026-01-01T00:00:00Z"),
+      repo("acme/app-1", "2026-01-02T00:00:00Z")
+    ]);
     listMonitoredRepositories.mockResolvedValue([
-      monitoredRow("acme/legacy", { defaultBranch: "master" })
+      monitoredRow("acme/legacy", {
+        defaultBranch: "master",
+        reviewAuthors: ["emanueljusfy", "cavanus"]
+      }),
+      monitoredRow("acme/app-0", { reviewAuthors: ["cavanus"] })
     ]);
 
-    const result = await getRepositoryCatalog({ catalog: fakeCatalog(accessible) });
+    const result = await getRepositoryCatalog({ catalog });
 
     expect(result.status).toBe("ok");
     if (result.status !== "ok") {
       return;
     }
-    expect(result.repositories).toHaveLength(11);
-    expect(result.repositories.some((row) => row.repository === "acme/legacy")).toBe(true);
-    expect(result.repositories.some((row) => row.repository === "acme/app-0")).toBe(false);
+    expect(catalog.listAccessibleRepositories).not.toHaveBeenCalled();
+    expect(catalog.searchRepositories).not.toHaveBeenCalled();
+    expect(result.repositories).toEqual([
+      expect.objectContaining({
+        repository: "acme/app-0",
+        monitorEnabled: true,
+        lastAuthoredCommitAt: null
+      }),
+      expect.objectContaining({
+        repository: "acme/legacy",
+        defaultBranch: "master",
+        lastAuthoredCommitAt: null
+      })
+    ]);
+    expect(result.authorSuggestions).toEqual(["cavanus", "emanueljusfy"]);
   });
 
   it("enabled flag matches monitored rows", async () => {
@@ -120,32 +137,36 @@ describe("getRepositoryCatalog", () => {
     if (result.status !== "ok") {
       return;
     }
+    expect(result.repositories).toHaveLength(1);
     expect(result.repositories.find((row) => row.repository === "acme/a")?.monitorEnabled).toBe(true);
-    expect(result.repositories.find((row) => row.repository === "acme/b")?.monitorEnabled).toBe(false);
+    expect(result.repositories.find((row) => row.repository === "acme/b")).toBeUndefined();
   });
 
-  it("empty catalog when no accessible and no monitored", async () => {
+  it("empty catalog when no configured repos", async () => {
     listMonitoredRepositories.mockResolvedValue([]);
-    const result = await getRepositoryCatalog({ catalog: fakeCatalog([]) });
-    expect(result).toEqual({ status: "ok", repositories: [], cwd: null });
+    const catalog = fakeCatalog([repo("acme/app", "2026-01-01T00:00:00Z")]);
+    const result = await getRepositoryCatalog({ catalog });
+    expect(result).toEqual({
+      status: "ok",
+      repositories: [],
+      cwd: null,
+      authorSuggestions: []
+    });
+    expect(catalog.listAccessibleRepositories).not.toHaveBeenCalled();
   });
 
-  it("disabled monitored outside top 10 leaves catalog", async () => {
-    const accessible = Array.from({ length: 12 }, (_, index) =>
-      repo(`acme/app-${index}`, `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00Z`)
-    );
-
+  it("removing configured repo leaves it out of open catalog", async () => {
     listMonitoredRepositories.mockResolvedValue([
       monitoredRow("acme/app-0", { defaultBranch: "main" })
     ]);
-    const withMonitored = await getRepositoryCatalog({ catalog: fakeCatalog(accessible) });
+    const withMonitored = await getRepositoryCatalog({ catalog: fakeCatalog([]) });
     expect(withMonitored.status).toBe("ok");
     if (withMonitored.status === "ok") {
       expect(withMonitored.repositories.some((row) => row.repository === "acme/app-0")).toBe(true);
     }
 
     listMonitoredRepositories.mockResolvedValue([]);
-    const without = await getRepositoryCatalog({ catalog: fakeCatalog(accessible) });
+    const without = await getRepositoryCatalog({ catalog: fakeCatalog([]) });
     expect(without.status).toBe("ok");
     if (without.status === "ok") {
       expect(without.repositories.some((row) => row.repository === "acme/app-0")).toBe(false);

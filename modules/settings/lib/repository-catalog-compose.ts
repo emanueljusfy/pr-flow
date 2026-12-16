@@ -46,6 +46,39 @@ function toItem(
   };
 }
 
+/** Configured rows only — used when the settings page opens (no GitHub). */
+export function composeConfiguredCatalog(
+  configured: ConfiguredRepositoryRow[]
+): RepositoryCatalogItem[] {
+  return configured
+    .map((row) => ({
+      repository: row.repository,
+      defaultBranch: row.defaultBranch,
+      monitorEnabled: row.monitorEnabled,
+      careEnabled: row.careEnabled,
+      reviewAuthors: row.reviewAuthors,
+      lastAuthoredCommitAt: null as string | null
+    }))
+    .sort((a, b) => a.repository.localeCompare(b.repository));
+}
+
+/** Unique GitHub logins already saved on any configured repo (for author combobox). */
+export function collectAuthorSuggestions(configured: ConfiguredRepositoryRow[]): string[] {
+  const logins = new Set<string>();
+  for (const row of configured) {
+    if (!row.reviewAuthors) {
+      continue;
+    }
+    for (const login of row.reviewAuthors) {
+      const normalized = login.trim().replace(/^@/, "").toLowerCase();
+      if (normalized) {
+        logins.add(normalized);
+      }
+    }
+  }
+  return [...logins].sort((a, b) => a.localeCompare(b));
+}
+
 /** Top N by author's most recent commit, union every configured slug. */
 export function composeMainCatalog(
   accessible: GithubAccessibleRepository[],

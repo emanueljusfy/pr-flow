@@ -18,7 +18,11 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: result.message }, { status: 503 });
   }
 
-  return NextResponse.json({ repositories: result.repositories, cwd: result.cwd });
+  return NextResponse.json({
+    repositories: result.repositories,
+    cwd: result.cwd,
+    authorSuggestions: result.authorSuggestions
+  });
 }
 
 export async function PUT(request: Request) {

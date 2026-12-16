@@ -29,7 +29,11 @@ describe("RepositoriesPage", () => {
 
   it("shows care monitor authors columns and cwd field", async () => {
     vi.spyOn(globalThis, "fetch").mockResolvedValue(
-      jsonResponse({ repositories: [sampleRepo], cwd: "/home/rigon/jusfy" })
+      jsonResponse({
+        repositories: [sampleRepo],
+        cwd: "/home/rigon/jusfy",
+        authorSuggestions: ["emanueljusfy"]
+      })
     );
 
     render(<RepositoriesPage />);
@@ -41,6 +45,56 @@ describe("RepositoriesPage", () => {
     expect(screen.getByLabelText(copy.careAriaLabel("acme/app"))).toBeInTheDocument();
     expect(screen.getByLabelText(copy.monitorAriaLabel("acme/app"))).toBeInTheDocument();
     expect(screen.getByLabelText(copy.authorsAriaLabel("acme/app"))).toBeInTheDocument();
+    expect(screen.getByLabelText(copy.authorsAriaLabel("acme/app"))).toHaveTextContent(
+      copy.authorsOutLabel
+    );
+  });
+
+  it("authors combobox lists suggestions and can add a typed login", async () => {
+    const catalogPayload = {
+      repositories: [{ ...sampleRepo, reviewAuthors: null }],
+      cwd: null,
+      authorSuggestions: ["cavanus"]
+    };
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+      if (init && typeof init === "object" && "method" in init && init.method === "PUT") {
+        return jsonResponse({
+          repository: { ...sampleRepo, reviewAuthors: ["novo-dev"] }
+        });
+      }
+      return jsonResponse(catalogPayload);
+    });
+
+    render(<RepositoriesPage />);
+    fireEvent.click(await screen.findByLabelText(copy.authorsAriaLabel("acme/app")));
+    expect(await screen.findByText("cavanus")).toBeInTheDocument();
+    expect(screen.getByText(copy.authorsAnyLabel)).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText(copy.authorsSearchAriaLabel("acme/app")), {
+      target: { value: "novo-dev" }
+    });
+    fireEvent.click(screen.getByText(copy.authorsAddLogin("novo-dev")));
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/settings/repositories",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({ repository: "acme/app", reviewAuthors: ["novo-dev"] })
+        })
+      );
+    });
+  });
+
+  it("open catalog fetch has no q param", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
+      jsonResponse({ repositories: [sampleRepo], cwd: null, authorSuggestions: [] })
+    );
+
+    render(<RepositoriesPage />);
+    await screen.findByText("acme/app");
+
+    expect(fetchMock).toHaveBeenCalledWith("/api/settings/repositories");
   });
 
   it("cwd field loads and saves", async () => {

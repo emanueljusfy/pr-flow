@@ -1,11 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
 import { Switch } from "@/components/ui/switch";
+import { RepositoryAuthorsCombobox } from "@/modules/devtools/components/repository-authors-combobox";
 import { ptBR } from "@/modules/messages/pt-BR";
 
 type CatalogRepository = {
@@ -19,40 +20,18 @@ type CatalogRepository = {
 
 const copy = ptBR.settings.repositories;
 
-function authorsToText(authors: string[] | null): string {
-  if (authors == null) {
-    return "";
-  }
-  if (authors.length === 0) {
-    return "*";
-  }
-  return authors.join(", ");
-}
-
-/** Empty → null (out of IA). `*` alone → []. Otherwise login list. */
-function parseAuthorsDraft(text: string): string[] | null {
-  const trimmed = text.trim();
-  if (!trimmed) {
-    return null;
-  }
-  if (trimmed === "*") {
-    return [];
-  }
-  return trimmed
-    .split(/[\s,]+/)
-    .map((login) => login.trim().replace(/^@/, "").toLowerCase())
-    .filter(Boolean);
-}
-
 export function RepositoriesPage() {
   const [repositories, setRepositories] = useState<CatalogRepository[]>([]);
+  const [authorSuggestions, setAuthorSuggestions] = useState<string[]>([]);
   const [cwd, setCwd] = useState("");
-  const [loading, setLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(true);
+  const [searchLoading, setSearchLoading] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [busyRepo, setBusyRepo] = useState<string | null>(null);
-  const [authorsDraft, setAuthorsDraft] = useState<Record<string, string>>({});
+  const configuredLoadedRef = useRef(false);
+  const configuredCacheRef = useRef<CatalogRepository[]>([]);
 
   useEffect(() => {
     const handle = window.setTimeout(() => {
@@ -61,9 +40,17 @@ export function RepositoriesPage() {
     return () => window.clearTimeout(handle);
   }, [search]);
 
-  const loadCatalog = useCallback(async (query: string) => {
-    setLoading(true);
-    setLoadError(null);
+  const loadCatalog = useCallback(async (query: string, options?: { applyToView?: boolean }) => {
+    const searching = query.length > 0;
+    const applyToView = options?.applyToView ?? true;
+    if (applyToView) {
+      if (searching) {
+        setSearchLoading(true);
+      } else if (!configuredLoadedRef.current) {
+        setInitialLoading(true);
+      }
+      setLoadError(null);
+    }
 
     try {
       const params = new URLSearchParams();
@@ -75,6 +62,7 @@ export function RepositoriesPage() {
       const payload = (await response.json()) as {
         repositories?: CatalogRepository[];
         cwd?: string | null;
+        authorSuggestions?: string[];
         error?: string;
       };
 
@@ -83,27 +71,51 @@ export function RepositoriesPage() {
       }
 
       const rows = payload.repositories ?? [];
-      setRepositories(rows);
-      setCwd(payload.cwd ?? "");
-      setAuthorsDraft((prev) => {
-        const next = { ...prev };
-        for (const row of rows) {
-          if (next[row.repository] === undefined) {
-            next[row.repository] = authorsToText(row.reviewAuthors);
-          }
-        }
-        return next;
-      });
+      if (applyToView) {
+        setRepositories(rows);
+        setCwd(payload.cwd ?? "");
+      } else if (payload.cwd !== undefined) {
+        setCwd(payload.cwd ?? "");
+      }
+      if (payload.authorSuggestions) {
+        setAuthorSuggestions(payload.authorSuggestions);
+      }
+      if (!searching) {
+        configuredCacheRef.current = rows;
+        configuredLoadedRef.current = true;
+      }
     } catch (error) {
+      if (!applyToView) {
+        return;
+      }
       const message = error instanceof Error ? error.message : copy.loadError;
       setLoadError(message);
-      setRepositories([]);
+      if (searching) {
+        setRepositories([]);
+      }
     } finally {
-      setLoading(false);
+      if (applyToView) {
+        setSearchLoading(false);
+        setInitialLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
+    if (!debouncedSearch) {
+      if (configuredLoadedRef.current) {
+        // Show configured repos immediately; refresh from DB in the background.
+        queueMicrotask(() => {
+          setSearchLoading(false);
+          setRepositories(configuredCacheRef.current);
+          setLoadError(null);
+        });
+        void loadCatalog("", { applyToView: true });
+        return;
+      }
+      void loadCatalog("");
+      return;
+    }
     void loadCatalog(debouncedSearch);
   }, [debouncedSearch, loadCatalog]);
 
@@ -130,6 +142,10 @@ export function RepositoriesPage() {
 
       toast.success(copy.savedToast(repository));
       await loadCatalog(debouncedSearch);
+      if (debouncedSearch) {
+        // Keep configured cache in sync for when the user clears search.
+        void loadCatalog("", { applyToView: false });
+      }
       return payload.repository ?? null;
     } catch {
       toast.error(copy.toggleError);
@@ -139,18 +155,11 @@ export function RepositoriesPage() {
     }
   }
 
-  async function handleAuthorsBlur(item: CatalogRepository) {
-    const draft = authorsDraft[item.repository] ?? authorsToText(item.reviewAuthors);
-    const nextAuthors = parseAuthorsDraft(draft);
+  async function handleAuthorsChange(item: CatalogRepository, nextAuthors: string[] | null) {
     if (JSON.stringify(nextAuthors) === JSON.stringify(item.reviewAuthors)) {
       return;
     }
-
     await patchRepository(item.repository, { reviewAuthors: nextAuthors });
-    setAuthorsDraft((prev) => ({
-      ...prev,
-      [item.repository]: authorsToText(nextAuthors)
-    }));
   }
 
   async function handleCwdBlur() {
@@ -174,6 +183,7 @@ export function RepositoriesPage() {
   }
 
   const searching = debouncedSearch.length > 0;
+  const loading = searching ? searchLoading : initialLoading;
 
   return (
     <div className="space-y-4">
@@ -207,7 +217,7 @@ export function RepositoriesPage() {
       {loading ? (
         <div className="flex items-center gap-2 text-sm text-[var(--app-text-soft)]">
           <Loader2 className="size-4 animate-spin" />
-          {copy.loading}
+          {searching ? copy.searching : copy.loading}
         </div>
       ) : loadError ? (
         <Surface className="border-destructive/40 p-4 text-sm text-destructive">{loadError}</Surface>
@@ -258,17 +268,13 @@ export function RepositoriesPage() {
                     />
                   </td>
                   <td className="px-2 py-3 align-middle">
-                    <Input
-                      value={authorsDraft[record.repository] ?? authorsToText(record.reviewAuthors)}
-                      placeholder={copy.authorsPlaceholder}
-                      aria-label={copy.authorsAriaLabel(record.repository)}
+                    <RepositoryAuthorsCombobox
+                      repository={record.repository}
+                      value={record.reviewAuthors}
+                      suggestions={authorSuggestions}
                       disabled={busyRepo === record.repository}
-                      onChange={(event) => {
-                        const value = event.target.value;
-                        setAuthorsDraft((prev) => ({ ...prev, [record.repository]: value }));
-                      }}
-                      onBlur={() => {
-                        void handleAuthorsBlur(record);
+                      onChange={(next) => {
+                        void handleAuthorsChange(record, next);
                       }}
                     />
                   </td>

@@ -13,7 +13,8 @@ import {
 import { ensureMonitoredRepositoriesReady } from "@/modules/prs/lib/monitored-repositories-service";
 import { hasAnyRepositoryAction } from "@/modules/prs/lib/repository-actions";
 import {
-  composeMainCatalog,
+  collectAuthorSuggestions,
+  composeConfiguredCatalog,
   composeSearchCatalog
 } from "@/modules/settings/lib/repository-catalog-compose";
 import { createGithubRepositoryCatalog } from "@/modules/settings/lib/gh-repository-catalog";
@@ -23,7 +24,12 @@ import type {
 } from "@/modules/settings/lib/repository-discovery-types";
 
 export type RepositoryCatalogResult =
-  | { status: "ok"; repositories: RepositoryCatalogItem[]; cwd: string | null }
+  | {
+      status: "ok";
+      repositories: RepositoryCatalogItem[];
+      cwd: string | null;
+      authorSuggestions: string[];
+    }
   | { status: "unavailable"; message: string };
 
 export type RepositoryActionsUpdateResult =
@@ -97,25 +103,31 @@ export async function getRepositoryCatalog(options?: {
 
   try {
     await ensureMonitoredRepositoriesReady();
-    const [accessible, configured, aiConfig] = await Promise.all([
-      catalog.listAccessibleRepositories(),
-      listMonitoredRepositories(),
-      getAiReviewConfig()
-    ]);
-
-    const configuredRows = toConfiguredRows(configured);
-    const cwd = aiConfig.cwd;
-
     const query = options?.q?.trim() ?? "";
+
+    // Opening the page: DB only — configured repos must show without waiting on GitHub.
     if (!query) {
+      const [configured, aiConfig] = await Promise.all([
+        listMonitoredRepositories(),
+        getAiReviewConfig()
+      ]);
+      const configuredRows = toConfiguredRows(configured);
       return {
         status: "ok",
-        repositories: composeMainCatalog(accessible, configuredRows),
-        cwd
+        repositories: composeConfiguredCatalog(configuredRows),
+        cwd: aiConfig.cwd,
+        authorSuggestions: collectAuthorSuggestions(configuredRows)
       };
     }
 
-    const searched = await catalog.searchRepositories(query);
+    const [accessible, configured, aiConfig, searched] = await Promise.all([
+      catalog.listAccessibleRepositories(),
+      listMonitoredRepositories(),
+      getAiReviewConfig(),
+      catalog.searchRepositories(query)
+    ]);
+
+    const configuredRows = toConfiguredRows(configured);
     const bySlug = new Map(
       accessible.map((row) => [row.repository.toLowerCase(), row] as const)
     );
@@ -134,7 +146,8 @@ export async function getRepositoryCatalog(options?: {
     return {
       status: "ok",
       repositories: composeSearchCatalog([...bySlug.values()], configuredRows, query),
-      cwd
+      cwd: aiConfig.cwd,
+      authorSuggestions: collectAuthorSuggestions(configuredRows)
     };
   } catch (error) {
     return { status: "unavailable", message: unavailableMessage(error) };

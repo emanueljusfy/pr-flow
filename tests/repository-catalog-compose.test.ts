@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  collectAuthorSuggestions,
+  composeConfiguredCatalog,
   composeMainCatalog,
   composeSearchCatalog,
   type ConfiguredRepositoryRow
@@ -27,6 +29,36 @@ function configured(
     ...overrides
   };
 }
+
+describe("composeConfiguredCatalog", () => {
+  it("returns only configured rows sorted by slug", () => {
+    const catalog = composeConfiguredCatalog([
+      configured("acme/z", { careEnabled: true }),
+      configured("acme/a", { reviewAuthors: ["alice"] })
+    ]);
+    expect(catalog.map((row) => row.repository)).toEqual(["acme/a", "acme/z"]);
+    expect(catalog[0]).toEqual(
+      expect.objectContaining({
+        repository: "acme/a",
+        reviewAuthors: ["alice"],
+        lastAuthoredCommitAt: null
+      })
+    );
+  });
+});
+
+describe("collectAuthorSuggestions", () => {
+  it("unions unique logins from configured reviewAuthors", () => {
+    expect(
+      collectAuthorSuggestions([
+        configured("acme/a", { reviewAuthors: ["Bob", "@alice"] }),
+        configured("acme/b", { reviewAuthors: [] }),
+        configured("acme/c", { reviewAuthors: null }),
+        configured("acme/d", { reviewAuthors: ["alice", "carol"] })
+      ])
+    ).toEqual(["alice", "bob", "carol"]);
+  });
+});
 
 describe("composeMainCatalog", () => {
   it("catalog without q is top 10 union monitored", () => {

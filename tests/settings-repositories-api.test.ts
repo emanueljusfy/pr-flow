@@ -14,14 +14,16 @@ describe("GET /api/settings/repositories", () => {
     vi.clearAllMocks();
   });
 
-  it("GET catalog returns 503 when gh fails", async () => {
+  it("GET catalog returns 503 when gh fails on search", async () => {
     getRepositoryCatalog.mockResolvedValue({
       status: "unavailable",
       message: "GitHub CLI sem autenticacao."
     });
 
     const { GET } = await import("@/app/api/settings/repositories/route");
-    const response = await GET(new Request("http://localhost/api/settings/repositories"));
+    const response = await GET(
+      new Request("http://localhost/api/settings/repositories?q=acme")
+    );
 
     expect(response.status).toBe(503);
     await expect(response.json()).resolves.toEqual({
@@ -29,10 +31,11 @@ describe("GET /api/settings/repositories", () => {
     });
   });
 
-  it("returns 200 with repositories", async () => {
+  it("returns 200 with repositories and authorSuggestions", async () => {
     getRepositoryCatalog.mockResolvedValue({
       status: "ok",
       cwd: "/tmp",
+      authorSuggestions: ["alice"],
       repositories: [
         {
           repository: "acme/app",
@@ -54,6 +57,7 @@ describe("GET /api/settings/repositories", () => {
     expect(getRepositoryCatalog).toHaveBeenCalledWith({ q: "acme" });
     await expect(response.json()).resolves.toEqual({
       cwd: "/tmp",
+      authorSuggestions: ["alice"],
       repositories: [
         {
           repository: "acme/app",
