@@ -17,7 +17,8 @@ export function matchesAuthor(authorLogin: string | undefined, authorLogins: str
   if (!authorLogin) {
     return false;
   }
-  return allowed.includes(authorLogin.toLowerCase());
+  const normalized = authorLogin.trim().replace(/^@/, "").toLowerCase();
+  return allowed.includes(normalized);
 }
 
 export function findReviewFilterForRepository(

@@ -78,6 +78,33 @@ describe("repository monitoring toggle consumers", () => {
     });
   });
 
+  it("empty reviewAuthors keeps repo in sync union", async () => {
+    await withArtifactTestDb(async () => {
+      const { resetMonitoredRepositoriesSeedCache } = await import(
+        "@/modules/prs/lib/monitored-repositories-service"
+      );
+      resetMonitoredRepositoriesSeedCache();
+      delete process.env.MONITORED_REPOSITORIES;
+
+      const { insertMonitoredRepository } = await import(
+        "@/modules/prs/lib/monitored-repository-repository"
+      );
+      await insertMonitoredRepository({
+        repository: "acme/review-any",
+        defaultBranch: "main",
+        sortOrder: 0,
+        monitorEnabled: false,
+        careEnabled: false,
+        reviewAuthors: []
+      });
+
+      const { getMonitoredRepositorySlugsForSync } = await import(
+        "@/modules/prs/lib/monitored-repositories-service"
+      );
+      await expect(getMonitoredRepositorySlugsForSync()).resolves.toContain("acme/review-any");
+    });
+  });
+
   it("sync slugs union monitor care and review", async () => {
     await withArtifactTestDb(async () => {
       const { resetMonitoredRepositoriesSeedCache } = await import(

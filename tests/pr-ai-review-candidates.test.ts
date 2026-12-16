@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { selectAiReviewCandidates } from "@/modules/pr-ai-review/lib/candidates";
+import { matchesAuthor, selectAiReviewCandidates } from "@/modules/pr-ai-review/lib/candidates";
 import type { ReviewerQueuePr } from "@/modules/prs/lib/domain";
 
 function pr(overrides: Partial<ReviewerQueuePr> & { number: number }): ReviewerQueuePr {
@@ -81,6 +81,11 @@ describe("selectAiReviewCandidates", () => {
         )
       )
     ).toEqual([1]);
+  });
+
+  it("strips leading at from authorLogin when matching allowlist", () => {
+    expect(matchesAuthor("@LeoCaldeiraJusfy", ["leocaldeirajusfy"])).toBe(true);
+    expect(matchesAuthor("LeoCaldeiraJusfy", ["@leocaldeirajusfy"])).toBe(true);
   });
 
   it("does not match via repo_pattern glob", () => {

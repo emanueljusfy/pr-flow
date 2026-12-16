@@ -328,3 +328,67 @@ describe("setRepositoryMonitoringEnabled", () => {
     }
   });
 });
+
+describe("setRepositoryActions lifecycle", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ensureMonitoredRepositoriesReady.mockResolvedValue(undefined);
+    getAiReviewConfig.mockResolvedValue({ cwd: null });
+    listMonitoredRepositories.mockResolvedValue([]);
+    getMonitoredRepositoryBySlug.mockResolvedValue(null);
+  });
+
+  it("PUT reviewAuthors null with no flags deletes row", async () => {
+    const { setRepositoryActions } = await import(
+      "@/modules/settings/lib/repository-discovery-service"
+    );
+    getMonitoredRepositoryBySlug.mockResolvedValue(
+      monitoredRow("acme/app", {
+        monitorEnabled: false,
+        careEnabled: false,
+        reviewAuthors: ["cavanus"]
+      })
+    );
+    deleteMonitoredRepositoryBySlug.mockResolvedValue(true);
+
+    const result = await setRepositoryActions({
+      repository: "acme/app",
+      reviewAuthors: null,
+      catalog: fakeCatalog([repo("acme/app", null)])
+    });
+
+    expect(result.status).toBe("ok");
+    expect(deleteMonitoredRepositoryBySlug).toHaveBeenCalledWith("acme/app");
+  });
+
+  it("PUT reviewAuthors empty array keeps review participation", async () => {
+    const { setRepositoryActions } = await import(
+      "@/modules/settings/lib/repository-discovery-service"
+    );
+    insertMonitoredRepository.mockResolvedValue(
+      monitoredRow("acme/app", {
+        monitorEnabled: false,
+        careEnabled: false,
+        reviewAuthors: []
+      })
+    );
+
+    const result = await setRepositoryActions({
+      repository: "acme/app",
+      reviewAuthors: [],
+      catalog: fakeCatalog([repo("acme/app", null)])
+    });
+
+    expect(result.status).toBe("ok");
+    expect(insertMonitoredRepository).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository: "acme/app",
+        reviewAuthors: [],
+        monitorEnabled: false,
+        careEnabled: false
+      })
+    );
+    expect(deleteMonitoredRepositoryBySlug).not.toHaveBeenCalled();
+  });
+});
+
