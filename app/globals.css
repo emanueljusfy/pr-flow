@@ -2982,46 +2982,40 @@ button.pr-review-reminder-icon:hover {
   }
 }
 
-/* PR Care orchestrator: soft dashed ember ring crawls while the round is live. */
-@property --care-orch-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-
-@property --care-phase-angle {
-  syntax: "<angle>";
-  inherits: false;
-  initial-value: 0deg;
-}
-
-@keyframes care-orch-busy-spin {
+/* PR Care flow edges: longer dash + slower crawl than xyflow defaults (avoids noisy 5px ants). */
+@keyframes care-flow-edge-dash {
   to {
-    --care-orch-angle: 360deg;
+    stroke-dashoffset: -28;
   }
 }
 
-@keyframes care-phase-busy-spin {
-  to {
-    --care-phase-angle: 360deg;
+[data-testid="pr-care-flow-canvas"] .react-flow__edge.animated path {
+  stroke-dasharray: 10 14;
+  animation: care-flow-edge-dash 1.35s linear infinite;
+}
+
+/* PR Care busy rings: solid hairline pulse (conic-dash wedges looked broken on rounded rects). */
+@keyframes care-busy-ring-pulse {
+  0%,
+  100% {
+    opacity: 0.42;
   }
+  50% {
+    opacity: 1;
+  }
+}
+
+.care-orch-busy {
+  border-color: transparent;
 }
 
 .care-orch-busy-ring {
   position: absolute;
   inset: -1px;
   border-radius: 7px;
-  padding: 1px;
   pointer-events: none;
-  background: repeating-conic-gradient(
-    from var(--care-orch-angle),
-    color-mix(in oklab, var(--brand) 55%, transparent) 0deg 14deg,
-    transparent 14deg 36deg
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: care-orch-busy-spin 5.5s linear infinite;
+  border: 1.5px solid color-mix(in oklab, var(--brand) 82%, transparent);
+  animation: care-busy-ring-pulse 1.7s ease-in-out infinite;
 }
 
 /* Phase node palette (local to the care flowchart). */
@@ -3060,40 +3054,24 @@ button.pr-review-reminder-icon:hover {
   background: color-mix(in oklab, var(--care-phase-dm) 12%, #16110c);
 }
 
+.care-phase-busy {
+  border-color: transparent;
+}
+
 .care-phase-busy-ring {
   position: absolute;
   inset: -1px;
   border-radius: 7px;
-  padding: 1px;
   pointer-events: none;
-  background: repeating-conic-gradient(
-    from var(--care-phase-angle),
-    color-mix(in oklab, var(--care-phase-ring, var(--care-phase-ink)) 55%, transparent) 0deg 14deg,
-    transparent 14deg 36deg
-  );
-  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
-  -webkit-mask-composite: xor;
-  mask-composite: exclude;
-  animation: care-phase-busy-spin 5.5s linear infinite;
+  border: 1.5px solid color-mix(in oklab, var(--care-phase-ring, var(--care-phase-ink)) 82%, transparent);
+  animation: care-busy-ring-pulse 1.7s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .care-orch-busy-ring {
-    animation: none;
-    background: repeating-conic-gradient(
-      from 0deg,
-      color-mix(in oklab, var(--brand) 45%, transparent) 0deg 14deg,
-      transparent 14deg 36deg
-    );
-  }
-
+  .care-orch-busy-ring,
   .care-phase-busy-ring {
     animation: none;
-    background: repeating-conic-gradient(
-      from 0deg,
-      color-mix(in oklab, var(--care-phase-ring, var(--care-phase-ink)) 45%, transparent) 0deg 14deg,
-      transparent 14deg 36deg
-    );
+    opacity: 0.85;
   }
 }
 

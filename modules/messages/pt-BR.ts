@@ -613,13 +613,13 @@ export const ptBR = {
       orchestrator:
         "Nó central da rodada: liga as fases de cima aos grupos de ticket embaixo. Nunca mergeia.",
       orchestratorStates: {
-        busy: "Anel tracejado laranja: rodada em andamento.",
+        busy: "Anel laranja pulsando: rodada em andamento.",
         done: "Check verde: rodada concluída.",
         failed: "X vermelho: rodada falhou."
       },
       ticketLabel: "Grupo de ticket (FT)",
       ticket:
-        "Caixa tracejada que agrupa os PRs do mesmo card Jira (FT-…). O link do FT abre o Jira; o meta conta agentes, prontas e PRs.",
+        "Caixa que agrupa os PRs do mesmo card Jira (FT-…). O link do FT abre o Jira; o meta conta agentes, prontas e PRs.",
       agentStatus: {
         queued: "Vai rodar o agente nesta rodada.",
         running: "Agente trabalhando neste PR agora.",
