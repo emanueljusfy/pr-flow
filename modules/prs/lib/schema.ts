@@ -57,7 +57,7 @@ export const prTimelineEvents = sqliteTable("pr_timeline_events", {
 
 export type PrSyncMetaRow = typeof prSyncMeta.$inferSelect;
 
-/** Repositórios GitHub monitorados (sync de PRs e wizard de abrir PR). */
+/** Repositórios GitHub configurados (monitoria, cuidar, autores do Revisor IA). */
 export const monitoredRepositories = sqliteTable(
   "monitored_repositories",
   {
@@ -67,6 +67,15 @@ export const monitoredRepositories = sqliteTable(
     repository: text("repository").notNull(),
     defaultBranch: text("default_branch").notNull(),
     sortOrder: integer("sort_order").notNull().default(0),
+    /** Sync / dashboard / Jira branch when true. */
+    monitorEnabled: integer("monitor_enabled", { mode: "boolean" }).notNull().default(false),
+    /** PR Care round includes this repo when true. */
+    careEnabled: integer("care_enabled", { mode: "boolean" }).notNull().default(false),
+    /**
+     * JSON array of GitHub logins for Revisor IA on this repo.
+     * NULL = not in the AI review set; `[]` = any author; non-empty = allowlist.
+     */
+    reviewAuthors: text("review_authors"),
     createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
       .$defaultFn(() => new Date()),

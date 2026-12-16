@@ -11,6 +11,7 @@ import {
   careAgentNodeId,
   careRecentlyMergedForDash,
   emptyCareLiveGraph,
+  markCareConflictResolved,
   refreshCareAgentGraph,
   setCareAgentStatus,
   setCareLivePhase
@@ -272,6 +273,20 @@ describe("care live graph open PRs", () => {
   });
 });
 
+describe("markCareConflictResolved", () => {
+  it("drops conflict pending and clears CONFLICTING mergeable", () => {
+    const pr = asCarePr({
+      number: 1,
+      pending: ["conflict", "comments"],
+      mergeable: "CONFLICTING",
+      ready: false
+    });
+    markCareConflictResolved(pr);
+    expect(pr.pending).toEqual(["comments"]);
+    expect(pr.mergeable).toBe("MERGEABLE");
+  });
+});
+
 describe("refreshCareAgentGraph", () => {
   it("keeps succeeded/failed outcomes while refreshing open membership for done", () => {
     const work = asCarePr({ number: 1, pending: ["ci"], ready: false, ft: "FT-1" });
@@ -286,6 +301,33 @@ describe("refreshCareAgentGraph", () => {
       summary: "ok"
     });
     expect(refreshed.agents.find((agent) => agent.prKey === watching.key)?.status).toBe("watching");
+  });
+
+  it("does not bring conflict back after the agent resolved it", () => {
+    const work = asCarePr({
+      number: 1,
+      pending: ["conflict"],
+      mergeable: "CONFLICTING",
+      ready: false,
+      ft: "FT-1"
+    });
+    let graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [[work]]);
+    expect(graph.agents[0]?.pending).toContain("conflict");
+
+    markCareConflictResolved(work);
+    graph = setCareAgentStatus(graph, work.key, "succeeded", {
+      summary: "conflito resolvido",
+      pending: graph.agents[0]!.pending.filter((item) => item !== "conflict")
+    });
+
+    const refreshed = refreshCareAgentGraph(graph, [[work]], [work]);
+    const agent = refreshed.agents.find((node) => node.prKey === work.key);
+    expect(agent).toMatchObject({
+      status: "succeeded",
+      summary: "conflito resolvido",
+      pending: []
+    });
+    expect(agent?.pending).not.toContain("conflict");
   });
 });
 

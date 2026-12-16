@@ -36,6 +36,7 @@ export type CarePending =
   | "decision"
   | "lane"
   | "remind_decision"
+  | "recheck_wait"
   | "changes_requested"
   | "hygiene"
   | "notify_ready";
@@ -46,8 +47,12 @@ export const CARE_AGENT_PENDING: readonly CarePending[] = [
   "ci",
   "comments",
   "decision",
-  "changes_requested"
+  "changes_requested",
+  "recheck_wait"
 ];
+
+/** Max chars for a wait line in the DM when falling back to `what`. */
+export const CARE_WAIT_DETAIL_MAX = 120;
 
 export type CareChecks = { ok: number; failed: number; pending: number; failures: string[] };
 
@@ -140,6 +145,35 @@ export function careItemKind(item: Pick<CareDecisionItem, "manual" | "wait">): C
   return "decision";
 }
 
+/** Short wait line for the DM: prefer `task`, else truncate `what`. */
+export function careWaitDetail(item: Pick<CareDecisionItem, "task" | "what" | "proposal">): string {
+  const task = item.task?.replace(/\s+/g, " ").trim();
+  if (task) {
+    return task;
+  }
+  const what = (item.what || item.proposal || "a confirmar").replace(/\s+/g, " ").trim();
+  if (what.length <= CARE_WAIT_DETAIL_MAX) {
+    return what;
+  }
+  return `${what.slice(0, CARE_WAIT_DETAIL_MAX - 1).trimEnd()}…`;
+}
+
+const CITED_PR_REF = /(?:jusfy\/)?([A-Za-z0-9._-]+)#(\d+)/g;
+
+/** PR keys (`repo#n`) mentioned in free text (what/task/proposal/link). */
+export function careCitedPrKeys(...texts: Array<string | undefined | null>): string[] {
+  const keys = new Set<string>();
+  for (const text of texts) {
+    if (!text) {
+      continue;
+    }
+    for (const match of text.matchAll(CITED_PR_REF)) {
+      keys.add(`${match[1]}#${match[2]}`);
+    }
+  }
+  return [...keys];
+}
+
 /** A decision the owner took and the routine closed. */
 export type CareSettledDecision = {
   id: string;
@@ -156,6 +190,8 @@ export type CareDecisions = {
   since: string | null;
   /** Local day (`YYYY-MM-DD`) of the last daily reminder. */
   remindedOn: string | null;
+  /** Local day of the last wait recheck by the agent; omit on old state. */
+  waitCheckedOn?: string | null;
   lastId: number;
 };
 

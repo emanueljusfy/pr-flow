@@ -27,6 +27,7 @@ import {
   type PrAiReviewConfigDto
 } from "@/modules/pr-ai-review/lib/domain";
 import { renderAiReviewPrompt } from "@/modules/pr-ai-review/lib/prompt-template";
+import { loadReviewerQueueFilter } from "@/modules/prs/lib/reviewer-queue-service";
 import {
   clearActiveAiReviewCycle,
   failStaleAiReviewRuns,
@@ -420,7 +421,8 @@ async function prepareCycle(deps: AiReviewDeps): Promise<PreparedCycle> {
       return { ok: false, status: 502, error: read.error };
     }
     const attemptedHeads = await listAttemptedHeads(read.queue.map((pr) => pr.url));
-    const prs = selectAiReviewCandidates(read.queue, resolveAiReviewSettings(config), attemptedHeads);
+    const filter = await loadReviewerQueueFilter();
+    const prs = selectAiReviewCandidates(read.queue, filter, attemptedHeads);
     return { ok: true, prs, config, githubLogin: read.githubLogin };
   } catch (error) {
     jobInProgress = false;

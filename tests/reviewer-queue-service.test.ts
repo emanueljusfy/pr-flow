@@ -59,8 +59,7 @@ describe("buildReviewerQueue", () => {
 
   it("includes by author and repo without personal request", () => {
     const filter = {
-      authorLogins: ["felipegmotta"],
-      repoPattern: "jusfy-lawsuit"
+      repositories: [{ repository: "jusfy/jusfy-lawsuit", authorLogins: ["felipegmotta"] }]
     };
     const items = [
       raw({
@@ -94,10 +93,6 @@ describe("buildReviewerQueue", () => {
   });
 
   it("omits own PRs", () => {
-    const filter = {
-      authorLogins: ["emanueljusfy"],
-      repoPattern: "jusfy-lawsuit"
-    };
     const items = [
       raw({
         id: "own",
@@ -116,16 +111,19 @@ describe("buildReviewerQueue", () => {
     ];
 
     const queue = buildReviewerQueue(items, "emanueljusfy", {
-      authorLogins: ["emanueljusfy", "felipegmotta"],
-      repoPattern: filter.repoPattern
+      repositories: [
+        {
+          repository: "jusfy/jusfy-lawsuit",
+          authorLogins: ["emanueljusfy", "felipegmotta"]
+        }
+      ]
     });
     expect(queue.map((item) => item.id)).toEqual(["theirs"]);
   });
 
   it("pending when included only by author repo filter", () => {
     const filter = {
-      authorLogins: ["felipegmotta"],
-      repoPattern: "jusfy-lawsuit"
+      repositories: [{ repository: "jusfy/jusfy-lawsuit", authorLogins: ["felipegmotta"] }]
     };
     const items = [
       raw({
@@ -165,9 +163,32 @@ describe("buildReviewerQueue", () => {
     ];
 
     const queue = buildReviewerQueue(items, "emanueljusfy", {
-      authorLogins: [],
-      repoPattern: ""
+      repositories: []
     });
+    expect(queue.map((item) => item.id)).toEqual(["requested"]);
+  });
+
+  it("fallback to isReviewerPullRequest when no review repos", () => {
+    const items = [
+      raw({
+        id: "requested",
+        number: 1,
+        title: "pedida",
+        authorLogin: "alguem",
+        repository: "jusfy/other-repo",
+        requestedReviewers: ["emanueljusfy"]
+      }),
+      raw({
+        id: "filtered-out-without-request",
+        number: 2,
+        title: "sem pedido",
+        authorLogin: "felipegmotta",
+        repository: "jusfy/jusfy-lawsuit",
+        requestedReviewers: []
+      })
+    ];
+
+    const queue = buildReviewerQueue(items, "emanueljusfy", { repositories: [] });
     expect(queue.map((item) => item.id)).toEqual(["requested"]);
   });
 });

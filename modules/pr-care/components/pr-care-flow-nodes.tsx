@@ -16,6 +16,7 @@ import {
   Loader2,
   Megaphone,
   MessageSquare,
+  RefreshCw,
   Tags,
   Ticket,
   UserRound,
@@ -134,6 +135,7 @@ const PENDING_META: Record<CarePending, { Icon: LucideIcon; pill: string }> = {
   comments: { Icon: MessageSquare, pill: "status-pending" },
   decision: { Icon: CircleHelp, pill: "status-pending" },
   remind_decision: { Icon: Bell, pill: "status-pending" },
+  recheck_wait: { Icon: RefreshCw, pill: "status-pending" },
   classify: { Icon: Tags, pill: "status-none" },
   no_ft: { Icon: Hash, pill: "status-none" },
   lane: { Icon: Columns3, pill: "status-none" },
@@ -468,7 +470,7 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
               }
               if (
                 (pendingDecision || pendingAction || pendingWait) &&
-                (item === "decision" || item === "remind_decision")
+                (item === "decision" || item === "remind_decision" || item === "recheck_wait")
               ) {
                 return false;
               }
@@ -523,10 +525,22 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
       ) : null}
 
       {data.summary ? (
-        <p className="mt-2 line-clamp-3 pl-1.5 text-[10px] leading-snug text-[var(--app-text)]">{data.summary}</p>
+        <p
+          className="mt-2 line-clamp-1 pl-1.5 text-[10px] leading-snug text-[var(--app-text-muted)]"
+          title={data.summary}
+          data-testid={`care-agent-summary-${data.prKey}`}
+        >
+          {data.summary}
+        </p>
       ) : null}
       {data.error ? (
-        <p className="mt-2 line-clamp-2 pl-1.5 text-[10px] leading-snug text-[#e25560]">{data.error}</p>
+        <p
+          className="mt-2 line-clamp-1 pl-1.5 text-[10px] leading-snug text-[#e25560]"
+          title={data.error}
+          data-testid={`care-agent-error-${data.prKey}`}
+        >
+          {data.error}
+        </p>
       ) : null}
 
       <Handle type="source" position={Position.Bottom} className={cn("!size-2 !border-0", meta.handle)} />

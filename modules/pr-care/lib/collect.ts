@@ -3,6 +3,8 @@ import { CARE_ORG, CARE_SIGNATURE, type CareComment, type CareHistoryEntry, type
 import { summarizeChecks } from "@/modules/pr-care/lib/pending";
 import { hasPrDecisionMarker } from "@/modules/pr-decisions/lib/pr-decisions-commands";
 import { GhCommandError, defaultRunner, type CommandRunner } from "@/modules/prs/lib/gh-client";
+import { listCareEnabledRepositorySlugs } from "@/modules/prs/lib/monitored-repositories-service";
+import { repositoriesMatch } from "@/modules/prs/lib/repository-actions";
 
 const FT_PATTERN = /\bFT-(\d+)\b/gi;
 const PR_FIELDS =
@@ -241,21 +243,40 @@ async function collectOne(repo: string, number: number, author: string, run: Com
   };
 }
 
-/** Every open PR of `author` in the org, with checks, review threads and conversation. */
-export async function collectCarePrs(author: string, run: CommandRunner = defaultRunner): Promise<CareRawPr[]> {
+/** Keeps only hits whose repo is in the care-enabled slug list (strict: empty → none). */
+export function filterCareSearchHits<T extends { repository: { name: string } }>(
+  hits: T[],
+  careSlugs: readonly string[]
+): T[] {
+  if (careSlugs.length === 0) {
+    return [];
+  }
+  return hits.filter((hit) =>
+    careSlugs.some((slug) => repositoriesMatch(hit.repository.name, slug))
+  );
+}
+
+/** Every open PR of `author` in care-enabled repos, with checks, review threads and conversation. */
+export async function collectCarePrs(
+  author: string,
+  run: CommandRunner = defaultRunner,
+  careSlugs?: readonly string[]
+): Promise<CareRawPr[]> {
   const found = searchSchema.parse(
     await ghJson(
       ["search", "prs", "--owner", CARE_ORG, "--author", author, "--state", "open", "--limit", "100", "--json", "repository,number"],
       run
     )
   );
-  const results: CareRawPr[] = new Array(found.length);
+  const slugs = careSlugs ?? (await listCareEnabledRepositorySlugs());
+  const filtered = filterCareSearchHits(found, slugs);
+  const results: CareRawPr[] = new Array(filtered.length);
   let next = 0;
   await Promise.all(
-    Array.from({ length: Math.min(COLLECT_CONCURRENCY, found.length) }, async () => {
-      while (next < found.length) {
+    Array.from({ length: Math.min(COLLECT_CONCURRENCY, filtered.length) }, async () => {
+      while (next < filtered.length) {
         const index = next++;
-        results[index] = await collectOne(found[index].repository.name, found[index].number, author, run);
+        results[index] = await collectOne(filtered[index].repository.name, filtered[index].number, author, run);
       }
     })
   );

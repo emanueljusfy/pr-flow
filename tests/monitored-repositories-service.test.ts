@@ -34,8 +34,22 @@ describe("seedMonitoredRepositoriesFromEnvIfEmpty", () => {
     await seedMonitoredRepositoriesFromEnvIfEmpty();
 
     expect(insertMonitoredRepositoriesBatch).toHaveBeenCalledWith([
-      { repository: "acme/a", defaultBranch: "master", sortOrder: 0 },
-      { repository: "acme/b", defaultBranch: "master", sortOrder: 1 }
+      {
+        repository: "acme/a",
+        defaultBranch: "master",
+        sortOrder: 0,
+        monitorEnabled: true,
+        careEnabled: false,
+        reviewAuthors: null
+      },
+      {
+        repository: "acme/b",
+        defaultBranch: "master",
+        sortOrder: 1,
+        monitorEnabled: true,
+        careEnabled: false,
+        reviewAuthors: null
+      }
     ]);
   });
 });

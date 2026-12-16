@@ -333,11 +333,22 @@ export function buildCareAgentGraph(
   };
 }
 
+/**
+ * Agent reported conflict resolved: drop the collect-time conflict pill and treat the PR as
+ * mergeable for the rest of this round (GitHub may still lag until the next collect).
+ */
+export function markCareConflictResolved(pr: CarePr): void {
+  pr.pending = pr.pending.filter((item) => item !== "conflict");
+  if (pr.mergeable === "CONFLICTING") {
+    pr.mergeable = "MERGEABLE";
+  }
+}
+
 export function setCareAgentStatus(
   graph: CareLiveGraph,
   prKey: string,
   status: CareAgentNodeStatus,
-  detail?: { summary?: string; error?: string }
+  detail?: { summary?: string; error?: string; pending?: CarePending[] }
 ): CareLiveGraph {
   const id = careAgentNodeId(prKey);
   return {
@@ -350,7 +361,8 @@ export function setCareAgentStatus(
         ...agent,
         status,
         summary: detail?.summary ?? agent.summary,
-        error: detail?.error ?? (status === "failed" ? agent.error : undefined)
+        error: detail?.error ?? (status === "failed" ? agent.error : undefined),
+        ...(detail?.pending !== undefined ? { pending: detail.pending } : {})
       };
     })
   };

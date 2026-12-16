@@ -2,6 +2,8 @@ import { careLocalDay, careLocalHour } from "@/modules/pr-care/lib/care-time";
 import {
   CARE_GDC_REVIEWER,
   CARE_REMINDER_HOUR,
+  careCitedPrKeys,
+  careItemKind,
   isJustrackerRepo,
   type CareChecks,
   type CareContext,
@@ -90,8 +92,33 @@ function sameList(a: readonly string[] | undefined, b: readonly string[]): boole
   return a !== undefined && a.length === b.length && a.every((value, index) => value === b[index]);
 }
 
+function shouldRecheckWait(
+  items: readonly CareDecisionItem[],
+  seen: CarePrState,
+  now: Date,
+  closedKeys: ReadonlySet<string>
+): boolean {
+  const waits = items.filter((item) => careItemKind(item) === "wait");
+  if (waits.length === 0) {
+    return false;
+  }
+  const cited = waits.flatMap((item) => careCitedPrKeys(item.what, item.task, item.proposal, item.link));
+  if (cited.some((key) => closedKeys.has(key))) {
+    return true;
+  }
+  return (
+    careLocalHour(now) >= CARE_REMINDER_HOUR && seen.decisions?.waitCheckedOn !== careLocalDay(now)
+  );
+}
+
 /** Applies the routine state to one PR: what is new, what waits and what the round still owes. */
-export function computeCarePr(raw: CareRawPr, state: CareState, author: string, now: Date): CarePr {
+export function computeCarePr(
+  raw: CareRawPr,
+  state: CareState,
+  author: string,
+  now: Date,
+  closedKeys: ReadonlySet<string> = new Set()
+): CarePr {
   const seen: CarePrState = state.prs[raw.key] ?? { threads: {}, conversation: {} };
   const context = careContext(raw, state.global);
   const decisions: CareDecisionItem[] = withDecisionIds(seen.decisions?.items ?? []);
@@ -159,6 +186,9 @@ export function computeCarePr(raw: CareRawPr, state: CareState, author: string, 
   ) {
     pending.push("remind_decision");
   }
+  if (shouldRecheckWait(decisions, seen, now, closedKeys)) {
+    pending.push("recheck_wait");
+  }
   if (pr.mergeable === "CONFLICTING" && seen.conflictSha !== pr.sha) {
     pending.push("conflict");
   }
@@ -203,12 +233,13 @@ export type CareCollection = {
 };
 
 export function buildCareCollection(raws: readonly CareRawPr[], state: CareState, author: string, now: Date): CareCollection {
-  const prs = raws.map((raw) => computeCarePr(raw, state, author, now));
-  const laneDaily = careLocalHour(now) >= CARE_REMINDER_HOUR && state.global.laneDay !== careLocalDay(now);
-  const open = new Set(prs.map((pr) => pr.key));
+  const open = new Set(raws.map((raw) => raw.key));
   const closed = Object.entries(state.prs)
     .filter(([key, value]) => !open.has(key) && !value.closed)
     .map(([key]) => key);
+  const closedKeys = new Set(closed);
+  const prs = raws.map((raw) => computeCarePr(raw, state, author, now, closedKeys));
+  const laneDaily = careLocalHour(now) >= CARE_REMINDER_HOUR && state.global.laneDay !== careLocalDay(now);
   let attention = prs.filter((pr) => pr.pending.length > 0).map((pr) => pr.key);
   if (laneDaily && attention.length === 0) {
     attention = ["lane_daily"];

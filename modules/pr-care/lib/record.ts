@@ -123,7 +123,8 @@ export function applyCareRound(input: {
     if (pr.pending.includes("ci")) {
       seen.ciSeen = { sha: pr.sha, failures: pr.checks.failures };
     }
-    if (pr.pending.includes("conflict")) {
+    // Pending may already be cleared when the agent reported conflict resolved this round.
+    if (pr.pending.includes("conflict") || result.conflict === "resolved" || result.conflict === "aborted") {
       seen.conflictSha = pr.sha;
     }
     if (pr.pending.includes("changes_requested")) {
@@ -167,11 +168,18 @@ export function applyCareRound(input: {
           items,
           since: hadItems ? (previous?.since ?? null) : careIsoSeconds(now),
           remindedOn: hadItems ? (previous?.remindedOn ?? null) : today,
+          waitCheckedOn: pr.pending.includes("recheck_wait")
+            ? today
+            : hadItems
+              ? (previous?.waitCheckedOn ?? null)
+              : null,
           lastId: usedId
         };
       } else {
         delete seen.decisions;
       }
+    } else if (pr.pending.includes("recheck_wait") && seen.decisions) {
+      seen.decisions.waitCheckedOn = today;
     }
     seen.last = result.summary;
   }

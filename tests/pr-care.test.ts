@@ -3,7 +3,14 @@ import { careAgentArgs, careAgentResultSchema } from "@/modules/pr-care/lib/agen
 import { buildCareAgentPrompt } from "@/modules/pr-care/lib/agent-prompt";
 import { careChannelPrRefs, careMergeMessage, isCareChannelDue, runCareChannel } from "@/modules/pr-care/lib/channel";
 import { buildCareDm } from "@/modules/pr-care/lib/dm";
-import { careItemKind, type CareResult } from "@/modules/pr-care/lib/domain";
+import {
+  CARE_AGENT_PENDING,
+  CARE_WAIT_DETAIL_MAX,
+  careCitedPrKeys,
+  careItemKind,
+  careWaitDetail,
+  type CareResult
+} from "@/modules/pr-care/lib/domain";
 import { planCareLanes } from "@/modules/pr-care/lib/lanes";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import { buildCareCollection, computeCarePr, summarizeChecks } from "@/modules/pr-care/lib/pending";
@@ -371,6 +378,92 @@ describe("careItemKind", () => {
   });
 });
 
+describe("careWaitDetail and cited PRs", () => {
+  it("prefers task and truncates long what", () => {
+    expect(careWaitDetail({ task: "esperar lawsuit#622", what: "x".repeat(900) })).toBe("esperar lawsuit#622");
+    const long = "x".repeat(900);
+    const detail = careWaitDetail({ what: long });
+    expect(detail.length).toBeLessThanOrEqual(CARE_WAIT_DETAIL_MAX);
+    expect(detail.endsWith("…")).toBe(true);
+    expect(detail).not.toContain("x".repeat(200));
+  });
+
+  it("extracts repo#n citations", () => {
+    expect(careCitedPrKeys("depende do jusfy-lawsuit#622 e do jusfy/backend#1")).toEqual([
+      "jusfy-lawsuit#622",
+      "backend#1"
+    ]);
+  });
+});
+
+describe("recheck_wait", () => {
+  it("schedules a daily wait recheck that calls the agent, not every round", () => {
+    expect(CARE_AGENT_PENDING).toContain("recheck_wait");
+    const waitItem = {
+      id: "D1",
+      what: "depende do Leo",
+      task: "esperar review do Leo",
+      wait: true as const
+    };
+    const due = withDecision({
+      decisions: {
+        items: [waitItem],
+        since: null,
+        remindedOn: "2026-12-15",
+        waitCheckedOn: "2026-12-14",
+        lastId: 1
+      },
+      laneSeen: "FT-6161|false"
+    });
+    expect(computeCarePr(rawPr(), due, AUTHOR, NOW).pending).toContain("recheck_wait");
+
+    const doneToday = withDecision({
+      decisions: {
+        items: [waitItem],
+        since: null,
+        remindedOn: "2026-12-15",
+        waitCheckedOn: "2026-12-15",
+        lastId: 1
+      },
+      laneSeen: "FT-6161|false"
+    });
+    expect(computeCarePr(rawPr(), doneToday, AUTHOR, NOW).pending).not.toContain("recheck_wait");
+  });
+
+  it("rechecks wait when a cited PR closes this round", () => {
+    const state = careState({
+      "jusfy-backend#3906": {
+        threads: {},
+        conversation: {},
+        laneSeen: "FT-6161|false",
+        decisions: {
+          items: [
+            {
+              id: "D1",
+              what: "x".repeat(900),
+              task: "esperar jusfy-lawsuit#622 subir em prd e review do Leo",
+              wait: true
+            }
+          ],
+          since: null,
+          remindedOn: "2026-12-15",
+          waitCheckedOn: "2026-12-15",
+          lastId: 1
+        }
+      },
+      "jusfy-lawsuit#622": { threads: {}, conversation: {} }
+    });
+    const collection = buildCareCollection(
+      [rawPr({ repo: "jusfy-backend", number: 3906 })],
+      state,
+      AUTHOR,
+      NOW
+    );
+    expect(collection.closed).toContain("jusfy-lawsuit#622");
+    expect(collection.prs[0]?.pending).toContain("recheck_wait");
+  });
+});
+
 describe("buildCareDm", () => {
   const base = { lanes: null, laneDaily: false, channel: null, notes: [], baseUrl: "http://localhost:3847", now: NOW };
 
@@ -407,7 +500,14 @@ describe("buildCareDm", () => {
   it("DM only wait", () => {
     const after = withDecision({
       decisions: {
-        items: [{ id: "D1", what: "depende do jusfy-lawsuit#622 subir em prd e de novo review do Leo", wait: true }],
+        items: [
+          {
+            id: "D1",
+            what: "depende do jusfy-lawsuit#622 subir em prd e de novo review do Leo",
+            task: "esperar jusfy-lawsuit#622 subir em prd e review do Leo",
+            wait: true
+          }
+        ],
         since: "2026-12-15T12:30:25Z",
         remindedOn: "2026-12-15",
         lastId: 1
@@ -417,8 +517,30 @@ describe("buildCareDm", () => {
     const dm = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() });
     expect(dm.main.buttons).toEqual([]);
     expect(dm.main.text).toContain("Esperando outra pessoa");
-    expect(dm.main.text).toContain("depende do jusfy-lawsuit#622");
+    expect(dm.main.text).toContain("esperar jusfy-lawsuit#622 subir em prd e review do Leo");
     expect(dm.thread[0]?.buttons).toEqual([]);
+    expect(dm.thread[0]?.text).toContain("**Esperando:** esperar jusfy-lawsuit#622");
+    expect(dm.thread[0]?.text).not.toContain("depende do jusfy-lawsuit#622 subir em prd e de novo review do Leo");
+  });
+
+  it("DM truncates long wait what without task", () => {
+    const long = `Contexto longo ${"x".repeat(900)} jusfy-lawsuit#622`;
+    const state = withDecision({
+      decisions: {
+        items: [{ id: "D1", what: long, wait: true }],
+        since: "2026-12-15T12:30:25Z",
+        remindedOn: "2026-12-15",
+        waitCheckedOn: "2026-12-15",
+        lastId: 1
+      }
+    });
+    const prs = buildCareCollection([rawPr()], state, AUTHOR, NOW).prs;
+    const dm = buildCareDm({ ...base, prs, before: state, after: state, results: new Map() });
+    expect(dm.changed).toBe(false);
+    expect(dm.main.text).toContain("**Esperando**");
+    expect(dm.main.text).toContain("…");
+    expect(dm.main.text).not.toContain("x".repeat(200));
+    expect(dm.thread).toEqual([]);
   });
 
   it("DM mixed kinds", () => {
@@ -666,6 +788,8 @@ describe("agent contract", () => {
     expect(prompt).toContain("`espera`");
     expect(prompt).toContain("`manual`");
     expect(prompt).toContain("`decisao`");
+    expect(prompt).toContain("reavaliar_espera");
+    expect(prompt).toContain("`fazer` é obrigatório em todo item");
   });
 
   it("wait or manual blocks ready", () => {

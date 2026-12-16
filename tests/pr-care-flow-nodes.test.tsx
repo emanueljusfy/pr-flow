@@ -416,6 +416,37 @@ describe("CareAgentNode links", () => {
     expect(screen.queryByRole("button", { name: copy.decideAria("repo#wait") })).toBeNull();
     expect(screen.queryByRole("button", { name: copy.actionAria("repo#wait") })).toBeNull();
   });
+
+  it("clamps long summary and error to one line with full text in title", () => {
+    const summary =
+      "Merge da main resolvendo conflito em env.schema.spec.ts (100 testes do spec e 408 do módulo justracker passando)";
+    const error = "agente falhou: timeout depois de tentar merge e rodar a suíte inteira de novo";
+    render(
+      <CareAgentNode
+        id="agent:repo#long"
+        data={{
+          id: "agent:repo#long",
+          prKey: "repo#long",
+          repo: "repo",
+          number: 99,
+          ft: "FT-1",
+          pending: ["conflict"],
+          status: "succeeded",
+          label: "repo#long",
+          summary,
+          error
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    const summaryEl = screen.getByTestId("care-agent-summary-repo#long");
+    expect(summaryEl).toHaveClass("line-clamp-1");
+    expect(summaryEl).toHaveAttribute("title", summary);
+    const errorEl = screen.getByTestId("care-agent-error-repo#long");
+    expect(errorEl).toHaveClass("line-clamp-1");
+    expect(errorEl).toHaveAttribute("title", error);
+  });
 });
 
 describe("CarePhaseNode duration and live counter", () => {

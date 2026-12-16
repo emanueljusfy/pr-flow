@@ -7,18 +7,27 @@ import type {
 const listMonitoredRepositories = vi.fn();
 const getMonitoredRepositoryBySlug = vi.fn();
 const insertMonitoredRepository = vi.fn();
+const updateMonitoredRepository = vi.fn();
 const deleteMonitoredRepositoryBySlug = vi.fn();
 const ensureMonitoredRepositoriesReady = vi.fn();
+const getAiReviewConfig = vi.fn();
+const updateAiReviewConfig = vi.fn();
 
 vi.mock("@/modules/prs/lib/monitored-repository-repository", () => ({
   listMonitoredRepositories: (...args: unknown[]) => listMonitoredRepositories(...args),
   getMonitoredRepositoryBySlug: (...args: unknown[]) => getMonitoredRepositoryBySlug(...args),
   insertMonitoredRepository: (...args: unknown[]) => insertMonitoredRepository(...args),
+  updateMonitoredRepository: (...args: unknown[]) => updateMonitoredRepository(...args),
   deleteMonitoredRepositoryBySlug: (...args: unknown[]) => deleteMonitoredRepositoryBySlug(...args)
 }));
 
 vi.mock("@/modules/prs/lib/monitored-repositories-service", () => ({
   ensureMonitoredRepositoriesReady: (...args: unknown[]) => ensureMonitoredRepositoriesReady(...args)
+}));
+
+vi.mock("@/modules/pr-ai-review/lib/repository", () => ({
+  getAiReviewConfig: (...args: unknown[]) => getAiReviewConfig(...args),
+  updateAiReviewConfig: (...args: unknown[]) => updateAiReviewConfig(...args)
 }));
 
 import {
@@ -50,10 +59,30 @@ function fakeCatalog(
   };
 }
 
+
+function monitoredRow(repository: string, overrides: Record<string, unknown> = {}) {
+  return {
+    id: "1",
+    repository,
+    defaultBranch: "main",
+    sortOrder: 0,
+    monitorEnabled: true,
+    careEnabled: false,
+    reviewAuthors: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+    ...overrides
+  };
+}
+
 describe("getRepositoryCatalog", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ensureMonitoredRepositoriesReady.mockResolvedValue(undefined);
+    getAiReviewConfig.mockResolvedValue({ cwd: null });
+    updateAiReviewConfig.mockImplementation(async (patch: { cwd?: string | null }) => ({
+      cwd: patch.cwd ?? null
+    }));
   });
 
   it("catalog without q is top 10 union monitored", async () => {
@@ -61,14 +90,7 @@ describe("getRepositoryCatalog", () => {
       repo(`acme/app-${index}`, `2026-01-${String(index + 1).padStart(2, "0")}T00:00:00Z`)
     );
     listMonitoredRepositories.mockResolvedValue([
-      {
-        id: "1",
-        repository: "acme/legacy",
-        defaultBranch: "master",
-        sortOrder: 0,
-        createdAt: new Date(),
-        updatedAt: new Date()
-      }
+      monitoredRow("acme/legacy", { defaultBranch: "master" })
     ]);
 
     const result = await getRepositoryCatalog({ catalog: fakeCatalog(accessible) });
@@ -84,14 +106,7 @@ describe("getRepositoryCatalog", () => {
 
   it("enabled flag matches monitored rows", async () => {
     listMonitoredRepositories.mockResolvedValue([
-      {
-        id: "1",
-        repository: "acme/a",
-        defaultBranch: "main",
-        sortOrder: 0,
-        createdAt: new Date(),
-        updatedAt: new Date()
-      }
+      monitoredRow("acme/a", { defaultBranch: "main" })
     ]);
 
     const result = await getRepositoryCatalog({
@@ -105,14 +120,14 @@ describe("getRepositoryCatalog", () => {
     if (result.status !== "ok") {
       return;
     }
-    expect(result.repositories.find((row) => row.repository === "acme/a")?.enabled).toBe(true);
-    expect(result.repositories.find((row) => row.repository === "acme/b")?.enabled).toBe(false);
+    expect(result.repositories.find((row) => row.repository === "acme/a")?.monitorEnabled).toBe(true);
+    expect(result.repositories.find((row) => row.repository === "acme/b")?.monitorEnabled).toBe(false);
   });
 
   it("empty catalog when no accessible and no monitored", async () => {
     listMonitoredRepositories.mockResolvedValue([]);
     const result = await getRepositoryCatalog({ catalog: fakeCatalog([]) });
-    expect(result).toEqual({ status: "ok", repositories: [] });
+    expect(result).toEqual({ status: "ok", repositories: [], cwd: null });
   });
 
   it("disabled monitored outside top 10 leaves catalog", async () => {
@@ -121,14 +136,7 @@ describe("getRepositoryCatalog", () => {
     );
 
     listMonitoredRepositories.mockResolvedValue([
-      {
-        id: "1",
-        repository: "acme/app-0",
-        defaultBranch: "main",
-        sortOrder: 0,
-        createdAt: new Date(),
-        updatedAt: new Date()
-      }
+      monitoredRow("acme/app-0", { defaultBranch: "main" })
     ]);
     const withMonitored = await getRepositoryCatalog({ catalog: fakeCatalog(accessible) });
     expect(withMonitored.status).toBe("ok");
@@ -160,7 +168,7 @@ describe("getRepositoryCatalog", () => {
       return;
     }
     expect(result.repositories).toEqual([
-      expect.objectContaining({ repository: "acme/app-0", enabled: false })
+      expect.objectContaining({ repository: "acme/app-0", monitorEnabled: false, careEnabled: false, reviewAuthors: null })
     ]);
   });
 
@@ -183,7 +191,7 @@ describe("getRepositoryCatalog", () => {
       return;
     }
     expect(result.repositories).toEqual([
-      expect.objectContaining({ repository: "jusfy/lilsuit", enabled: false })
+      expect.objectContaining({ repository: "jusfy/lilsuit", monitorEnabled: false, careEnabled: false, reviewAuthors: null })
     ]);
   });
 });
@@ -192,6 +200,7 @@ describe("setRepositoryMonitoringEnabled", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     ensureMonitoredRepositoriesReady.mockResolvedValue(undefined);
+    getAiReviewConfig.mockResolvedValue({ cwd: null });
     listMonitoredRepositories.mockResolvedValue([]);
     getMonitoredRepositoryBySlug.mockResolvedValue(null);
   });
@@ -225,6 +234,9 @@ describe("setRepositoryMonitoringEnabled", () => {
       repository: "acme/app",
       defaultBranch: "main",
       sortOrder: 0,
+       monitorEnabled: true,
+      careEnabled: false,
+      reviewAuthors: null,
       createdAt: new Date(),
       updatedAt: new Date()
     });
@@ -238,7 +250,10 @@ describe("setRepositoryMonitoringEnabled", () => {
     expect(insertMonitoredRepository).toHaveBeenCalledWith({
       repository: "acme/app",
       defaultBranch: "main",
-      sortOrder: 0
+      sortOrder: 0,
+      monitorEnabled: true,
+      careEnabled: false,
+      reviewAuthors: null
     });
 
     insertMonitoredRepository.mockResolvedValue({
@@ -246,18 +261,14 @@ describe("setRepositoryMonitoringEnabled", () => {
       repository: "jusfy/lilsuit",
       defaultBranch: "main",
       sortOrder: 1,
+       monitorEnabled: true,
+      careEnabled: false,
+      reviewAuthors: null,
       createdAt: new Date(),
       updatedAt: new Date()
     });
     listMonitoredRepositories.mockResolvedValue([
-      {
-        id: "1",
-        repository: "acme/app",
-        defaultBranch: "main",
-        sortOrder: 0,
-        createdAt: new Date(),
-        updatedAt: new Date()
-      }
+      monitoredRow("acme/app", { defaultBranch: "main" })
     ]);
 
     const viaResolve = await setRepositoryMonitoringEnabled({
@@ -269,7 +280,115 @@ describe("setRepositoryMonitoringEnabled", () => {
     expect(insertMonitoredRepository).toHaveBeenCalledWith({
       repository: "jusfy/lilsuit",
       defaultBranch: "main",
-      sortOrder: 1
+      sortOrder: 1,
+      monitorEnabled: true,
+      careEnabled: false,
+      reviewAuthors: null
     });
   });
+
+  it("monitor on persists and appears on catalog GET", async () => {
+    insertMonitoredRepository.mockResolvedValue(
+      monitoredRow("jusfy/jusfy-lawsuit", { defaultBranch: "master" })
+    );
+    const catalog = fakeCatalog([repo("jusfy/jusfy-lawsuit", "2026-01-01T00:00:00Z")]);
+    const put = await setRepositoryMonitoringEnabled({
+      repository: "jusfy/jusfy-lawsuit",
+      enabled: true,
+      catalog
+    });
+    expect(put.status).toBe("ok");
+    if (put.status === "ok") {
+      expect(put.repository?.monitorEnabled).toBe(true);
+    }
+
+    listMonitoredRepositories.mockResolvedValue([
+      monitoredRow("jusfy/jusfy-lawsuit", { defaultBranch: "master" })
+    ]);
+    const get = await getRepositoryCatalog({ catalog });
+    expect(get.status).toBe("ok");
+    if (get.status === "ok") {
+      expect(
+        get.repositories.find((row) => row.repository === "jusfy/jusfy-lawsuit")?.monitorEnabled
+      ).toBe(true);
+    }
+  });
+
+  it("search includes accessible org repo for import", async () => {
+    listMonitoredRepositories.mockResolvedValue([]);
+    const result = await getRepositoryCatalog({
+      q: "lawsuit",
+      catalog: fakeCatalog([repo("jusfy/jusfy-lawsuit", "2026-01-01T00:00:00Z")])
+    });
+    expect(result.status).toBe("ok");
+    if (result.status === "ok") {
+      expect(result.repositories.some((row) => row.repository === "jusfy/jusfy-lawsuit")).toBe(
+        true
+      );
+    }
+  });
 });
+
+describe("setRepositoryActions lifecycle", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    ensureMonitoredRepositoriesReady.mockResolvedValue(undefined);
+    getAiReviewConfig.mockResolvedValue({ cwd: null });
+    listMonitoredRepositories.mockResolvedValue([]);
+    getMonitoredRepositoryBySlug.mockResolvedValue(null);
+  });
+
+  it("PUT reviewAuthors null with no flags deletes row", async () => {
+    const { setRepositoryActions } = await import(
+      "@/modules/settings/lib/repository-discovery-service"
+    );
+    getMonitoredRepositoryBySlug.mockResolvedValue(
+      monitoredRow("acme/app", {
+        monitorEnabled: false,
+        careEnabled: false,
+        reviewAuthors: ["cavanus"]
+      })
+    );
+    deleteMonitoredRepositoryBySlug.mockResolvedValue(true);
+
+    const result = await setRepositoryActions({
+      repository: "acme/app",
+      reviewAuthors: null,
+      catalog: fakeCatalog([repo("acme/app", null)])
+    });
+
+    expect(result.status).toBe("ok");
+    expect(deleteMonitoredRepositoryBySlug).toHaveBeenCalledWith("acme/app");
+  });
+
+  it("PUT reviewAuthors empty array keeps review participation", async () => {
+    const { setRepositoryActions } = await import(
+      "@/modules/settings/lib/repository-discovery-service"
+    );
+    insertMonitoredRepository.mockResolvedValue(
+      monitoredRow("acme/app", {
+        monitorEnabled: false,
+        careEnabled: false,
+        reviewAuthors: []
+      })
+    );
+
+    const result = await setRepositoryActions({
+      repository: "acme/app",
+      reviewAuthors: [],
+      catalog: fakeCatalog([repo("acme/app", null)])
+    });
+
+    expect(result.status).toBe("ok");
+    expect(insertMonitoredRepository).toHaveBeenCalledWith(
+      expect.objectContaining({
+        repository: "acme/app",
+        reviewAuthors: [],
+        monitorEnabled: false,
+        careEnabled: false
+      })
+    );
+    expect(deleteMonitoredRepositoryBySlug).not.toHaveBeenCalled();
+  });
+});
+

@@ -7,7 +7,10 @@ export type GithubAccessibleRepository = {
 export type RepositoryCatalogItem = {
   repository: string;
   defaultBranch: string;
-  enabled: boolean;
+  monitorEnabled: boolean;
+  careEnabled: boolean;
+  /** `null` = outside Revisor IA; `[]` = any author; otherwise allowlist. */
+  reviewAuthors: string[] | null;
   lastAuthoredCommitAt: string | null;
 };
 

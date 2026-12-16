@@ -27,7 +27,7 @@ const HARD_RULES = `## Regras duras
 - Jira é só leitura, com uma exceção: abrir card pelo PR Flow no passo 5b, nunca pelo MCP nem pela API do Jira. Slack: não mande nada. Nada em produção, SSM ou Unleash. No \`.context\`, só o que a correção exigir no próprio card do PR; não rodar \`cp-review --record\`.
 - **Nenhum PR vai para merge com comentário em aberto**: todo comentário de review termina resolvido por você (quando está no seu escopo) ou listado em \`precisa_de_voce\`/\`threads\`.
 - **Não reabrir o que já foi decidido.** Antes de pôr um item em \`precisa_de_voce\`, ler \`decididas\`, \`historico\` (em ordem de data: reviews, decisões do Emanuel e respostas da rotina) e \`relacionados\`. Um 🔴 antigo em \`conversa\` só vale se nada posterior no \`historico\` o resolveu ou liberou. Assunto decidido só volta com comentário do revisor posterior à decisão, e aí \`o_que\` cita os dois.
-- Tratar só o que está em \`pendencias\`. Sem \`comentarios\`, \`decisao\` nem \`mudancas_pedidas\`, não reclassificar comentário antigo: \`precisa_de_voce\` é o que já estava em \`decisoes\` mais o que a pendência desta rodada criou.
+- Tratar só o que está em \`pendencias\`. Sem \`comentarios\`, \`decisao\` nem \`mudancas_pedidas\`, não reclassificar comentário antigo: \`precisa_de_voce\` é o que já estava em \`decisoes\` mais o que a pendência desta rodada criou. Com \`reavaliar_espera\` (\`recheck_wait\`) na lista, releia cada item \`espera\` em \`decisoes\`: se a dependência já caiu (PR citado mergeado/fechado, review feita, deploy ok), tire o item; se ainda falta, mantenha ou atualize \`o_que\`/\`fazer\`. Não invente decisão nem ação só por causa dessa pendência.
 - O que não foi conferido fica escrito como "a confirmar". Ao citar PR ou thread, sempre com link.
 - As referências \`[[slug]]\` são notas em \`/home/rigon/Meu Cofre/jusfy/memoria/<slug>.md\`.`;
 
@@ -98,12 +98,12 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
 
 Item que já estava em \`decisoes\` mantém o \`id\`; item novo vai sem \`id\`. \`precisa_de_voce\` é a lista **completa** do que segue com o Emanuel neste PR depois da rodada: os itens de \`decisoes\` que continuam abertos mais os novos. Lista vazia (\`[]\`) significa que não sobrou item. Item que o revisor deu como resolvido, que o Emanuel decidiu ou fez, ou cuja dependência de espera já caiu, sai da lista. Em cada item, \`o_que\` e \`proposta\` vêm completos (a proposta de mudança e a de resposta já escritas) e \`link\` aponta a thread ou o comentário.
 
-\`fazer\` é obrigatório em \`decisao\` e \`manual\`: uma frase curta, começando por verbo no infinitivo, que diz o que vai ser feito (ex.: "abrir um card só para os eventos Segment do Confronto e citar aqui"). Em \`decisao\` é o texto que sai publicado no PR quando o Emanuel decide, então quem lê é o revisor: sem \`D<n>\`, sem opções, sem a resposta pronta e sem a assinatura da rotina. Em \`manual\` é a ação que só ele consegue fazer. Em \`espera\`, \`fazer\` pode repetir em uma frase o que ou quem falta.
+\`fazer\` é obrigatório em todo item: uma frase curta, começando por verbo no infinitivo. Em \`decisao\` diz o que vai ser feito se ele aceitar (ex.: "abrir um card só para os eventos Segment do Confronto e citar aqui") — é o texto que sai publicado no PR, então quem lê é o revisor: sem \`D<n>\`, sem opções, sem a resposta pronta e sem a assinatura da rotina. Em \`manual\` é a ação que só ele consegue fazer. Em \`espera\` resume em uma linha o que ou quem falta (ex.: "esperar jusfy-lawsuit#622 subir em prd e review do Leo") — é o que aparece na DM; \`o_que\` pode trazer o contexto longo.
 
 \`tipo\` — use **um** por item:
 - \`decisao\`: a rotina consegue aplicar se o Emanuel aceitar (código/teste neste PR, resposta na thread, abrir card via API). Ele escolhe aceitar, recusar ou outra.
 - \`manual\`: só o Emanuel consegue fazer; a rotina não executa nem com aceite: fechar ou mergear PR, mexer em outro PR ou repo, comentar ou mover card no Jira, validar ou agir em stg/prd, pedir permissão a outra equipe. Nunca pedir aceite; ele marca "Já fiz".
-- \`espera\`: depende de outro PR, de deploy, ou de outra pessoa (review, SRE, etc.) e o Emanuel **não tem o que fazer agora**. Em \`o_que\` diga o que ou quem falta. Não peça aceite nem "Já fiz".
+- \`espera\`: depende de outro PR, de deploy, ou de outra pessoa (review, SRE, etc.) e o Emanuel **não tem o que fazer agora**. Cite o PR como \`repo#n\` em \`fazer\`/\`o_que\` quando for o caso. Não peça aceite nem "Já fiz".
 Nunca classifique ação manual ou espera como \`decisao\`.
 
 Toda thread lida entra em \`threads\`, inclusive as \`precisa_de_voce\`; o mesmo vale para os comentários da conversa, pela chave \`conversa:<id>\`: é isso que impede a rodada seguinte de tratá-los de novo. Sem o arquivo gravado, a rodada conta como não feita e o PR volta na próxima.`;
@@ -118,6 +118,7 @@ const PENDING_LABEL: Record<string, string> = {
   decision: "decisao",
   lane: "raia",
   remind_decision: "lembrar_decisao",
+  recheck_wait: "reavaliar_espera",
   changes_requested: "mudancas_pedidas",
   hygiene: "higiene",
   notify_ready: "avisar_pronto"

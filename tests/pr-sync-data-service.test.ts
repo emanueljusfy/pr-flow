@@ -3,24 +3,24 @@ import { getPrSyncData, toMonitorApiResponse } from "@/modules/prs/lib/pr-sync-d
 import { GhCommandError, GhUnauthenticatedError } from "@/modules/prs/lib/gh-client";
 
 const saveGithubLogin = vi.fn().mockResolvedValue(undefined);
-const getAiReviewConfig = vi.fn();
+const listReviewRepositoryFilters = vi.fn();
 
 vi.mock("@/modules/app/lib/github-login-repository", () => ({
   saveGithubLogin: (...args: unknown[]) => saveGithubLogin(...args)
 }));
 
-vi.mock("@/modules/pr-ai-review/lib/repository", () => ({
-  getAiReviewConfig: (...args: unknown[]) => getAiReviewConfig(...args)
-}));
+vi.mock("@/modules/prs/lib/monitored-repositories-service", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("@/modules/prs/lib/monitored-repositories-service")>();
+  return {
+    ...actual,
+    listReviewRepositoryFilters: (...args: unknown[]) => listReviewRepositoryFilters(...args),
+    ensureMonitoredRepositoriesReady: vi.fn().mockResolvedValue(undefined)
+  };
+});
 
 describe("getPrSyncData", () => {
   beforeEach(() => {
-    getAiReviewConfig.mockResolvedValue({
-      authorLogins: [],
-      repoPattern: "",
-      cwd: null,
-      defaults: { authorLogins: [], repoPattern: "", cwd: null }
-    });
+    listReviewRepositoryFilters.mockResolvedValue([]);
   });
 
   it("persiste githubLogin no banco apos sync com sucesso", async () => {
@@ -33,12 +33,9 @@ describe("getPrSyncData", () => {
   });
 
   it("passes effective AI review author and repo filter to buildReviewerQueue", async () => {
-    getAiReviewConfig.mockResolvedValue({
-      authorLogins: ["felipegmotta"],
-      repoPattern: "jusfy-lawsuit",
-      cwd: null,
-      defaults: { authorLogins: [], repoPattern: "", cwd: null }
-    });
+    listReviewRepositoryFilters.mockResolvedValue([
+      { repository: "jusfy/jusfy-lawsuit", authorLogins: ["felipegmotta"] }
+    ]);
     const collector = vi.fn().mockResolvedValue({
       githubLogin: "emanueljusfy",
       prs: [

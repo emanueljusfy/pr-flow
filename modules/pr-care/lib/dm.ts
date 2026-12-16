@@ -3,6 +3,7 @@ import {
   CARE_ORG,
   CARE_SLACK_MESSAGE_MAX,
   careItemKind,
+  careWaitDetail,
   type CareChannelOutcome,
   type CareDecisionItem,
   type CareLanePlan,
@@ -98,17 +99,13 @@ function itemTaskLine(item: CareDecisionItem): string {
   return (item.task ?? item.what).replace(/\s+/g, " ").trim();
 }
 
-function waitDetail(item: CareDecisionItem): string {
-  return (item.what || item.proposal || item.task || "a confirmar").replace(/\s+/g, " ").trim();
-}
-
 function decisionReply(pr: CarePr, item: CareDecisionItem, baseUrl: string): CareDmMessage[] {
   const kind = careItemKind(item);
   if (kind === "wait") {
+    const detail = careWaitDetail(item);
     const text = [
       `**${item.id}** · ${prLink(pr)} · ${pr.ft ?? "—"}`,
-      item.link ? `${item.what} ([thread](${item.link}))` : item.what,
-      `**Esperando:** ${waitDetail(item)}`,
+      item.link ? `**Esperando:** ${detail} ([thread](${item.link}))` : `**Esperando:** ${detail}`,
       `_Nada pra você fazer agora; a rotina tira isso quando a dependência cair._`
     ].join("\n");
     return splitMessage(text).map((chunk) => ({ text: chunk, buttons: [] }));
@@ -234,7 +231,7 @@ export function buildCareDm(input: CareDmInput): CareDm {
       changed ||= reminder;
     }
     if (freshWaits.length > 0 || waitingWaits.length > 0) {
-      row(2, "👀 Esperando outra pessoa", [...freshWaits, ...waitingWaits].map(waitDetail).join("; "));
+      row(2, "👀 Esperando outra pessoa", [...freshWaits, ...waitingWaits].map(careWaitDetail).join("; "));
       changed ||= freshWaits.length > 0;
     }
     if (fixed(result) && result) {
@@ -280,7 +277,7 @@ export function buildCareDm(input: CareDmInput): CareDm {
       openManualLines.push(`- ${prLink(pr)}: ${itemTaskLine(item)}`);
     }
     for (const item of waitItems) {
-      openWaitLines.push(`- ${prLink(pr)}: ${waitDetail(item)}`);
+      openWaitLines.push(`- ${prLink(pr)}: ${careWaitDetail(item)}`);
     }
   }
 

@@ -1,10 +1,11 @@
 import { NextResponse } from "next/server";
 import {
   getRepositoryCatalog,
-  setRepositoryMonitoringEnabled
+  setRepositoryActions
 } from "@/modules/settings/lib/repository-discovery-service";
 import {
   formatRepositoryMonitoringZodError,
+  repositoryActionsUpdateSchema,
   repositoryMonitoringToggleSchema
 } from "@/modules/settings/lib/repository-monitoring-validation";
 
@@ -17,7 +18,7 @@ export async function GET(request: Request) {
     return NextResponse.json({ error: result.message }, { status: 503 });
   }
 
-  return NextResponse.json({ repositories: result.repositories });
+  return NextResponse.json({ repositories: result.repositories, cwd: result.cwd });
 }
 
 export async function PUT(request: Request) {
@@ -28,15 +29,30 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: "JSON inválido." }, { status: 400 });
   }
 
-  const parsed = repositoryMonitoringToggleSchema.safeParse(json);
+  const legacy = repositoryMonitoringToggleSchema.safeParse(json);
+  if (legacy.success) {
+    const result = await setRepositoryActions({
+      repository: legacy.data.repository,
+      monitorEnabled: legacy.data.enabled
+    });
+    return respondUpdate(result);
+  }
+
+  const parsed = repositoryActionsUpdateSchema.safeParse(json);
   if (!parsed.success) {
     return NextResponse.json(
-      { errors: formatRepositoryMonitoringZodError(parsed.error) },
+      { errors: formatRepositoryMonitoringZodError(parsed.error), error: "Dados inválidos." },
       { status: 400 }
     );
   }
 
-  const result = await setRepositoryMonitoringEnabled(parsed.data);
+  const result = await setRepositoryActions(parsed.data);
+  return respondUpdate(result);
+}
+
+function respondUpdate(
+  result: Awaited<ReturnType<typeof setRepositoryActions>>
+): NextResponse {
   if (result.status === "invalid") {
     return NextResponse.json({ error: result.message }, { status: 400 });
   }
@@ -47,5 +63,8 @@ export async function PUT(request: Request) {
     return NextResponse.json({ error: result.message }, { status: 503 });
   }
 
-  return NextResponse.json({ repository: result.repository });
+  return NextResponse.json({
+    ...(result.repository ? { repository: result.repository } : {}),
+    ...(result.cwd !== undefined ? { cwd: result.cwd } : {})
+  });
 }
