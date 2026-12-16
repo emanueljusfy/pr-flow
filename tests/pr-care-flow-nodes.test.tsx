@@ -428,7 +428,25 @@ describe("CarePhaseNode duration and live counter", () => {
   });
 
   it("completed shows closed duration after active", () => {
-    render(
+    vi.useFakeTimers();
+    const startedAt = new Date(Date.now() - 3_000).toISOString();
+    const { rerender } = render(
+      <CarePhaseNode
+        id="phase:collect"
+        data={{
+          kind: "collect",
+          label: copy.phase("collect"),
+          state: "active",
+          durationMs: 99_000,
+          activeStartedAt: startedAt
+        }}
+        type="carePhase"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-phase-duration-collect")).toHaveTextContent("3s");
+    expect(screen.getByTestId("care-phase-duration-collect")).not.toHaveTextContent("99s");
+    rerender(
       <CarePhaseNode
         id="phase:collect"
         data={{
@@ -442,6 +460,7 @@ describe("CarePhaseNode duration and live counter", () => {
       />
     );
     expect(screen.getByTestId("care-phase-duration-collect")).toHaveTextContent("8s");
+    vi.useRealTimers();
   });
 
   it("active without start omits counter", () => {
