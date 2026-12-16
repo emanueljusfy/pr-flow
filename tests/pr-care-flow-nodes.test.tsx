@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from "@testing-library/react";
+import { act, cleanup, render, screen } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ptBR } from "@/modules/messages/pt-BR";
 
@@ -78,6 +78,8 @@ describe("CareTicketGroupNode links", () => {
     const link = screen.getByTestId("care-ticket-link-FT-1");
     expect(link).toHaveAttribute("href", "https://jusfy.atlassian.net/browse/FT-1");
     expect(link).toHaveAttribute("aria-label", copy.openTicketAria("FT-1"));
+    expect(screen.getByTestId("care-ticket-node-FT-1")).toHaveClass("panel-inset");
+    expect(screen.getByTestId("care-ticket-node-FT-1")).not.toHaveClass("panel-dashed");
     link.click();
     expect(openSpy).toHaveBeenCalledWith(
       "https://jusfy.atlassian.net/browse/FT-1",
@@ -365,6 +367,98 @@ describe("CareAgentNode links", () => {
     );
     expect(screen.queryByRole("button", { name: copy.decideAria("front#13") })).toBeNull();
     expect(screen.queryByText(copy.decide)).toBeNull();
+  });
+});
+
+describe("CarePhaseNode duration and live counter", () => {
+  it("shows closed phase duration", () => {
+    render(
+      <CarePhaseNode
+        id="phase:collect"
+        data={{
+          kind: "collect",
+          label: copy.phase("collect"),
+          state: "completed",
+          durationMs: 12_000
+        }}
+        type="carePhase"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-phase-duration-collect")).toHaveTextContent("12s");
+  });
+
+  it("omits duration when missing", () => {
+    render(
+      <CarePhaseNode
+        id="phase:collect"
+        data={{ kind: "collect", label: copy.phase("collect"), state: "idle" }}
+        type="carePhase"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.queryByTestId("care-phase-duration-collect")).toBeNull();
+  });
+
+  it("active shows live counter", () => {
+    vi.useFakeTimers();
+    const startedAt = new Date(Date.now() - 5_000).toISOString();
+    render(
+      <CarePhaseNode
+        id="phase:collect"
+        data={{
+          kind: "collect",
+          label: copy.phase("collect"),
+          state: "active",
+          durationMs: 99_000,
+          activeStartedAt: startedAt
+        }}
+        type="carePhase"
+        {...nodeChrome}
+      />
+    );
+    const duration = screen.getByTestId("care-phase-duration-collect");
+    expect(duration).toHaveTextContent("5s");
+    expect(duration).not.toHaveTextContent("99s");
+    act(() => {
+      vi.advanceTimersByTime(1000);
+    });
+    expect(screen.getByTestId("care-phase-duration-collect")).toHaveTextContent("6s");
+    vi.useRealTimers();
+  });
+
+  it("completed shows closed duration after active", () => {
+    render(
+      <CarePhaseNode
+        id="phase:collect"
+        data={{
+          kind: "collect",
+          label: copy.phase("collect"),
+          state: "completed",
+          durationMs: 8_000
+        }}
+        type="carePhase"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-phase-duration-collect")).toHaveTextContent("8s");
+  });
+
+  it("active without start omits counter", () => {
+    render(
+      <CarePhaseNode
+        id="phase:collect"
+        data={{
+          kind: "collect",
+          label: copy.phase("collect"),
+          state: "active",
+          durationMs: 12_000
+        }}
+        type="carePhase"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.queryByTestId("care-phase-duration-collect")).toBeNull();
   });
 });
 

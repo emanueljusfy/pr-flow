@@ -27,7 +27,7 @@ export function careTicketBrowseUrl(ft: string | null | undefined): string | nul
 export type CareOrchestratorNodeData = {
   phase: CareOrchestratorPhase;
   label: string;
-  /** True while the live round is running — drives the dashed border animation. */
+  /** True while the live round is running — drives orch busy ring and live edge crawl. */
   busy?: boolean;
 };
 
@@ -48,6 +48,10 @@ export type CarePhaseNodeData = {
   kind: CarePhaseNodeKind;
   label: string;
   state: CarePhaseNodeState;
+  /** Last closed duration for this kind (ms); omit when unknown. */
+  durationMs?: number;
+  /** ISO start when this node is active; drives the live counter. */
+  activeStartedAt?: string;
 };
 
 export type CareAgentFlowNodeData = CareLiveAgentNode & { label: string };
@@ -86,6 +90,12 @@ const ORCH_HALF_WIDTH = 90;
 export const CARE_ORCH_PHASE_HANDLE = "phases";
 export const CARE_ORCH_TICKET_HANDLE = "tickets";
 export const CARE_PHASE_ORCH_HANDLE = "orch";
+
+/** Shared stroke for care flow edges — muted solid; dash crawl only when `animated`. */
+export const CARE_FLOW_EDGE_STYLE = {
+  stroke: "var(--app-border-strong)",
+  strokeWidth: 1.5
+} as const;
 
 /** Pipeline index for comparing phase progress (agents sits between lanes and hygiene). */
 const PHASE_PIPELINE_INDEX: Record<CareOrchestratorPhase, number> = {
@@ -321,7 +331,10 @@ export function careGraphToFlowElements(
   ];
 
   const phaseStartX = (contentWidth - phaseRowWidth) / 2;
+  const durations = graph.phaseDurationsMs ?? {};
   CARE_PHASE_NODE_KINDS.forEach((kind, index) => {
+    const state = carePhaseNodeState(kind, phase, busy);
+    const durationMs = durations[kind];
     nodes.push({
       id: carePhaseNodeId(kind),
       type: "carePhase",
@@ -332,7 +345,11 @@ export function careGraphToFlowElements(
       data: {
         kind,
         label: ptBR.prCare.flow.phase(kind),
-        state: carePhaseNodeState(kind, phase, busy)
+        state,
+        ...(typeof durationMs === "number" ? { durationMs } : {}),
+        ...(state === "active" && graph.phaseStartedAt
+          ? { activeStartedAt: graph.phaseStartedAt }
+          : {})
       },
       style: { width: CARE_PHASE_NODE_WIDTH, pointerEvents: "none" },
       draggable: false,
@@ -389,17 +406,18 @@ export function careGraphToFlowElements(
   const edges: Edge[] = [];
 
   for (const kind of CARE_PHASE_NODE_KINDS) {
-    edges.push({
-      id: `phase:${kind}`,
-      source: CARE_ORCHESTRATOR_ID,
-      sourceHandle: CARE_ORCH_PHASE_HANDLE,
-      target: carePhaseNodeId(kind),
-      targetHandle: CARE_PHASE_ORCH_HANDLE,
-      type: "smoothstep",
-      animated: busy && phase === kind,
-      data: { kind: "phase" }
-    });
-  }
+      edges.push({
+        id: `phase:${kind}`,
+        source: CARE_ORCHESTRATOR_ID,
+        sourceHandle: CARE_ORCH_PHASE_HANDLE,
+        target: carePhaseNodeId(kind),
+        targetHandle: CARE_PHASE_ORCH_HANDLE,
+        type: "smoothstep",
+        animated: busy && phase === kind,
+        style: CARE_FLOW_EDGE_STYLE,
+        data: { kind: "phase" }
+      });
+    }
 
   const seenDispatchTickets = new Set<string>();
 
@@ -416,7 +434,8 @@ export function careGraphToFlowElements(
         sourceHandle: CARE_ORCH_TICKET_HANDLE,
         target: ticketId,
         type: "smoothstep",
-        animated: true,
+        animated: busy,
+        style: CARE_FLOW_EDGE_STYLE,
         data: { kind: "dispatch" }
       });
       continue;
@@ -428,6 +447,7 @@ export function careGraphToFlowElements(
       target: edge.target,
       type: "smoothstep",
       animated: false,
+      style: CARE_FLOW_EDGE_STYLE,
       label: edge.kind === "chain" ? "pilha" : undefined,
       data: { kind: edge.kind }
     });
@@ -442,7 +462,8 @@ export function careGraphToFlowElements(
         sourceHandle: CARE_ORCH_TICKET_HANDLE,
         target: ticket.id,
         type: "smoothstep",
-        animated: true,
+        animated: busy,
+        style: CARE_FLOW_EDGE_STYLE,
         data: { kind: "dispatch" }
       });
     }

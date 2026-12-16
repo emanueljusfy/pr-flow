@@ -121,6 +121,10 @@ export type CareLiveGraph = {
   orchestrator: { id: typeof CARE_ORCHESTRATOR_ID; phase: CareOrchestratorPhase };
   agents: CareLiveAgentNode[];
   edges: CareLiveEdge[];
+  /** Closed wall-clock ms per phase (last finish for that kind). Additive; omit on stale graphs. */
+  phaseDurationsMs?: Partial<Record<CareOrchestratorPhase, number>>;
+  /** ISO start of the current timed phase; omit when idle/done/failed or on stale graphs. */
+  phaseStartedAt?: string;
 };
 
 export type CareLiveSnapshot = {

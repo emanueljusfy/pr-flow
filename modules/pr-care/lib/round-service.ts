@@ -27,10 +27,10 @@ import {
   emptyCareLiveGraph,
   refreshCareAgentGraph,
   setCareAgentStatus,
-  setCareLivePhase,
   type CareLiveGraph,
   type CareOrchestratorPhase
 } from "@/modules/pr-care/lib/live-graph";
+import { advanceCarePhaseTiming, seedCareRoundPhaseTiming } from "@/modules/pr-care/lib/phase-duration";
 import { getCareLiveMemory, publishCareLiveGraph } from "@/modules/pr-care/lib/live-hub";
 import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
 import { planCareLanes } from "@/modules/pr-care/lib/lanes";
@@ -201,15 +201,24 @@ export async function executeCareRound(
   const notes: string[] = [];
   const publish = deps.publishLive ?? publishCareLiveGraph;
   // Keep the previous dash cards while collect/classify/lanes run — do not flash an empty graph.
+  // Preserve prior phaseDurationsMs so idle/upcoming nodes still show last-round times.
   const previousGraph = getCareLiveMemory().graph;
   let graph: CareLiveGraph = previousGraph
-    ? setCareLivePhase(structuredClone(previousGraph), "collect")
-    : emptyCareLiveGraph("collect");
+    ? seedCareRoundPhaseTiming(structuredClone(previousGraph))
+    : seedCareRoundPhaseTiming(emptyCareLiveGraph("collect"));
   const pushLive = async (phase: CareOrchestratorPhase, next?: CareLiveGraph) => {
     if (!deps.roundId) {
       return;
     }
-    graph = setCareLivePhase(next ?? graph, phase);
+    const base: CareLiveGraph = next
+      ? {
+          ...next,
+          phaseDurationsMs: { ...(graph.phaseDurationsMs ?? {}) },
+          phaseStartedAt: graph.phaseStartedAt,
+          orchestrator: { ...next.orchestrator, phase: graph.orchestrator.phase }
+        }
+      : graph;
+    graph = advanceCarePhaseTiming(base, phase);
     await publish({ roundId: deps.roundId, status: "running", graph }).catch(() => undefined);
   };
   await pushLive("collect");
@@ -406,7 +415,16 @@ export async function executeCareRound(
   await saveCareState(after);
   if (deps.roundId) {
     const mergedForDash = careRecentlyMergedForDash(after, now, collection.closed);
-    graph = setCareLivePhase(refreshCareAgentGraph(graph, chains, prs, mergedForDash), "done");
+    const refreshed = refreshCareAgentGraph(graph, chains, prs, mergedForDash);
+    graph = advanceCarePhaseTiming(
+      {
+        ...refreshed,
+        phaseDurationsMs: { ...(graph.phaseDurationsMs ?? {}) },
+        phaseStartedAt: graph.phaseStartedAt,
+        orchestrator: { ...refreshed.orchestrator, phase: graph.orchestrator.phase }
+      },
+      "done"
+    );
     await publish({ roundId: deps.roundId, status: "succeeded", graph }).catch(() => undefined);
   }
   const fixed = [...results.values()].filter((result) => result.commits.length > 0 || result.pushed).length;
@@ -461,7 +479,8 @@ export async function startCareRound(trigger: CareRoundTrigger, deps: CareRoundD
       return outcome;
     } catch (error) {
       lines.push(`erro: ${message(error)}`);
-      const failedGraph = setCareLivePhase(getCareLiveMemory().graph ?? emptyCareLiveGraph("failed"), "failed");
+      const memoryGraph = getCareLiveMemory().graph ?? emptyCareLiveGraph("failed");
+      const failedGraph = advanceCarePhaseTiming(memoryGraph, "failed");
       await publishCareLiveGraph({ roundId, status: "failed", graph: failedGraph }).catch(() => undefined);
       await updateCareRound(roundId, {
         status: "failed",

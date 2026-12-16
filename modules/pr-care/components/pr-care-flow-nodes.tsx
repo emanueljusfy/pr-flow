@@ -1,6 +1,6 @@
 "use client";
 
-import type { CSSProperties, KeyboardEvent, MouseEvent, SVGProps } from "react";
+import { useEffect, useState, type CSSProperties, type KeyboardEvent, type MouseEvent, type SVGProps } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   Bell,
@@ -30,6 +30,7 @@ import {
   careAgentHasPendingDecision,
   type CareAgentNodeStatus
 } from "@/modules/pr-care/lib/live-graph";
+import { formatCareDurationMs } from "@/modules/pr-care/lib/phase-duration";
 import {
   CARE_AGENT_CARD_WIDTH,
   CARE_ORCH_PHASE_HANDLE,
@@ -47,6 +48,25 @@ import {
 } from "@/modules/pr-care/lib/to-flow-elements";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { cn } from "@/lib/utils";
+
+function useLiveElapsedLabel(startedAt: string | undefined, active: boolean): string | null {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!active || !startedAt) {
+      return;
+    }
+    const id = window.setInterval(() => setNow(Date.now()), 1000);
+    return () => window.clearInterval(id);
+  }, [active, startedAt]);
+  if (!active || !startedAt) {
+    return null;
+  }
+  const started = new Date(startedAt).getTime();
+  if (Number.isNaN(started)) {
+    return null;
+  }
+  return formatCareDurationMs(Math.max(0, now - started));
+}
 
 const copy = ptBR.prCare.flow;
 
@@ -175,7 +195,7 @@ export function CareOrchestratorNode({ data }: NodeProps & { data: CareOrchestra
           : done
             ? "border-[rgba(46,207,120,0.35)] bg-[rgba(46,207,120,0.1)]"
             : "border-[var(--brand-border)] bg-[var(--brand-dim)]",
-        busy && "border-transparent"
+        busy && "care-orch-busy"
       )}
       data-testid="care-orchestrator-node"
       data-busy={busy ? "true" : "false"}
@@ -225,40 +245,53 @@ export function CarePhaseNode({ data }: NodeProps & { data: CarePhaseNodeData })
   const Icon = meta.Icon;
   const active = data.state === "active";
   const completed = data.state === "completed";
+  const liveLabel = useLiveElapsedLabel(data.activeStartedAt, active);
+  const durationLabel =
+    liveLabel ??
+    (typeof data.durationMs === "number" && !active ? formatCareDurationMs(data.durationMs) : null);
   return (
     <div
       className={cn(
         "relative overflow-visible rounded-md border px-2.5 py-2 shadow-none",
         meta.tone,
-        active && "border-transparent",
+        active && "care-phase-busy",
         completed && "opacity-80"
       )}
-      style={{ width: CARE_PHASE_NODE_WIDTH }}
+      style={
+        {
+          width: CARE_PHASE_NODE_WIDTH,
+          ...(active ? { "--care-phase-ring": meta.ringVar } : {})
+        } as CSSProperties
+      }
       data-testid={`care-phase-node-${data.kind}`}
       data-icon={meta.icon}
       data-state={data.state}
       data-active={active ? "true" : "false"}
     >
-      {active ? (
-        <span
-          className="care-phase-busy-ring"
-          style={{ "--care-phase-ring": meta.ringVar } as CSSProperties}
-          aria-hidden
-        />
-      ) : null}
-      <div className="relative flex items-center gap-1.5">
-        {completed ? (
-          <CheckCircle2 className="size-3.5 shrink-0 text-[var(--care-phase-ink)]" aria-hidden />
-        ) : active ? (
-          <Loader2 className="size-3.5 shrink-0 animate-spin text-[var(--care-phase-ink)]" aria-hidden />
-        ) : (
-          <Icon
-            className="size-3.5 shrink-0 text-[var(--care-phase-ink)]"
-            data-testid={`care-phase-icon-${meta.icon}`}
-            aria-hidden
-          />
-        )}
-        <p className="truncate text-[11px] font-medium text-[var(--care-phase-ink)]">{data.label}</p>
+      {active ? <span className="care-phase-busy-ring" aria-hidden /> : null}
+      <div className="relative flex min-w-0 flex-col gap-0.5">
+        <div className="flex items-center gap-1.5">
+          {completed ? (
+            <CheckCircle2 className="size-3.5 shrink-0 text-[var(--care-phase-ink)]" aria-hidden />
+          ) : active ? (
+            <Loader2 className="size-3.5 shrink-0 animate-spin text-[var(--care-phase-ink)]" aria-hidden />
+          ) : (
+            <Icon
+              className="size-3.5 shrink-0 text-[var(--care-phase-ink)]"
+              data-testid={`care-phase-icon-${meta.icon}`}
+              aria-hidden
+            />
+          )}
+          <p className="truncate text-[11px] font-medium text-[var(--care-phase-ink)]">{data.label}</p>
+        </div>
+        {durationLabel ? (
+          <p
+            className="truncate pl-5 text-[10px] tabular-nums text-[var(--care-phase-ink)] opacity-80"
+            data-testid={`care-phase-duration-${data.kind}`}
+          >
+            {durationLabel}
+          </p>
+        ) : null}
       </div>
       <Handle
         type="target"
@@ -280,7 +313,7 @@ export function CareTicketGroupNode({ data }: NodeProps & { data: CareTicketFlow
   const href = careTicketBrowseUrl(data.ft);
   return (
     <div
-      className="panel-dashed relative h-full w-full bg-[var(--app-surface-inset)] px-0 py-0"
+      className="panel-inset relative h-full w-full px-0 py-0"
       data-testid={`care-ticket-node-${data.ft ?? "none"}`}
     >
       <Handle

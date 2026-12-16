@@ -282,6 +282,17 @@ describe("careGraphToFlowElements phase nodes", () => {
     );
     const dispatchEdges = edges.filter((edge) => edge.data?.kind === "dispatch");
     expect(dispatchEdges.every((edge) => edge.sourceHandle === "tickets")).toBe(true);
+    expect(dispatchEdges.every((edge) => edge.animated !== true)).toBe(true);
+  });
+
+  it("animates dispatch edges only while the round is busy", () => {
+    const graph = graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]);
+    const idle = careGraphToFlowElements(graph).edges.filter((edge) => edge.data?.kind === "dispatch");
+    const live = careGraphToFlowElements(graph, { busy: true }).edges.filter(
+      (edge) => edge.data?.kind === "dispatch"
+    );
+    expect(idle.every((edge) => edge.animated !== true)).toBe(true);
+    expect(live.every((edge) => edge.animated === true)).toBe(true);
   });
 
   it("marks only the current phase node active when busy", () => {
@@ -344,5 +355,23 @@ describe("careGraphToFlowElements phase nodes", () => {
     expect(orch.data).toMatchObject({ label: "Orquestrador" });
     const collect = nodes.find((node) => node.id === carePhaseNodeId("collect"))!;
     expect((collect.data as CarePhaseNodeData).label).toBe(ptBR.prCare.flow.phase("collect"));
+  });
+
+  it("stamps phase durationMs and activeStartedAt from the live graph", () => {
+    const startedAt = "2026-12-16T12:00:00.000Z";
+    const graph = {
+      ...setCareLivePhase(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]), "classify"),
+      phaseDurationsMs: { collect: 12_000, classify: 99_000 },
+      phaseStartedAt: startedAt
+    };
+    const { nodes } = careGraphToFlowElements(graph, { busy: true });
+    const collect = nodes.find((node) => node.id === carePhaseNodeId("collect"))!.data as CarePhaseNodeData;
+    const classify = nodes.find((node) => node.id === carePhaseNodeId("classify"))!.data as CarePhaseNodeData;
+    const lanes = nodes.find((node) => node.id === carePhaseNodeId("lanes"))!.data as CarePhaseNodeData;
+    expect(collect).toMatchObject({ state: "completed", durationMs: 12_000 });
+    expect(collect.activeStartedAt).toBeUndefined();
+    expect(classify).toMatchObject({ state: "active", durationMs: 99_000, activeStartedAt: startedAt });
+    expect(lanes.durationMs).toBeUndefined();
+    expect(lanes.activeStartedAt).toBeUndefined();
   });
 });
