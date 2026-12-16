@@ -76,6 +76,23 @@ describe("care live graph agent nodes", () => {
     graph = setCareAgentStatus(graph, b.key, "failed", { error: "timeout" });
     expect(graph.agents.find((node) => node.prKey === b.key)).toMatchObject({ status: "failed", error: "timeout" });
   });
+
+  it("publishes decisionIds from open CarePr decisions", () => {
+    const withDecisions = asCarePr({
+      repo: "jusfy-lawsuit-front",
+      number: 256,
+      pending: ["decision"],
+      decisions: [
+        { id: "D1", what: "Muda contrato" },
+        { id: "D2", what: "Ajusta host", manual: true }
+      ]
+    });
+    const without = asCarePr({ repo: "other", number: 1, pending: ["ci"], decisions: [] });
+    const graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [[withDecisions], [without]]);
+
+    expect(graph.agents.find((node) => node.prKey === withDecisions.key)?.decisionIds).toEqual(["D1", "D2"]);
+    expect(graph.agents.find((node) => node.prKey === without.key)?.decisionIds).toBeUndefined();
+  });
 });
 
 describe("care live graph chain", () => {

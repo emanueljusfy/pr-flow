@@ -30,6 +30,26 @@ export type CareOrchestratorNodeData = {
   /** True while the live round is running — drives the dashed border animation. */
   busy?: boolean;
 };
+
+/** Operational phases that get their own canvas node (agents WIP stays on PR cards). */
+export const CARE_PHASE_NODE_KINDS = [
+  "collect",
+  "classify",
+  "lanes",
+  "hygiene",
+  "channel",
+  "dm"
+] as const;
+
+export type CarePhaseNodeKind = (typeof CARE_PHASE_NODE_KINDS)[number];
+export type CarePhaseNodeState = "idle" | "active" | "completed";
+
+export type CarePhaseNodeData = {
+  kind: CarePhaseNodeKind;
+  label: string;
+  state: CarePhaseNodeState;
+};
+
 export type CareAgentFlowNodeData = CareLiveAgentNode & { label: string };
 export type CareTicketFlowNodeData = {
   ft: string | null;
@@ -49,14 +69,57 @@ export const CARE_TICKET_PAD_X = 16;
 /** Clears the ticket header (icon + FT label + meta) so agent cards do not cover it. */
 export const CARE_TICKET_PAD_TOP = 58;
 export const CARE_TICKET_PAD_BOTTOM = 16;
-export const CARE_AGENT_CARD_MIN_HEIGHT = 118;
+/** Room for status row + pending pills + optional Decidir button. */
+export const CARE_AGENT_CARD_MIN_HEIGHT = 142;
 export const CARE_TICKET_GAP_X = 32;
 export const CARE_TICKET_GAP_Y = 40;
 /** Soft wrap width for ticket rows so many FTs use vertical space instead of one long line. */
 export const CARE_LAYOUT_MAX_ROW_WIDTH = 1120;
+export const CARE_PHASE_NODE_WIDTH = 148;
+export const CARE_PHASE_NODE_GAP = 12;
 const ORCH_Y = 24;
-const TICKET_START_Y = 130;
+const PHASE_ROW_Y = 100;
+const TICKET_START_Y = 210;
 const ORCH_HALF_WIDTH = 90;
+
+/** Pipeline index for comparing phase progress (agents sits between lanes and hygiene). */
+const PHASE_PIPELINE_INDEX: Record<CareOrchestratorPhase, number> = {
+  collect: 0,
+  classify: 1,
+  lanes: 2,
+  agents: 3,
+  hygiene: 4,
+  channel: 5,
+  dm: 6,
+  done: 7,
+  failed: -1
+};
+
+export function carePhaseNodeId(kind: CarePhaseNodeKind): string {
+  return `phase:${kind}`;
+}
+
+/** Deep link to `/prs/decisoes` (same query shape as the care DM decide button). */
+export function careDecideUrl(repo: string, number: number, ids: readonly string[]): string {
+  return `/prs/decisoes?repo=${encodeURIComponent(repo)}&pr=${number}&ids=${ids.join(",")}`;
+}
+
+export function carePhaseNodeState(
+  kind: CarePhaseNodeKind,
+  phase: CareOrchestratorPhase,
+  busy: boolean
+): CarePhaseNodeState {
+  if (busy && phase === kind) {
+    return "active";
+  }
+  if (phase === "failed") {
+    return "idle";
+  }
+  if (phase === "done" || PHASE_PIPELINE_INDEX[phase] > PHASE_PIPELINE_INDEX[kind]) {
+    return "completed";
+  }
+  return "idle";
+}
 
 export function careAgentGridCols(prCount: number): number {
   return Math.min(Math.max(prCount, 1), CARE_AGENT_COLS);
@@ -81,7 +144,11 @@ export function careTicketGroupHeight(prCount: number): number {
   );
 }
 
-type FlowNodeData = CareOrchestratorNodeData | CareAgentFlowNodeData | CareTicketFlowNodeData;
+type FlowNodeData =
+  | CareOrchestratorNodeData
+  | CarePhaseNodeData
+  | CareAgentFlowNodeData
+  | CareTicketFlowNodeData;
 
 function ticketKey(ft: string | null | undefined): string {
   return ft && ft.trim() ? ft.trim() : "";
@@ -220,11 +287,18 @@ export function careGraphToFlowElements(
     })
   );
 
+  const phaseRowWidth =
+    CARE_PHASE_NODE_KINDS.length * CARE_PHASE_NODE_WIDTH +
+    (CARE_PHASE_NODE_KINDS.length - 1) * CARE_PHASE_NODE_GAP;
   const contentWidth = Math.max(
     ...ticketLayouts.map((ticket) => ticket.x + ticket.width),
-    careTicketGroupWidth(1)
+    careTicketGroupWidth(1),
+    phaseRowWidth,
+    ORCH_HALF_WIDTH * 2
   );
   const orchX = contentWidth / 2 - ORCH_HALF_WIDTH;
+  const busy = Boolean(options.busy);
+  const phase = graph.orchestrator.phase;
 
   const nodes: Array<Node<FlowNodeData>> = [
     {
@@ -232,14 +306,34 @@ export function careGraphToFlowElements(
       type: "careOrchestrator",
       position: { x: orchX, y: ORCH_Y },
       data: {
-        phase: graph.orchestrator.phase,
+        phase,
         label: "Orquestrador",
-        busy: Boolean(options.busy)
+        busy
       },
       draggable: false,
       selectable: false
     }
   ];
+
+  const phaseStartX = (contentWidth - phaseRowWidth) / 2;
+  CARE_PHASE_NODE_KINDS.forEach((kind, index) => {
+    nodes.push({
+      id: carePhaseNodeId(kind),
+      type: "carePhase",
+      position: {
+        x: phaseStartX + index * (CARE_PHASE_NODE_WIDTH + CARE_PHASE_NODE_GAP),
+        y: PHASE_ROW_Y
+      },
+      data: {
+        kind,
+        label: ptBR.prCare.flow.phase(kind),
+        state: carePhaseNodeState(kind, phase, busy)
+      },
+      style: { width: CARE_PHASE_NODE_WIDTH, pointerEvents: "none" },
+      draggable: false,
+      selectable: false
+    });
+  });
 
   for (const ticket of ticketLayouts) {
     nodes.push({
@@ -288,6 +382,18 @@ export function careGraphToFlowElements(
   }
 
   const edges: Edge[] = [];
+
+  for (const kind of CARE_PHASE_NODE_KINDS) {
+    edges.push({
+      id: `phase:${kind}`,
+      source: CARE_ORCHESTRATOR_ID,
+      target: carePhaseNodeId(kind),
+      type: "smoothstep",
+      animated: busy && phase === kind,
+      data: { kind: "phase" }
+    });
+  }
+
   const seenDispatchTickets = new Set<string>();
 
   for (const edge of graph.edges) {

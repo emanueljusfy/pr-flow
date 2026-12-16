@@ -56,6 +56,8 @@ export type CareLiveAgentNode = {
   ft: string | null;
   pending: CarePending[];
   status: CareAgentNodeStatus;
+  /** Open decision ids (`D1`, …) for the Decidir deep link; omit or empty when none. */
+  decisionIds?: string[];
   summary?: string;
   error?: string;
 };
@@ -169,6 +171,7 @@ function displayPending(pr: CarePr): CarePending[] {
 }
 
 function toLiveAgentNode(pr: CarePr, status: CareAgentNodeStatus): CareLiveAgentNode {
+  const decisionIds = pr.decisions.map((item) => item.id);
   return {
     id: careAgentNodeId(pr.key),
     prKey: pr.key,
@@ -176,7 +179,8 @@ function toLiveAgentNode(pr: CarePr, status: CareAgentNodeStatus): CareLiveAgent
     number: pr.number,
     ft: pr.ft,
     pending: displayPending(pr),
-    status
+    status,
+    ...(decisionIds.length > 0 ? { decisionIds } : {})
   };
 }
 

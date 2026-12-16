@@ -2989,9 +2989,21 @@ button.pr-review-reminder-icon:hover {
   initial-value: 0deg;
 }
 
+@property --care-phase-angle {
+  syntax: "<angle>";
+  inherits: false;
+  initial-value: 0deg;
+}
+
 @keyframes care-orch-busy-spin {
   to {
     --care-orch-angle: 360deg;
+  }
+}
+
+@keyframes care-phase-busy-spin {
+  to {
+    --care-phase-angle: 360deg;
   }
 }
 
@@ -3012,12 +3024,74 @@ button.pr-review-reminder-icon:hover {
   animation: care-orch-busy-spin 5.5s linear infinite;
 }
 
+/* Phase node palette (local to the care flowchart). */
+.care-phase-collect {
+  --care-phase-ink: #b39ddb;
+  --care-phase-collect: #9b7ec8;
+  border-color: color-mix(in oklab, var(--care-phase-collect) 45%, transparent);
+  background: color-mix(in oklab, var(--care-phase-collect) 14%, #121018);
+}
+
+.care-phase-jira {
+  --care-phase-ink: #8ab4f8;
+  --care-phase-jira: #5b8def;
+  border-color: color-mix(in oklab, var(--care-phase-jira) 45%, transparent);
+  background: color-mix(in oklab, var(--care-phase-jira) 14%, #0f141c);
+}
+
+.care-phase-hygiene {
+  --care-phase-ink: #a8b0bd;
+  --care-phase-hygiene: #8a93a3;
+  border-color: color-mix(in oklab, var(--care-phase-hygiene) 45%, transparent);
+  background: color-mix(in oklab, var(--care-phase-hygiene) 12%, #121417);
+}
+
+.care-phase-channel {
+  --care-phase-ink: #7dcea0;
+  --care-phase-channel: #4caf7a;
+  border-color: color-mix(in oklab, var(--care-phase-channel) 45%, transparent);
+  background: color-mix(in oklab, var(--care-phase-channel) 12%, #0f1612);
+}
+
+.care-phase-dm {
+  --care-phase-ink: var(--brand-bright);
+  --care-phase-dm: var(--brand);
+  border-color: color-mix(in oklab, var(--care-phase-dm) 40%, transparent);
+  background: color-mix(in oklab, var(--care-phase-dm) 12%, #16110c);
+}
+
+.care-phase-busy-ring {
+  position: absolute;
+  inset: -1px;
+  border-radius: 7px;
+  padding: 1px;
+  pointer-events: none;
+  background: repeating-conic-gradient(
+    from var(--care-phase-angle),
+    color-mix(in oklab, var(--care-phase-ring, var(--care-phase-ink)) 55%, transparent) 0deg 14deg,
+    transparent 14deg 36deg
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  animation: care-phase-busy-spin 5.5s linear infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .care-orch-busy-ring {
     animation: none;
     background: repeating-conic-gradient(
       from 0deg,
       color-mix(in oklab, var(--brand) 45%, transparent) 0deg 14deg,
+      transparent 14deg 36deg
+    );
+  }
+
+  .care-phase-busy-ring {
+    animation: none;
+    background: repeating-conic-gradient(
+      from 0deg,
+      color-mix(in oklab, var(--care-phase-ring, var(--care-phase-ink)) 45%, transparent) 0deg 14deg,
       transparent 14deg 36deg
     );
   }

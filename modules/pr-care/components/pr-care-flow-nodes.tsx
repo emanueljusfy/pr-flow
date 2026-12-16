@@ -1,6 +1,6 @@
 "use client";
 
-import type { KeyboardEvent, MouseEvent } from "react";
+import type { CSSProperties, KeyboardEvent, MouseEvent, SVGProps } from "react";
 import { Handle, Position, type NodeProps } from "@xyflow/react";
 import {
   Bell,
@@ -9,6 +9,7 @@ import {
   Clock3,
   Columns3,
   FileWarning,
+  GitBranch,
   GitMerge,
   GitPullRequestArrow,
   Hash,
@@ -22,14 +23,19 @@ import {
   XCircle,
   type LucideIcon
 } from "lucide-react";
+import { Button } from "@/components/ui/button";
 import type { CarePending } from "@/modules/pr-care/lib/domain";
 import type { CareAgentNodeStatus } from "@/modules/pr-care/lib/live-graph";
 import {
   CARE_AGENT_CARD_WIDTH,
+  CARE_PHASE_NODE_WIDTH,
+  careDecideUrl,
   carePrGithubUrl,
   careTicketBrowseUrl,
   type CareAgentFlowNodeData,
   type CareOrchestratorNodeData,
+  type CarePhaseNodeData,
+  type CarePhaseNodeKind,
   type CareTicketFlowNodeData
 } from "@/modules/pr-care/lib/to-flow-elements";
 import { ptBR } from "@/modules/messages/pt-BR";
@@ -106,6 +112,49 @@ const PENDING_META: Record<CarePending, { Icon: LucideIcon; pill: string }> = {
   notify_ready: { Icon: Megaphone, pill: "status-approved" }
 };
 
+function JiraMark({ className, ...props }: SVGProps<SVGSVGElement>) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} {...props}>
+      <path
+        fill="currentColor"
+        d="M11.53 2.17 6.4 7.3a1.2 1.2 0 0 0 0 1.7l5.13 5.13a.75.75 0 0 0 1.28-.53V2.7a.75.75 0 0 0-1.28-.53Zm.94 19.66 5.13-5.13a1.2 1.2 0 0 0 0-1.7l-5.13-5.13a.75.75 0 0 0-1.28.53v11.9a.75.75 0 0 0 1.28.53Z"
+      />
+    </svg>
+  );
+}
+
+const PHASE_META: Record<
+  CarePhaseNodeKind,
+  { Icon: LucideIcon | typeof JiraMark; icon: string; tone: string; ringVar: string }
+> = {
+  collect: {
+    Icon: GitBranch,
+    icon: "git-branch",
+    tone: "care-phase-collect",
+    ringVar: "var(--care-phase-collect)"
+  },
+  classify: { Icon: JiraMark, icon: "jira", tone: "care-phase-jira", ringVar: "var(--care-phase-jira)" },
+  lanes: { Icon: JiraMark, icon: "jira", tone: "care-phase-jira", ringVar: "var(--care-phase-jira)" },
+  hygiene: {
+    Icon: UserRound,
+    icon: "user-round",
+    tone: "care-phase-hygiene",
+    ringVar: "var(--care-phase-hygiene)"
+  },
+  channel: {
+    Icon: Megaphone,
+    icon: "megaphone",
+    tone: "care-phase-channel",
+    ringVar: "var(--care-phase-channel)"
+  },
+  dm: {
+    Icon: MessageSquare,
+    icon: "message-square",
+    tone: "care-phase-dm",
+    ringVar: "var(--care-phase-dm)"
+  }
+};
+
 export function CareOrchestratorNode({ data }: NodeProps & { data: CareOrchestratorNodeData }) {
   const done = data.phase === "done";
   const failed = data.phase === "failed";
@@ -142,7 +191,6 @@ export function CareOrchestratorNode({ data }: NodeProps & { data: CareOrchestra
           {data.label}
         </p>
       </div>
-      <p className="relative mt-1 text-[11px] text-[var(--app-text)]">{copy.phase(data.phase)}</p>
       <Handle
         type="source"
         position={Position.Bottom}
@@ -151,6 +199,51 @@ export function CareOrchestratorNode({ data }: NodeProps & { data: CareOrchestra
           failed ? "!bg-[#e25560]" : done ? "!bg-[#2ecf78]" : "!bg-[var(--brand)]"
         )}
       />
+    </div>
+  );
+}
+
+export function CarePhaseNode({ data }: NodeProps & { data: CarePhaseNodeData }) {
+  const meta = PHASE_META[data.kind];
+  const Icon = meta.Icon;
+  const active = data.state === "active";
+  const completed = data.state === "completed";
+  return (
+    <div
+      className={cn(
+        "relative overflow-visible rounded-md border px-2.5 py-2 shadow-none",
+        meta.tone,
+        active && "border-transparent",
+        completed && "opacity-80"
+      )}
+      style={{ width: CARE_PHASE_NODE_WIDTH }}
+      data-testid={`care-phase-node-${data.kind}`}
+      data-icon={meta.icon}
+      data-state={data.state}
+      data-active={active ? "true" : "false"}
+    >
+      {active ? (
+        <span
+          className="care-phase-busy-ring"
+          style={{ "--care-phase-ring": meta.ringVar } as CSSProperties}
+          aria-hidden
+        />
+      ) : null}
+      <Handle type="target" position={Position.Top} className="!size-2 !border-0 !bg-[var(--care-phase-ink)]" />
+      <div className="relative flex items-center gap-1.5">
+        {completed ? (
+          <CheckCircle2 className="size-3.5 shrink-0 text-[var(--care-phase-ink)]" aria-hidden />
+        ) : active ? (
+          <Loader2 className="size-3.5 shrink-0 animate-spin text-[var(--care-phase-ink)]" aria-hidden />
+        ) : (
+          <Icon
+            className="size-3.5 shrink-0 text-[var(--care-phase-ink)]"
+            data-testid={`care-phase-icon-${meta.icon}`}
+            aria-hidden
+          />
+        )}
+        <p className="truncate text-[11px] font-medium text-[var(--care-phase-ink)]">{data.label}</p>
+      </div>
     </div>
   );
 }
@@ -205,6 +298,8 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
   const meta = AGENT_STATUS_META[data.status];
   const StatusIcon = meta.Icon;
   const href = carePrGithubUrl(data.repo, data.number);
+  const decisionIds = data.decisionIds ?? [];
+  const decideHref = decisionIds.length > 0 ? careDecideUrl(data.repo, data.number, decisionIds) : null;
 
   return (
     <div
@@ -269,6 +364,24 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
                 </span>
               );
             })}
+        </div>
+      ) : null}
+
+      {decideHref ? (
+        <div className="mt-2 pl-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="nodrag nopan h-7 px-2 text-[11px]"
+            data-testid={`care-agent-decide-${data.prKey}`}
+            aria-label={copy.decideAria(data.prKey)}
+            onClick={(event) => openExternal(event, decideHref)}
+            onMouseDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+          >
+            {copy.decide}
+          </Button>
         </div>
       ) : null}
 

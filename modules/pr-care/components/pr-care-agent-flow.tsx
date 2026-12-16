@@ -18,6 +18,7 @@ import { ptBR } from "@/modules/messages/pt-BR";
 import {
   CareAgentNode,
   CareOrchestratorNode,
+  CarePhaseNode,
   CareTicketGroupNode
 } from "@/modules/pr-care/components/pr-care-flow-nodes";
 import type { CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
@@ -27,15 +28,19 @@ import {
   careTicketBrowseUrl,
   type CareAgentFlowNodeData,
   type CareOrchestratorNodeData,
+  type CarePhaseNodeData,
   type CareTicketFlowNodeData
 } from "@/modules/pr-care/lib/to-flow-elements";
 
-type CareFlowNode = Node<CareOrchestratorNodeData | CareAgentFlowNodeData | CareTicketFlowNodeData>;
+type CareFlowNode = Node<
+  CareOrchestratorNodeData | CarePhaseNodeData | CareAgentFlowNodeData | CareTicketFlowNodeData
+>;
 
 const copy = ptBR.prCare.flow;
 
 const nodeTypes: NodeTypes = {
   careOrchestrator: CareOrchestratorNode,
+  carePhase: CarePhaseNode,
   careTicket: CareTicketGroupNode,
   careAgent: CareAgentNode
 };
@@ -150,20 +155,20 @@ function PrCareAgentFlowCanvas() {
   }, [empty, live, loadError]);
 
   return (
-    <Surface className="flex flex-col gap-2 p-4">
-      <div className="flex items-baseline justify-between gap-2">
+    <Surface className="flex min-h-0 flex-1 flex-col gap-2 overflow-hidden p-3">
+      <div className="flex shrink-0 items-baseline justify-between gap-2">
         <h2 className="text-sm font-medium text-[var(--app-text)]">{copy.title}</h2>
         <p className="text-xs text-[var(--app-text-muted)]" data-testid="pr-care-flow-status">
           {statusLabel}
         </p>
       </div>
       {empty ? (
-        <p className="py-10 text-center text-sm text-[var(--app-text-muted)]" data-testid="pr-care-flow-empty">
+        <p className="flex min-h-0 flex-1 items-center justify-center text-sm text-[var(--app-text-muted)]" data-testid="pr-care-flow-empty">
           {copy.empty}
         </p>
       ) : (
         <div
-          className="h-[min(68vh,780px)] min-h-[520px] w-full overflow-hidden rounded-md border border-[var(--app-border)]"
+          className="min-h-0 w-full flex-1 overflow-hidden rounded-md border border-[var(--app-border)]"
           data-testid="pr-care-flow-canvas"
         >
           <ReactFlow

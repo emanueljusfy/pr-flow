@@ -165,9 +165,11 @@ describe("PrCareAgentFlow reconnect", () => {
     await waitFor(() => expect(fetchMock.mock.calls.length).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(screen.getByText(/hygiene/)).toBeInTheDocument());
     expect(screen.getByTestId("rf-node-orchestrator")).toBeInTheDocument();
+    expect(screen.getByTestId("rf-node-phase:hygiene")).toBeInTheDocument();
     expect(screen.getByTestId("rf-node-ticket:FT-1")).toBeInTheDocument();
     expect(screen.getByTestId("rf-node-agent:repo#1")).toBeInTheDocument();
     expect(screen.queryByTestId("rf-node-agent:invented")).not.toBeInTheDocument();
-    expect(screen.getAllByTestId(/^rf-node-/)).toHaveLength(3);
+    // orch + 6 phase nodes + ticket + agent
+    expect(screen.getAllByTestId(/^rf-node-/)).toHaveLength(9);
   });
 });

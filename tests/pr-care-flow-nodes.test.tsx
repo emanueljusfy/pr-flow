@@ -9,10 +9,42 @@ vi.mock("@xyflow/react", () => ({
 
 import {
   CareAgentNode,
+  CarePhaseNode,
   CareTicketGroupNode
 } from "@/modules/pr-care/components/pr-care-flow-nodes";
+import { CARE_PHASE_NODE_KINDS, type CarePhaseNodeKind } from "@/modules/pr-care/lib/to-flow-elements";
 
 const copy = ptBR.prCare.flow;
+
+const PHASE_TONE: Record<CarePhaseNodeKind, string> = {
+  collect: "care-phase-collect",
+  classify: "care-phase-jira",
+  lanes: "care-phase-jira",
+  hygiene: "care-phase-hygiene",
+  channel: "care-phase-channel",
+  dm: "care-phase-dm"
+};
+
+const PHASE_ICON: Record<CarePhaseNodeKind, string> = {
+  collect: "git-branch",
+  classify: "jira",
+  lanes: "jira",
+  hygiene: "user-round",
+  channel: "megaphone",
+  dm: "message-square"
+};
+
+const nodeChrome = {
+  dragging: false,
+  zIndex: 1,
+  selectable: false,
+  deletable: false,
+  selected: false,
+  draggable: false,
+  isConnectable: false,
+  positionAbsoluteX: 0,
+  positionAbsoluteY: 0
+} as const;
 
 afterEach(() => {
   cleanup();
@@ -137,17 +169,171 @@ describe("CareAgentNode links", () => {
           label: "jusfy-lawsuit-front#258"
         }}
         type="careAgent"
-        dragging={false}
-        zIndex={1}
-        selectable={false}
-        deletable={false}
-        selected={false}
-        draggable={false}
-        isConnectable={false}
-        positionAbsoluteX={0}
-        positionAbsoluteY={0}
+        {...nodeChrome}
       />
     );
     expect(screen.getByText(copy.agentStatus("merged"))).toBeInTheDocument();
+  });
+
+  it("shows Decidir when decisionIds present", () => {
+    render(
+      <CareAgentNode
+        id="agent:repo#1"
+        data={{
+          id: "agent:repo#1",
+          prKey: "repo#1",
+          repo: "repo",
+          number: 1,
+          ft: "FT-1",
+          pending: ["decision"],
+          decisionIds: ["D1"],
+          status: "watching",
+          label: "repo#1"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByRole("button", { name: copy.decideAria("repo#1") })).toBeInTheDocument();
+    expect(screen.getByText(copy.decide)).toBeInTheDocument();
+  });
+
+  it("Decidir opens decisoes URL in new tab", () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    render(
+      <CareAgentNode
+        id="agent:front#10"
+        data={{
+          id: "agent:front#10",
+          prKey: "front#10",
+          repo: "front",
+          number: 10,
+          ft: "FT-1",
+          pending: ["decision"],
+          decisionIds: ["D1", "D2"],
+          status: "watching",
+          label: "front#10"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    screen.getByRole("button", { name: copy.decideAria("front#10") }).click();
+    expect(openSpy).toHaveBeenCalledWith(
+      "/prs/decisoes?repo=front&pr=10&ids=D1,D2",
+      "_blank",
+      "noopener,noreferrer"
+    );
+    openSpy.mockRestore();
+  });
+
+  it("Decidir click does not open GitHub", () => {
+    const openSpy = vi.spyOn(window, "open").mockImplementation(() => null);
+    render(
+      <CareAgentNode
+        id="agent:front#11"
+        data={{
+          id: "agent:front#11",
+          prKey: "front#11",
+          repo: "front",
+          number: 11,
+          ft: "FT-1",
+          pending: ["decision"],
+          decisionIds: ["D3"],
+          status: "watching",
+          label: "front#11"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    screen.getByRole("button", { name: copy.decideAria("front#11") }).click();
+    expect(openSpy).toHaveBeenCalledTimes(1);
+    expect(openSpy.mock.calls[0]![0]).toBe("/prs/decisoes?repo=front&pr=11&ids=D3");
+    openSpy.mockRestore();
+  });
+
+  it("hides Decidir without decisionIds", () => {
+    const { unmount } = render(
+      <CareAgentNode
+        id="agent:front#12"
+        data={{
+          id: "agent:front#12",
+          prKey: "front#12",
+          repo: "front",
+          number: 12,
+          ft: "FT-1",
+          pending: ["decision"],
+          status: "watching",
+          label: "front#12"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.queryByRole("button", { name: copy.decideAria("front#12") })).toBeNull();
+    expect(screen.queryByText(copy.decide)).toBeNull();
+    unmount();
+
+    render(
+      <CareAgentNode
+        id="agent:front#13"
+        data={{
+          id: "agent:front#13",
+          prKey: "front#13",
+          repo: "front",
+          number: 13,
+          ft: "FT-1",
+          pending: ["decision", "remind_decision"],
+          decisionIds: [],
+          status: "watching",
+          label: "front#13"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.queryByRole("button", { name: copy.decideAria("front#13") })).toBeNull();
+    expect(screen.queryByText(copy.decide)).toBeNull();
+  });
+});
+
+describe("CarePhaseNode tokens and active ring", () => {
+  it("CarePhaseNode tokens and active ring", () => {
+    for (const kind of CARE_PHASE_NODE_KINDS) {
+      cleanup();
+      render(
+        <CarePhaseNode
+          id={`phase:${kind}`}
+          data={{
+            kind,
+            label: copy.phase(kind),
+            state: "idle"
+          }}
+          type="carePhase"
+          {...nodeChrome}
+        />
+      );
+      const node = screen.getByTestId(`care-phase-node-${kind}`);
+      expect(node.className).toContain(PHASE_TONE[kind]);
+      expect(node).toHaveAttribute("data-icon", PHASE_ICON[kind]);
+      expect(node).toHaveAttribute("data-state", "idle");
+      expect(screen.getByTestId(`care-phase-icon-${PHASE_ICON[kind]}`)).toBeInTheDocument();
+      expect(screen.getByText(copy.phase(kind))).toBeInTheDocument();
+    }
+
+    cleanup();
+    const { container } = render(
+      <CarePhaseNode
+        id="phase:collect"
+        data={{ kind: "collect", label: copy.phase("collect"), state: "active" }}
+        type="carePhase"
+        {...nodeChrome}
+      />
+    );
+    const active = screen.getByTestId("care-phase-node-collect");
+    expect(active).toHaveAttribute("data-active", "true");
+    expect(active).toHaveAttribute("data-icon", "git-branch");
+    expect(container.querySelector(".care-phase-busy-ring")).not.toBeNull();
   });
 });

@@ -3,7 +3,9 @@ import {
   CARE_ORCHESTRATOR_ID,
   careTicketNodeId,
   emptyCareLiveGraph,
-  type CareLiveGraph
+  setCareLivePhase,
+  type CareLiveGraph,
+  type CareOrchestratorPhase
 } from "@/modules/pr-care/lib/live-graph";
 import {
   CARE_AGENT_CARD_WIDTH,
@@ -12,15 +14,20 @@ import {
   CARE_AGENT_CARD_MIN_HEIGHT,
   CARE_AGENT_COLS,
   CARE_LAYOUT_MAX_ROW_WIDTH,
+  CARE_PHASE_NODE_GAP,
+  CARE_PHASE_NODE_KINDS,
+  CARE_PHASE_NODE_WIDTH,
   CARE_TICKET_GAP_Y,
   CARE_TICKET_PAD_TOP,
   CARE_TICKET_PAD_X,
   careGraphToFlowElements,
+  carePhaseNodeId,
   carePrGithubUrl,
   careTicketBrowseUrl,
   careTicketGroupHeight,
   careTicketGroupWidth,
-  packTicketRows
+  packTicketRows,
+  type CarePhaseNodeData
 } from "@/modules/pr-care/lib/to-flow-elements";
 import { ptBR } from "@/modules/messages/pt-BR";
 
@@ -226,5 +233,109 @@ describe("care card external URLs", () => {
     expect(careTicketBrowseUrl("FT-3866")).toBe("https://jusfy.atlassian.net/browse/FT-3866");
     expect(careTicketBrowseUrl(null)).toBeNull();
     expect(careTicketBrowseUrl("")).toBeNull();
+  });
+});
+
+describe("careGraphToFlowElements phase nodes", () => {
+  it("renders six phase nodes edged only to orchestrator", () => {
+    const { nodes, edges } = careGraphToFlowElements(
+      graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]),
+      { busy: true }
+    );
+    const phases = nodes.filter((node) => node.type === "carePhase");
+    expect(phases.map((node) => node.id)).toEqual(CARE_PHASE_NODE_KINDS.map((kind) => carePhaseNodeId(kind)));
+    const phaseEdges = edges.filter((edge) => edge.data?.kind === "phase");
+    expect(phaseEdges).toHaveLength(6);
+    expect(phaseEdges.every((edge) => edge.source === CARE_ORCHESTRATOR_ID)).toBe(true);
+    expect(phaseEdges.map((edge) => edge.target)).toEqual(
+      CARE_PHASE_NODE_KINDS.map((kind) => carePhaseNodeId(kind))
+    );
+    expect(phaseEdges.every((edge) => !String(edge.target).startsWith("phase:") || edge.source === CARE_ORCHESTRATOR_ID)).toBe(
+      true
+    );
+    expect(edges.some((edge) => String(edge.source).startsWith("phase:") && String(edge.target).startsWith("phase:"))).toBe(
+      false
+    );
+  });
+
+  it("fans phase nodes under orchestrator above tickets", () => {
+    const { nodes } = careGraphToFlowElements(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]));
+    const orch = nodes.find((node) => node.id === CARE_ORCHESTRATOR_ID)!;
+    const phases = CARE_PHASE_NODE_KINDS.map(
+      (kind) => nodes.find((node) => node.id === carePhaseNodeId(kind))!
+    );
+    const tickets = nodes.filter((node) => node.type === "careTicket");
+
+    expect(phases.every((node) => node.position.y > orch.position.y)).toBe(true);
+    expect(phases.every((node) => node.position.y === phases[0]!.position.y)).toBe(true);
+    for (let index = 1; index < phases.length; index += 1) {
+      expect(phases[index]!.position.x - phases[index - 1]!.position.x).toBe(
+        CARE_PHASE_NODE_WIDTH + CARE_PHASE_NODE_GAP
+      );
+    }
+    expect(phases.map((node) => (node.data as CarePhaseNodeData).kind)).toEqual([...CARE_PHASE_NODE_KINDS]);
+    expect(tickets.every((ticket) => ticket.position.y > phases[0]!.position.y)).toBe(true);
+  });
+
+  it("marks only the current phase node active when busy", () => {
+    for (const phase of CARE_PHASE_NODE_KINDS) {
+      const graph = setCareLivePhase(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]), phase);
+      const { nodes } = careGraphToFlowElements(graph, { busy: true });
+      const phases = nodes.filter((node) => node.type === "carePhase");
+      const active = phases.filter((node) => (node.data as CarePhaseNodeData).state === "active");
+      expect(active).toHaveLength(1);
+      expect((active[0]!.data as CarePhaseNodeData).kind).toBe(phase);
+    }
+  });
+
+  it("marks no phase node active for agents done or failed", () => {
+    for (const phase of ["agents", "done", "failed"] as CareOrchestratorPhase[]) {
+      const graph = setCareLivePhase(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]), phase);
+      const { nodes } = careGraphToFlowElements(graph, { busy: phase === "agents" });
+      const phases = nodes.filter((node) => node.type === "carePhase");
+      expect(phases.every((node) => (node.data as CarePhaseNodeData).state !== "active")).toBe(true);
+    }
+  });
+
+  it("marks earlier phase nodes completed when phase advances", () => {
+    const graph = setCareLivePhase(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]), "hygiene");
+    const { nodes } = careGraphToFlowElements(graph, { busy: true });
+    const byKind = Object.fromEntries(
+      nodes
+        .filter((node) => node.type === "carePhase")
+        .map((node) => {
+          const data = node.data as CarePhaseNodeData;
+          return [data.kind, data.state];
+        })
+    );
+    expect(byKind).toMatchObject({
+      collect: "completed",
+      classify: "completed",
+      lanes: "completed",
+      hygiene: "active",
+      channel: "idle",
+      dm: "idle"
+    });
+
+    const doneGraph = setCareLivePhase(graph, "done");
+    const doneNodes = careGraphToFlowElements(doneGraph, { busy: false }).nodes.filter(
+      (node) => node.type === "carePhase"
+    );
+    expect(doneNodes.every((node) => (node.data as CarePhaseNodeData).state === "completed")).toBe(true);
+  });
+
+  it("keeps six phase nodes when frozen", () => {
+    const graph = setCareLivePhase(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]), "done");
+    const { nodes } = careGraphToFlowElements(graph, { busy: false });
+    expect(nodes.filter((node) => node.type === "carePhase")).toHaveLength(6);
+  });
+
+  it("puts phase label on phase node not as orch title", () => {
+    const graph = setCareLivePhase(graphWithAgents([{ prKey: "repo#1", ft: "FT-1" }]), "collect");
+    const { nodes } = careGraphToFlowElements(graph, { busy: true });
+    const orch = nodes.find((node) => node.id === CARE_ORCHESTRATOR_ID)!;
+    expect(orch.data).toMatchObject({ label: "Orquestrador" });
+    const collect = nodes.find((node) => node.id === carePhaseNodeId("collect"))!;
+    expect((collect.data as CarePhaseNodeData).label).toBe(ptBR.prCare.flow.phase("collect"));
   });
 });
