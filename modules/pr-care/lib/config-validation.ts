@@ -1,10 +1,17 @@
 import { z } from "zod";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { careAgentArgs } from "@/modules/pr-care/lib/agent";
-import { CARE_INTERVAL_PRESETS } from "@/modules/pr-care/lib/domain";
+import { CARE_INTERVAL_PRESETS, CARE_ROUNDS_PAGE_SIZE } from "@/modules/pr-care/lib/domain";
 import type { CareConfigPatch } from "@/modules/pr-care/lib/repository";
 
 const copy = ptBR.prCare.validation;
+
+export const careRoundsListQuerySchema = z.object({
+  page: z.coerce.number().int().min(1).default(1),
+  limit: z.coerce.number().int().min(1).max(50).default(CARE_ROUNDS_PAGE_SIZE)
+});
+
+export type CareRoundsListQuery = z.infer<typeof careRoundsListQuerySchema>;
 
 const configPutSchema = z
   .object({

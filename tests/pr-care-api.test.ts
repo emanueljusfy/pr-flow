@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getCareConfig } from "@/modules/pr-care/lib/repository";
+import { getCareConfig, insertCareRound, updateCareRound } from "@/modules/pr-care/lib/repository";
+import { CARE_ROUNDS_PAGE_SIZE } from "@/modules/pr-care/lib/domain";
 import { withAiReviewTestDb } from "./pr-ai-review-test-db";
 
 const startCareRound = vi.fn();
@@ -66,5 +67,38 @@ describe("PR care API", () => {
     expect((await POST()).status).toBe(409);
     startCareRound.mockRejectedValueOnce(new Error("db"));
     expect((await POST()).status).toBe(500);
+  });
+
+  it("lists rounds paginated with page size 10", async () => {
+    await withAiReviewTestDb(async () => {
+      const base = Date.UTC(2026, 11, 15, 10, 0, 0);
+      for (let index = 0; index < 12; index += 1) {
+        const id = await insertCareRound("cron", new Date(base + index * 60_000));
+        await updateCareRound(id, {
+          status: "succeeded",
+          summary: `s${index}`,
+          finishedAt: new Date(base + index * 60_000 + 1_000)
+        });
+      }
+
+      const { GET } = await import("@/app/api/prs/care/rounds/route");
+      const first = await GET(new Request("http://localhost/api/prs/care/rounds"));
+      expect(first.status).toBe(200);
+      const page1 = await first.json();
+      expect(page1).toMatchObject({
+        total: 12,
+        page: 1,
+        pageSize: CARE_ROUNDS_PAGE_SIZE,
+        hasRunning: false
+      });
+      expect(page1.rounds).toHaveLength(10);
+      expect(page1.rounds[0].summary).toBe("s11");
+
+      const second = await GET(new Request("http://localhost/api/prs/care/rounds?page=2"));
+      const page2 = await second.json();
+      expect(page2.rounds).toHaveLength(2);
+      expect(page2.rounds.map((round: { summary: string }) => round.summary)).toEqual(["s1", "s0"]);
+      expect(page2.page).toBe(2);
+    });
   });
 });

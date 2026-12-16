@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "@/modules/db/lib/db";
 import {
   CARE_CONFIG_ID,
@@ -164,9 +164,19 @@ export async function getLatestCareRoundSnapshot(): Promise<CareLiveSnapshot | n
   };
 }
 
-export async function listCareRounds(limit = 30): Promise<PrCareRoundDto[]> {
-  const rows = await getDb().select().from(prCareRounds).orderBy(desc(prCareRounds.startedAt)).limit(limit);
+export async function listCareRounds(limit = 30, offset = 0): Promise<PrCareRoundDto[]> {
+  const rows = await getDb()
+    .select()
+    .from(prCareRounds)
+    .orderBy(desc(prCareRounds.startedAt))
+    .limit(limit)
+    .offset(offset);
   return rows.map(toRoundDto);
+}
+
+export async function countCareRounds(): Promise<number> {
+  const rows = await getDb().select({ count: sql<number>`count(*)` }).from(prCareRounds);
+  return Number(rows[0]?.count ?? 0);
 }
 
 export async function hasRunningCareRound(): Promise<boolean> {

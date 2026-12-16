@@ -19,6 +19,8 @@ export const CARE_CHANNEL_LOOKBACK_MS = 14 * 86_400_000;
 export const CARE_AGENT_TIMEOUT_MS = 50 * 60_000;
 export const CARE_AGENT_CONCURRENCY = 5;
 export const CARE_INTERVAL_PRESETS = [5, 10, 15, 30, 60] as const;
+/** Rounds history drawer page size. */
+export const CARE_ROUNDS_PAGE_SIZE = 10;
 export const CARE_SLACK_MESSAGE_MAX = 4000;
 /** Keep a merged PR card on the care dash for this long after it leaves the open set. */
 export const CARE_MERGED_DASH_MS = 5 * 60_000;

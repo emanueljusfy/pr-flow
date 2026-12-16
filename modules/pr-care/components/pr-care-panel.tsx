@@ -1,22 +1,36 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Loader2, Play } from "lucide-react";
+import { ChevronLeft, ChevronRight, History, Loader2, Play } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Surface } from "@/components/ui/surface";
 import { ptBR } from "@/modules/messages/pt-BR";
 import type { AiReviewAgentInfo } from "@/modules/pr-ai-review/lib/domain";
-import { CARE_INTERVAL_PRESETS, type PrCareConfigDto, type PrCareRoundDto } from "@/modules/pr-care/lib/domain";
+import {
+  CARE_INTERVAL_PRESETS,
+  CARE_ROUNDS_PAGE_SIZE,
+  type PrCareConfigDto,
+  type PrCareRoundDto
+} from "@/modules/pr-care/lib/domain";
 
 const copy = ptBR.prCare;
 const BUSY_POLL_MS = 3_000;
 const IDLE_POLL_MS = 30_000;
 
 type ConfigPayload = { config: PrCareConfigDto; agents: AiReviewAgentInfo[] };
+
+type RoundsPayload = {
+  rounds: PrCareRoundDto[];
+  total: number;
+  page: number;
+  pageSize: number;
+  hasRunning: boolean;
+};
 
 function formatWhen(iso: string): string {
   return new Date(iso).toLocaleString("pt-BR", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
@@ -33,27 +47,36 @@ function duration(round: PrCareRoundDto): string {
 export function PrCarePanel() {
   const [payload, setPayload] = useState<ConfigPayload | null>(null);
   const [rounds, setRounds] = useState<PrCareRoundDto[]>([]);
+  const [roundsTotal, setRoundsTotal] = useState(0);
+  const [roundsPage, setRoundsPage] = useState(1);
+  const [hasRunning, setHasRunning] = useState(false);
   const [modelText, setModelText] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
+  const [roundsOpen, setRoundsOpen] = useState(false);
 
-  const refresh = useCallback(async () => {
+  const refresh = useCallback(async (page = roundsPage) => {
     try {
+      const roundsUrl = `/api/prs/care/rounds?page=${page}&limit=${CARE_ROUNDS_PAGE_SIZE}`;
       const [configResponse, roundsResponse] = await Promise.all([
         fetch("/api/prs/care/config", { cache: "no-store" }),
-        fetch("/api/prs/care/rounds", { cache: "no-store" })
+        fetch(roundsUrl, { cache: "no-store" })
       ]);
       if (configResponse.ok) {
         setPayload((await configResponse.json()) as ConfigPayload);
       }
       if (roundsResponse.ok) {
-        setRounds((await roundsResponse.json()) as PrCareRoundDto[]);
+        const body = (await roundsResponse.json()) as RoundsPayload;
+        setRounds(body.rounds);
+        setRoundsTotal(body.total);
+        setRoundsPage(body.page);
+        setHasRunning(body.hasRunning);
       }
     } catch {
       // Keep what is on screen on a transient error.
     }
-  }, []);
+  }, [roundsPage]);
 
-  const busy = starting || rounds.some((round) => round.status === "running");
+  const busy = starting || hasRunning;
 
   useEffect(() => {
     const first = window.setTimeout(() => void refresh(), 0);
@@ -92,7 +115,7 @@ export function PrCarePanel() {
       } else {
         toast.error(body.error ?? copy.runFailed);
       }
-      await refresh();
+      await refresh(1);
     } catch {
       toast.error(copy.runFailed);
     } finally {
@@ -100,136 +123,212 @@ export function PrCarePanel() {
     }
   }
 
+  function openRounds() {
+    setRoundsPage(1);
+    setRoundsOpen(true);
+    void refresh(1);
+  }
+
+  function goToRoundsPage(nextPage: number) {
+    setRoundsPage(nextPage);
+    void refresh(nextPage);
+  }
+
   const config = payload?.config ?? null;
   const agents = payload?.agents ?? [];
+  const pageSize = CARE_ROUNDS_PAGE_SIZE;
+  const totalPages = Math.max(1, Math.ceil(roundsTotal / pageSize));
+  const pageFrom = roundsTotal === 0 ? 0 : (roundsPage - 1) * pageSize + 1;
+  const pageTo = Math.min(roundsPage * pageSize, roundsTotal);
+  const canPrev = roundsPage > 1;
+  const canNext = roundsPage < totalPages;
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,1.35fr)_minmax(280px,0.85fr)]">
-      <Surface className="flex flex-col gap-4 p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+    <>
+      <Surface className="mb-3 flex shrink-0 flex-col gap-3 p-3" data-testid="pr-care-toolbar">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
           <p className="text-xs text-[var(--app-text-muted)]">
             {config ? (config.enabled ? copy.nextRun(formatWhen(config.nextRunAt)) : copy.off) : ""}
           </p>
-          <Button size="sm" onClick={() => void runNow()} disabled={busy || !config}>
-            {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
-            {busy ? copy.running : copy.runNow}
-          </Button>
-        </div>
 
-        {config ? (
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-            <div className="flex items-center gap-2 text-xs text-[var(--app-text)]">
-              <Checkbox
-                checked={config.enabled}
-                onCheckedChange={(checked) => void save({ enabled: checked === true })}
-                aria-labelledby="pr-care-enabled-label"
-              />
-              <span id="pr-care-enabled-label">{copy.enabledLabel}</span>
-            </div>
-            <div>
-              <span className="mb-1 block text-xs text-[var(--app-text-muted)]" id="pr-care-interval-label">
-                {copy.intervalLabel}
-              </span>
-              <Select
-                value={String(config.intervalMinutes)}
-                onValueChange={(value) => {
-                  if (value) {
-                    void save({ intervalMinutes: Number(value) });
-                  }
-                }}
-              >
-                <SelectTrigger aria-labelledby="pr-care-interval-label">
-                  <SelectValue>{copy.intervalOption(config.intervalMinutes)}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {CARE_INTERVAL_PRESETS.map((minutes) => (
-                    <SelectItem key={minutes} value={String(minutes)}>
-                      {copy.intervalOption(minutes)}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <div>
-              <span className="mb-1 block text-xs text-[var(--app-text-muted)]" id="pr-care-agent-label">
-                {copy.agentLabel}
-              </span>
-              <Select
-                value={config.agentId}
-                onValueChange={(value) => {
-                  if (value) {
-                    void save({ agentId: value });
-                  }
-                }}
-              >
-                <SelectTrigger aria-labelledby="pr-care-agent-label">
-                  <SelectValue>{agents.find((agent) => agent.id === config.agentId)?.label ?? config.agentId}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {agents.map((agent) => (
-                    <SelectItem key={agent.id} value={agent.id} disabled={!agent.installed}>
-                      {agent.label}
-                      {!agent.installed ? ` (${copy.agentNotInstalled})` : ""}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-            <label className="block text-xs text-[var(--app-text-muted)]">
-              {copy.modelLabel}
-              <Input
-                className="mt-1"
-                value={modelText ?? config.model}
-                onChange={(event) => setModelText(event.target.value)}
-                onBlur={() => {
-                  const next = (modelText ?? config.model).trim();
-                  setModelText(null);
-                  if (next && next !== config.model) {
-                    void save({ model: next });
-                  }
-                }}
-              />
-            </label>
+          {config ? (
+            <>
+              <div className="flex items-center gap-2 text-xs text-[var(--app-text)]">
+                <Checkbox
+                  checked={config.enabled}
+                  onCheckedChange={(checked) => void save({ enabled: checked === true })}
+                  aria-labelledby="pr-care-enabled-label"
+                />
+                <span id="pr-care-enabled-label">{copy.enabledLabel}</span>
+              </div>
+
+              <div className="flex min-w-[7.5rem] items-center gap-2">
+                <span className="shrink-0 text-xs text-[var(--app-text-muted)]" id="pr-care-interval-label">
+                  {copy.intervalLabel}
+                </span>
+                <Select
+                  value={String(config.intervalMinutes)}
+                  onValueChange={(value) => {
+                    if (value) {
+                      void save({ intervalMinutes: Number(value) });
+                    }
+                  }}
+                >
+                  <SelectTrigger className="w-[6.5rem]" aria-labelledby="pr-care-interval-label">
+                    <SelectValue>{copy.intervalOption(config.intervalMinutes)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CARE_INTERVAL_PRESETS.map((minutes) => (
+                      <SelectItem key={minutes} value={String(minutes)}>
+                        {copy.intervalOption(minutes)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex min-w-[8rem] items-center gap-2">
+                <span className="shrink-0 text-xs text-[var(--app-text-muted)]" id="pr-care-agent-label">
+                  {copy.agentLabel}
+                </span>
+                <Select
+                  value={config.agentId}
+                  onValueChange={(value) => {
+                    if (value) {
+                      void save({ agentId: value });
+                    }
+                  }}
+                >
+                  <SelectTrigger className="w-[7.5rem]" aria-labelledby="pr-care-agent-label">
+                    <SelectValue>{agents.find((agent) => agent.id === config.agentId)?.label ?? config.agentId}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {agents.map((agent) => (
+                      <SelectItem key={agent.id} value={agent.id} disabled={!agent.installed}>
+                        {agent.label}
+                        {!agent.installed ? ` (${copy.agentNotInstalled})` : ""}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <label className="flex min-w-[10rem] flex-1 items-center gap-2 text-xs text-[var(--app-text-muted)]">
+                <span className="shrink-0">{copy.modelLabel}</span>
+                <Input
+                  className="h-8"
+                  value={modelText ?? config.model}
+                  onChange={(event) => setModelText(event.target.value)}
+                  onBlur={() => {
+                    const next = (modelText ?? config.model).trim();
+                    setModelText(null);
+                    if (next && next !== config.model) {
+                      void save({ model: next });
+                    }
+                  }}
+                />
+              </label>
+            </>
+          ) : null}
+
+          <div className="ml-auto flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-expanded={roundsOpen}
+              aria-controls="pr-care-rounds-sheet"
+              onClick={openRounds}
+            >
+              <History className="size-4" aria-hidden />
+              {copy.roundsTitle}
+            </Button>
+            <Button size="sm" onClick={() => void runNow()} disabled={busy || !config}>
+              {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Play className="size-4" aria-hidden />}
+              {busy ? copy.running : copy.runNow}
+            </Button>
           </div>
-        ) : null}
+        </div>
 
         {config && !config.legacyImported ? (
           <p className="text-xs text-[var(--app-text-muted)]">{copy.legacyPending}</p>
         ) : null}
       </Surface>
 
-      <Surface className="flex max-h-[360px] min-h-[220px] flex-col gap-3 overflow-hidden p-4">
-        <h2 className="shrink-0 text-sm font-semibold text-[var(--app-text)]">{copy.roundsTitle}</h2>
-        {rounds.length === 0 ? (
-          <p className="text-sm text-[var(--app-text-muted)]">{copy.roundsEmpty}</p>
-        ) : (
-          <ul className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto pr-1">
-            {rounds.map((round) => (
-              <li key={round.id} className="text-sm text-[var(--app-text)]">
-                <details>
-                  <summary className="cursor-pointer">
-                    <span className="font-medium">{formatWhen(round.startedAt)}</span>
-                    {" · "}
-                    {copy.trigger[round.trigger]}
-                    {" · "}
-                    <span className={round.status === "failed" ? "text-destructive" : undefined}>
-                      {copy.status[round.status]}
-                    </span>
-                    {duration(round) ? ` · ${duration(round)}` : ""}
-                    {round.summary ? <span className="text-[var(--app-text-muted)]"> · {round.summary}</span> : null}
-                  </summary>
-                  <pre
-                    aria-label={copy.showLog}
-                    className="mt-2 whitespace-pre-wrap break-words font-mono text-xs text-[var(--app-text-muted)]"
-                  >
-                    {round.log || "—"}
-                  </pre>
-                </details>
-              </li>
-            ))}
-          </ul>
-        )}
-      </Surface>
-    </div>
+      <Sheet open={roundsOpen} onOpenChange={setRoundsOpen}>
+        <SheetContent
+          id="pr-care-rounds-sheet"
+          side="right"
+          className="flex w-full flex-col gap-0 data-[side=right]:sm:max-w-md"
+        >
+          <SheetHeader className="border-b border-[var(--app-border)] pr-12">
+            <SheetTitle className="font-semibold">{copy.roundsTitle}</SheetTitle>
+            <SheetDescription className="text-xs">{copy.roundsSheetDescription}</SheetDescription>
+          </SheetHeader>
+          <div className="flex min-h-0 flex-1 flex-col overflow-y-auto p-4">
+            {rounds.length === 0 ? (
+              <p className="text-sm text-[var(--app-text-muted)]">{copy.roundsEmpty}</p>
+            ) : (
+              <ul className="flex flex-col gap-2">
+                {rounds.map((round) => (
+                  <li key={round.id} className="text-sm text-[var(--app-text)]">
+                    <details>
+                      <summary className="cursor-pointer">
+                        <span className="font-medium">{formatWhen(round.startedAt)}</span>
+                        {" · "}
+                        {copy.trigger[round.trigger]}
+                        {" · "}
+                        <span className={round.status === "failed" ? "text-destructive" : undefined}>
+                          {copy.status[round.status]}
+                        </span>
+                        {duration(round) ? ` · ${duration(round)}` : ""}
+                        {round.summary ? <span className="text-[var(--app-text-muted)]"> · {round.summary}</span> : null}
+                      </summary>
+                      <pre
+                        aria-label={copy.showLog}
+                        className="mt-2 whitespace-pre-wrap break-words font-mono text-xs text-[var(--app-text-muted)]"
+                      >
+                        {round.log || "—"}
+                      </pre>
+                    </details>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+          {roundsTotal > 0 ? (
+            <div className="flex shrink-0 items-center justify-between gap-2 border-t border-[var(--app-border)] p-3">
+              <p className="text-xs text-[var(--app-text-muted)]" data-testid="pr-care-rounds-page">
+                {copy.roundsPage(pageFrom, pageTo, roundsTotal)}
+              </p>
+              <div className="flex items-center gap-1">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!canPrev}
+                  aria-label={copy.roundsPrev}
+                  onClick={() => goToRoundsPage(roundsPage - 1)}
+                >
+                  <ChevronLeft className="size-4" aria-hidden />
+                  {copy.roundsPrev}
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={!canNext}
+                  aria-label={copy.roundsNext}
+                  onClick={() => goToRoundsPage(roundsPage + 1)}
+                >
+                  {copy.roundsNext}
+                  <ChevronRight className="size-4" aria-hidden />
+                </Button>
+              </div>
+            </div>
+          ) : null}
+        </SheetContent>
+      </Sheet>
+    </>
   );
 }

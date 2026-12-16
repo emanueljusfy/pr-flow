@@ -494,12 +494,17 @@ export const ptBR = {
     legacyPending:
       "O estado da skill antiga (estado.json) entra aqui na primeira rodada. Pare o laço do Herdr antes de ligar, para as duas não cuidarem do mesmo PR.",
     roundsTitle: "Rodadas",
+    roundsSheetDescription: "Histórico das rodadas da rotina, mais recente primeiro.",
     roundsEmpty: "Nenhuma rodada ainda.",
+    roundsPage: (from: number, to: number, total: number) => `${from}–${to} de ${total}`,
+    roundsPrev: "Anteriores",
+    roundsNext: "Próximas",
     trigger: { cron: "agendada", manual: "manual" },
     status: { running: "rodando", succeeded: "ok", failed: "falhou" },
     showLog: "Ver log",
     validation: {
       invalidBody: "Corpo da requisição inválido.",
+      roundsQuery: "Parâmetros de paginação inválidos.",
       interval: (presets: string) => `O intervalo deve ser um de: ${presets} minutos.`,
       agent: "Agente não suportado pela rotina (use claude ou kiro).",
       model: "Modelo inválido."
@@ -578,7 +583,9 @@ export const ptBR = {
         return prLabel;
       },
       openTicketAria: (ft: string) => `Abrir ${ft} no Jira`,
-      openPrAria: (prKey: string) => `Abrir ${prKey} no GitHub`
+      openPrAria: (prKey: string) => `Abrir ${prKey} no GitHub`,
+      decide: "Decidir",
+      decideAria: (prKey: string) => `Decidir pendências de ${prKey}`
     }
   },
   aiReview: {
