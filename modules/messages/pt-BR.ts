@@ -69,6 +69,33 @@ export const ptBR = {
         detail ? `Falha no gh para ${label}: ${detail}` : `Falha no gh para ${label}.`,
       unexpected: "Não foi possível comentar no PR.",
       network: "Não foi possível falar com o PR Flow."
+    },
+    chat: {
+      conversar: "Conversar",
+      conversarAriaLabel: (id: string) => `Conversar sobre o item ${id}`,
+      panelTitle: (id: string) => `Chat · ${id}`,
+      panelAriaLabel: "Chat do item",
+      closeAriaLabel: "Fechar chat",
+      inputPlaceholder: "Pergunte sobre o item…",
+      inputAriaLabel: "Mensagem do chat",
+      send: "Enviar",
+      sending: "Pensando…",
+      emptyHint: "Pergunte o que quiser sobre esse item; a IA usa o contexto do PR e do Cuidar.",
+      applyAccept: "Aplicar Aceitar",
+      applyReject: "Aplicar Recusar",
+      applyDone: "Aplicar Já fiz",
+      validation: {
+        messageEmpty: "Escreva uma mensagem.",
+        messageTooLong: (max: number) => `A mensagem passa de ${max} caracteres.`,
+        messagesMissing: "Envie ao menos uma mensagem.",
+        messagesTooMany: (max: number) => `O histórico passa de ${max} mensagens.`,
+        itemIdMismatch: "O id do item não bate com decisionId.",
+        lastMustBeUser: "A última mensagem precisa ser do usuário."
+      },
+      errors: {
+        unexpected: "Não foi possível falar com a IA do chat.",
+        network: "Não foi possível falar com o PR Flow."
+      }
     }
   },
   briefing: {

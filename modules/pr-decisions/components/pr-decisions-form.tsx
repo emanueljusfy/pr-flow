@@ -1,13 +1,17 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ExternalLink } from "lucide-react";
+import { ExternalLink, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { ptBR } from "@/modules/messages/pt-BR";
+import {
+  PrDecisionsChatPanel,
+  type PrDecisionsChatMessage
+} from "@/modules/pr-decisions/components/pr-decisions-chat-panel";
 import { buildPrDecisionComment } from "@/modules/pr-decisions/lib/pr-decisions-comment";
 import { withoutPrDecisionMarkers } from "@/modules/pr-decisions/lib/pr-decisions-commands";
 import type { PrDecisionStatus } from "@/modules/pr-decisions/lib/pr-decisions-status";
@@ -18,6 +22,7 @@ import {
 } from "@/modules/pr-decisions/lib/pr-decisions-validation";
 
 const copy = ptBR.prDecisions;
+const chatCopy = ptBR.prDecisions.chat;
 
 type Choice = PrDecisionAction | "none";
 
@@ -69,6 +74,17 @@ export function PrDecisionsForm({
   const [submitting, setSubmitting] = useState(false);
   const [posted, setPosted] = useState<PostedResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [chatItemId, setChatItemId] = useState<string | null>(null);
+  const [chatById, setChatById] = useState<Record<string, PrDecisionsChatMessage[]>>({});
+
+  const chatItem = useMemo(
+    () => (chatItemId ? items.find((item) => item.id === chatItemId) ?? null : null),
+    [chatItemId, items]
+  );
+
+  function canChat(item: PrDecisionsFormItem): boolean {
+    return item.status.state === "open" && !item.wait;
+  }
 
   const openItems = useMemo(() => items.filter((item) => item.status.state === "open"), [items]);
   const actionableItems = useMemo(() => openItems.filter((item) => !item.wait), [openItems]);
@@ -145,7 +161,8 @@ export function PrDecisionsForm({
   }
 
   return (
-    <div className="flex max-w-3xl flex-col gap-4">
+    <div className="flex flex-col gap-4 md:flex-row md:items-start">
+      <div className="flex min-w-0 max-w-3xl flex-1 flex-col gap-4">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <a
           href={prUrl}
@@ -172,7 +189,7 @@ export function PrDecisionsForm({
             <li key={item.id}>
               <Surface className="flex flex-col gap-3 p-4">
                 <div className="flex flex-col gap-1">
-                  <div className="flex items-baseline gap-2">
+                  <div className="flex flex-wrap items-baseline gap-2">
                     <span className="text-sm font-semibold text-[var(--app-text)]">{item.id}</span>
                     {item.link ? (
                       <a
@@ -184,6 +201,20 @@ export function PrDecisionsForm({
                         {copy.thread}
                         <ExternalLink className="size-3" aria-hidden />
                       </a>
+                    ) : null}
+                    {canChat(item) ? (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant={chatItemId === item.id ? "default" : "outline"}
+                        aria-label={chatCopy.conversarAriaLabel(item.id)}
+                        aria-pressed={chatItemId === item.id}
+                        disabled={Boolean(posted)}
+                        onClick={() => setChatItemId(item.id)}
+                      >
+                        <MessageSquare className="size-3.5" aria-hidden />
+                        {chatCopy.conversar}
+                      </Button>
                     ) : null}
                   </div>
                   {item.what ? (
@@ -317,6 +348,29 @@ export function PrDecisionsForm({
         )}
         </>
       )}
+      </div>
+
+      {chatItem && canChat(chatItem) ? (
+        <PrDecisionsChatPanel
+          repo={repo}
+          pr={pr}
+          item={{
+            id: chatItem.id,
+            what: chatItem.what,
+            proposal: chatItem.proposal,
+            task: chatItem.task,
+            manual: chatItem.manual,
+            link: chatItem.link
+          }}
+          messages={chatById[chatItem.id] ?? []}
+          onMessagesChange={(messages) =>
+            setChatById((current) => ({ ...current, [chatItem.id]: messages }))
+          }
+          onClose={() => setChatItemId(null)}
+          onApplySuggestion={(action) => choose(chatItem.id, action)}
+          disabled={Boolean(posted)}
+        />
+      ) : null}
     </div>
   );
 }
