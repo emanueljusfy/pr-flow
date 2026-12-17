@@ -544,6 +544,8 @@ export const ptBR = {
       live: "Ao vivo",
       frozen: "Última rodada",
       loadError: "Não deu pra carregar o grafo.",
+      fullscreenEnter: "Tela cheia",
+      fullscreenExit: "Sair da tela cheia",
       phase: (phase: string) =>
         (
           {

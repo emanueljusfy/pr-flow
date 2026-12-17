@@ -1,4 +1,4 @@
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { emptyCareLiveGraph, setCareLivePhase, type CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
 import { ptBR } from "@/modules/messages/pt-BR";
@@ -21,6 +21,7 @@ vi.mock("@xyflow/react", async () => {
     Controls: () => null,
     useNodesState: (initial: unknown[]) => React.useState(initial),
     useEdgesState: (initial: unknown[]) => React.useState(initial),
+    useReactFlow: () => ({ fitView: vi.fn() }),
     Handle: () => null,
     Position: { Top: "top", Bottom: "bottom" }
   };
@@ -105,6 +106,53 @@ describe("PrCareAgentFlow empty and frozen", () => {
     await waitFor(() => expect(screen.getByTestId("pr-care-flow-canvas")).toBeInTheDocument());
     expect(screen.getByTestId("pr-care-flow-status")).toHaveTextContent(copy.frozen);
     expect(screen.getByText(/Orquestrador/)).toBeInTheDocument();
+  });
+
+  it("toggles browser fullscreen on the flow surface", async () => {
+    let active: Element | null = null;
+    const requestFullscreen = vi.fn(async () => {
+      active = screen.getByTestId("pr-care-flow-surface");
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    const exitFullscreen = vi.fn(async () => {
+      active = null;
+      document.dispatchEvent(new Event("fullscreenchange"));
+    });
+    Object.defineProperty(HTMLElement.prototype, "requestFullscreen", {
+      configurable: true,
+      writable: true,
+      value: requestFullscreen
+    });
+    Object.defineProperty(document, "exitFullscreen", {
+      configurable: true,
+      writable: true,
+      value: exitFullscreen
+    });
+    Object.defineProperty(document, "fullscreenElement", {
+      configurable: true,
+      get: () => active
+    });
+
+    const frozen = snapshot({ status: "succeeded" });
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify(frozen), { status: 200 })));
+    render(<PrCareAgentFlow />);
+    await waitFor(() => expect(screen.getByTestId("pr-care-flow-canvas")).toBeInTheDocument());
+
+    const surface = screen.getByTestId("pr-care-flow-surface");
+    const toggle = screen.getByTestId("pr-care-flow-fullscreen");
+    expect(surface).toHaveAttribute("data-fullscreen", "false");
+    expect(toggle).toHaveAttribute("aria-label", copy.fullscreenEnter);
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(surface).toHaveAttribute("data-fullscreen", "true"));
+    expect(requestFullscreen).toHaveBeenCalled();
+    expect(toggle).toHaveAttribute("aria-label", copy.fullscreenExit);
+    expect(toggle).toHaveAttribute("aria-pressed", "true");
+
+    fireEvent.click(toggle);
+    await waitFor(() => expect(surface).toHaveAttribute("data-fullscreen", "false"));
+    expect(exitFullscreen).toHaveBeenCalled();
+    expect(toggle).toHaveAttribute("aria-pressed", "false");
   });
 });
 
