@@ -280,14 +280,17 @@ export async function executeCareRound(
 
   let lanes: CareLanePlan | null = null;
   let lanesChecked = false;
-  if (collection.laneDaily || prs.some((pr) => pr.pending.includes("lane"))) {
+  let stampLaneDay = true;
+  // Orphans (mine Executando/Revisar → Finalizado) on the daily check or when a PR just left the open set.
+  const checkOrphans = collection.laneDaily || collection.closed.length > 0;
+  if (checkOrphans || prs.some((pr) => pr.pending.includes("lane"))) {
     await pushLive("lanes");
     if (!jira) {
       notes.push("Jira não configurado no PR Flow: raias não conferidas");
     } else {
       try {
         const fts = [...new Set(prs.map((pr) => pr.ft).filter((ft): ft is string => Boolean(ft)))];
-        const cards = await (deps.readCards ?? readCareJiraCards)(fts, collection.laneDaily);
+        const cards = await (deps.readCards ?? readCareJiraCards)(fts, checkOrphans);
         let orphanEvidence = new Map<string, CareLaneOrphanEvidence>();
         const orphanFts = careOrphanMineFts(prs, cards);
         if (orphanFts.length > 0) {
@@ -307,6 +310,10 @@ export async function executeCareRound(
             move.ok = false;
             log(`Jira: falhou mover ${move.ft} (${message(error)})`);
           }
+        }
+        // Failed Finalizado must not burn the daily stamp — retry next round the same day.
+        if (lanes.moves.some((move) => move.to === "Finalizado" && move.ok === false)) {
+          stampLaneDay = false;
         }
         lanesChecked = true;
       } catch (error) {
@@ -418,7 +425,7 @@ export async function executeCareRound(
     log(`Jira: card ${card.jiraKey} aberto por ${card.decisionId} de ${card.prKey}`);
   }
 
-  let after = applyCareRound({ state, collection, results, lanesChecked, now });
+  let after = applyCareRound({ state, collection, results, lanesChecked, stampLaneDay, now });
   after.global.channel = channelState;
 
   const dm = buildCareDm({

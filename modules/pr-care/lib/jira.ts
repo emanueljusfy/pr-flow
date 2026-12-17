@@ -2,7 +2,13 @@ import { z } from "zod";
 import { jiraFetch } from "@/modules/jira/lib/jira-client";
 import { getJiraBrowseUrl } from "@/modules/jira-issue-key";
 import { careStamp } from "@/modules/pr-care/lib/care-time";
-import { CARE_EPIC_KEY, type CareJiraCard, type CareLaneMove } from "@/modules/pr-care/lib/domain";
+import {
+  CARE_EPIC_KEY,
+  CARE_MINE_STATUS_JQL,
+  CARE_PREFERRED_STATUS_CATEGORY,
+  type CareJiraCard,
+  type CareLaneMove
+} from "@/modules/pr-care/lib/domain";
 
 const searchSchema = z.object({
   issues: z
@@ -69,7 +75,7 @@ export async function readCareJiraCards(
     }
   }
   if (includeMine) {
-    const mine = await search("assignee = currentUser() AND status in (Executando, Revisar)", ["summary", "status"], fetchJira);
+    const mine = await search(`assignee = currentUser() AND ${CARE_MINE_STATUS_JQL}`, ["summary", "status"], fetchJira);
     for (const issue of mine) {
       cards.set(issue.key, { ...(cards.get(issue.key) ?? toCard(issue, true)), mine: true });
     }
@@ -78,17 +84,43 @@ export async function readCareJiraCards(
 }
 
 const transitionsSchema = z.object({
-  transitions: z.array(z.object({ id: z.string(), to: z.object({ name: z.string() }).nullish() })).default([])
+  transitions: z
+    .array(
+      z.object({
+        id: z.string(),
+        to: z
+          .object({
+            name: z.string(),
+            statusCategory: z.object({ key: z.string() }).nullish()
+          })
+          .nullish()
+      })
+    )
+    .default([])
 });
 
 function paragraph(text: string) {
   return { type: "paragraph", content: [{ type: "text", text }] };
 }
 
+/** When two transitions share a destination name (duplicate "Revisar"), prefer in-progress. */
+export function pickCareTransition(
+  transitions: ReadonlyArray<{ id: string; to?: { name?: string; statusCategory?: { key?: string } | null } | null }>,
+  to: string
+): { id: string } | undefined {
+  const matches = transitions.filter((item) => item.to?.name === to);
+  if (matches.length === 0) {
+    return undefined;
+  }
+  return (
+    matches.find((item) => item.to?.statusCategory?.key === CARE_PREFERRED_STATUS_CATEGORY) ?? matches[0]
+  );
+}
+
 /** Moves the card forward and comments why. Throws when the lane has no direct transition. */
 export async function moveCareJiraCard(move: CareLaneMove, now: Date, fetchJira: Fetch = jiraFetch): Promise<void> {
   const available = transitionsSchema.parse(await fetchJira<unknown>(`/issue/${move.ft}/transitions`));
-  const transition = available.transitions.find((item) => item.to?.name === move.to);
+  const transition = pickCareTransition(available.transitions, move.to);
   if (!transition) {
     throw new Error(`sem transição direta de ${move.from} para ${move.to}`);
   }

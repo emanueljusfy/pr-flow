@@ -213,6 +213,20 @@ describe("applyCareRound", () => {
     expect(state.prs["old#1"].closed).toBeUndefined();
   });
 
+  it("skips laneDay stamp when stampLaneDay is false", () => {
+    const collection = buildCareCollection([], careState(), AUTHOR, NOW);
+    expect(collection.laneDaily).toBe(true);
+    const next = applyCareRound({
+      state: careState(),
+      collection,
+      results: new Map(),
+      lanesChecked: true,
+      stampLaneDay: false,
+      now: NOW
+    });
+    expect(next.global.laneDay).toBeNull();
+  });
+
   it("keeps the decision clock, clears on an empty list and leaves lanes for a failed Jira read", () => {
     const raw = rawPr();
     const state = withDecision({ laneSeen: undefined });

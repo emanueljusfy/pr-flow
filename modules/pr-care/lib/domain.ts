@@ -14,6 +14,13 @@ export const CARE_SIGNATURE = "Resposta da rotina de PRs do Emanuel";
 export const CARE_MERGE_CHANNEL = "C0CCCPC3ALV";
 export const CARE_REMINDER_HOUR = 9;
 export const CARE_TIMEZONE = "America/Sao_Paulo";
+/**
+ * Jira has two statuses both named "Revisar" (10018 in-progress, 10239 done-category).
+ * JQL `status in (Revisar)` only matches one of them — list both ids plus Executando.
+ */
+export const CARE_MINE_STATUS_JQL = "status in (Executando, 10018, 10239)";
+/** Prefer this statusCategory.key when several transitions share the same destination name. */
+export const CARE_PREFERRED_STATUS_CATEGORY = "indeterminate";
 export const CARE_CHANNEL_REREAD_MS = 30 * 60_000;
 export const CARE_CHANNEL_LOOKBACK_MS = 14 * 86_400_000;
 export const CARE_AGENT_TIMEOUT_MS = 50 * 60_000;

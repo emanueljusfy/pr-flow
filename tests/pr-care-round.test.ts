@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { careAgentResultSchema, runCareAgent } from "@/modules/pr-care/lib/agent";
 import { applyCareHygiene, collectCarePrs, ghJson, resolveCareOrphanFtEvidence } from "@/modules/pr-care/lib/collect";
 import type { CareResult } from "@/modules/pr-care/lib/domain";
-import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
+import { CARE_MINE_STATUS_JQL } from "@/modules/pr-care/lib/domain";
+import { classifyCareFts, moveCareJiraCard, pickCareTransition, readCareJiraCards } from "@/modules/pr-care/lib/jira";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import type { CareLiveGraph, CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
 import { getCareLiveSnapshot, resetCareLiveHubForTests } from "@/modules/pr-care/lib/live-hub";
@@ -177,6 +178,62 @@ describe("PR care round", () => {
       expect(sent[0].text).toContain("FT-8](https://jusfy.atlassian.net/browse/FT-8) Revisar → Finalizado");
       expect(sent[0].text).toContain("repo#9");
       expect(sent[0].text).toContain("em Executando sem PR aberto (não achei PR aberto nem mergeado)");
+    });
+  });
+
+  it("moves orphan cards when a PR just closed even if the daily lane check already ran", async () => {
+    await withAiReviewTestDb(async () => {
+      await saveCareState(
+        careState(
+          {
+            "repo#9": {
+              threads: {},
+              conversation: {},
+              ft: "FT-8",
+              url: "https://github.com/jusfy/repo/pull/9"
+            }
+          },
+          { laneDay: "2026-12-15" }
+        )
+      );
+      const includeMine: boolean[] = [];
+      const merged = [{ pr: "repo#9", url: "https://github.com/jusfy/repo/pull/9", draft: false }];
+      const { deps, moved } = harness({
+        collect: async () => [],
+        readCards: async (_fts, mine) => {
+          includeMine.push(mine);
+          return [{ key: "FT-8", status: "Revisar", summary: "órfão", mine: true }];
+        },
+        orphanEvidence: async () => new Map([["FT-8", { merged, closedUnmerged: [] }]])
+      });
+
+      await runRound(deps);
+
+      expect(includeMine).toEqual([true]);
+      expect(moved).toEqual(["FT-8:Finalizado"]);
+      const state = await loadCareState();
+      expect(state.global.laneDay).toBe("2026-12-15");
+      expect(state.prs["repo#9"]?.closed).toBe(true);
+    });
+  });
+
+  it("does not stamp laneDay when a Finalizado move fails", async () => {
+    await withAiReviewTestDb(async () => {
+      await saveCareState(careState());
+      const merged = [{ pr: "repo#9", url: "https://github.com/jusfy/repo/pull/9", draft: false }];
+      const { deps } = harness({
+        collect: async () => [],
+        readCards: async () => [{ key: "FT-8", status: "Revisar", summary: "órfão", mine: true }],
+        orphanEvidence: async () => new Map([["FT-8", { merged, closedUnmerged: [] }]]),
+        moveCard: async () => {
+          throw new Error("sem transição direta de Revisar para Finalizado");
+        }
+      });
+
+      await runRound(deps);
+
+      const state = await loadCareState();
+      expect(state.global.laneDay).toBeNull();
     });
   });
 
@@ -486,15 +543,34 @@ describe("PR care GitHub and Jira calls", () => {
     ]);
   });
 
+  it("prefers the in-progress Revisar when two transitions share the name", () => {
+    expect(
+      pickCareTransition(
+        [
+          { id: "91", to: { name: "Revisar", statusCategory: { key: "done" } } },
+          { id: "101", to: { name: "Revisar", statusCategory: { key: "indeterminate" } } }
+        ],
+        "Revisar"
+      )?.id
+    ).toBe("101");
+  });
+
   it("reads cards, and moves one only through a direct transition, commenting after", async () => {
     const requests: Array<{ path: string; body: unknown }> = [];
     const fetchJira = (async (path: string, init?: { body?: unknown }) => {
       const body = init?.body ? JSON.parse(String(init.body)) : null;
       requests.push({ path, body });
       if (path === "/search/jql") {
-        return body.jql.startsWith("assignee")
-          ? { issues: [{ key: "FT-1", fields: { summary: "um", status: { name: "Revisar" } } }, { key: "FT-9", fields: { summary: "nove", status: { name: "Executando" } } }] }
-          : { issues: [{ key: "FT-1", fields: { summary: "um", status: { name: "Revisar" } } }] };
+        if (body.jql.startsWith("assignee")) {
+          expect(body.jql).toContain(CARE_MINE_STATUS_JQL);
+          return {
+            issues: [
+              { key: "FT-1", fields: { summary: "um", status: { name: "Revisar" } } },
+              { key: "FT-9", fields: { summary: "nove", status: { name: "Executando" } } }
+            ]
+          };
+        }
+        return { issues: [{ key: "FT-1", fields: { summary: "um", status: { name: "Revisar" } } }] };
       }
       if (path.endsWith("/transitions") && !body) {
         return { transitions: [{ id: "31", to: { name: "Revisar" } }] };

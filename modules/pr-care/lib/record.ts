@@ -72,12 +72,14 @@ function prState(state: CareState, key: string): CarePrState {
 /**
  * State after a round. A PR without a result keeps what it had, so its pending work comes back.
  * `lanesChecked` is false when Jira could not be read: the lane check then repeats next round.
+ * `stampLaneDay` false keeps the daily orphan check open (e.g. Finalizado move failed).
  */
 export function applyCareRound(input: {
   state: CareState;
   collection: CareCollection;
   results: ReadonlyMap<string, CareResult>;
   lanesChecked: boolean;
+  stampLaneDay?: boolean;
   now: Date;
 }): CareState {
   const state: CareState = structuredClone(input.state);
@@ -90,7 +92,7 @@ export function applyCareRound(input: {
         prState(state, pr.key).laneSeen = `${pr.ft}|${pr.draft}`;
       }
     }
-    if (collection.laneDaily) {
+    if (collection.laneDaily && input.stampLaneDay !== false) {
       state.global.laneDay = today;
     }
   }
