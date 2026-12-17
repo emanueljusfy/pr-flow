@@ -1,7 +1,6 @@
 import { careShortDay, careStamp } from "@/modules/pr-care/lib/care-time";
 import {
   CARE_ORG,
-  CARE_SLACK_MESSAGE_MAX,
   careItemKind,
   careWaitDetail,
   type CareChannelOutcome,
@@ -86,51 +85,11 @@ function waitingDetail(pr: CarePr, result: CareResult | undefined): string {
   return parts.join("; ") || "a confirmar";
 }
 
-function splitMessage(text: string): string[] {
-  if (text.length <= CARE_SLACK_MESSAGE_MAX) {
-    return [text];
-  }
-  const cut = text.lastIndexOf("\n", CARE_SLACK_MESSAGE_MAX);
-  const at = cut > CARE_SLACK_MESSAGE_MAX / 2 ? cut : CARE_SLACK_MESSAGE_MAX;
-  return [text.slice(0, at), ...splitMessage(text.slice(at).trimStart())];
-}
-
 function itemTaskLine(item: CareDecisionItem): string {
   return (item.task ?? item.what).replace(/\s+/g, " ").trim();
 }
 
-function decisionReply(pr: CarePr, item: CareDecisionItem, baseUrl: string): CareDmMessage[] {
-  const kind = careItemKind(item);
-  if (kind === "wait") {
-    const detail = careWaitDetail(item);
-    const text = [
-      `**${item.id}** · ${prLink(pr)} · ${pr.ft ?? "—"}`,
-      item.link ? `**Esperando:** ${detail} ([thread](${item.link}))` : `**Esperando:** ${detail}`,
-      `_Nada pra você fazer agora; a rotina tira isso quando a dependência cair._`
-    ].join("\n");
-    return splitMessage(text).map((chunk) => ({ text: chunk, buttons: [] }));
-  }
-  if (kind === "manual") {
-    const text = [
-      `**${item.id}** · ${prLink(pr)} · ${pr.ft ?? "—"}`,
-      item.link ? `${item.what} ([thread](${item.link}))` : item.what,
-      `**Só você consegue fazer:** ${item.proposal ?? itemTaskLine(item)}`,
-      `_Quando fizer, marque "Já fiz" no botão ou comente no PR: \`feito ${item.id}\`._`
-    ].join("\n");
-    const button = { text: `Fazer ${item.id} · ${pr.repo}#${pr.number}`.slice(0, 75), url: decideUrl(baseUrl, pr, [item.id]) };
-    const chunks = splitMessage(text);
-    return chunks.map((chunk, index) => ({ text: chunk, buttons: index === chunks.length - 1 ? [button] : [] }));
-  }
-  const text = [
-    `**${item.id}** · ${prLink(pr)} · ${pr.ft ?? "—"}`,
-    item.link ? `${item.what} ([thread](${item.link}))` : item.what,
-    `**Recomendação:** ${item.proposal ?? "a confirmar"}`,
-    `_Ou comente no PR: \`aceito ${item.id}\`, \`recuso ${item.id}\` ou \`${item.id}: <o que fazer>\`._`
-  ].join("\n");
-  const button = { text: `Decidir ${item.id} · ${pr.repo}#${pr.number}`.slice(0, 75), url: decideUrl(baseUrl, pr, [item.id]) };
-  const chunks = splitMessage(text);
-  return chunks.map((chunk, index) => ({ text: chunk, buttons: index === chunks.length - 1 ? [button] : [] }));
-}
+/** Owner decisions/actions open in pr-flow via the main Decidir/Fazer buttons — no long thread dump. */
 
 function pushPrButtons(
   buttons: CareDmButton[],
@@ -154,8 +113,8 @@ function pushPrButtons(
 }
 
 /**
- * The owner DM of a round: a table with every open PR, one thread reply per item to show,
- * and Decidir/Fazer buttons by kind. Nothing changed → one line plus open actions/waits.
+ * The owner DM of a round: a table with every open PR and Decidir/Fazer buttons.
+ * Decision detail lives in `/prs/decisoes` — the DM only links there. Nothing changed → idle line.
  */
 export function buildCareDm(input: CareDmInput): CareDm {
   const { prs, before, after, results, baseUrl, now } = input;
@@ -166,9 +125,8 @@ export function buildCareDm(input: CareDmInput): CareDm {
   const openManualLines: string[] = [];
   const openWaitLines: string[] = [];
   let changed = false;
-  let threadDecisions = 0;
-  let threadActions = 0;
-  let threadWaits = 0;
+  let openDecisions = 0;
+  let openActions = 0;
 
   for (const pr of prs) {
     const result = results.get(pr.key);
@@ -199,14 +157,14 @@ export function buildCareDm(input: CareDmInput): CareDm {
 
     const ownerNotes: string[] = [];
     if (freshDecisions.length > 0) {
-      ownerNotes.push(
-        `${freshDecisions.length} decisão(ões) nova(s); ver thread`
-      );
+      ownerNotes.push(`${freshDecisions.length} decisão(ões) nova(s)`);
+      openDecisions += freshDecisions.length;
     }
     if (freshManuals.length > 0) {
       ownerNotes.push(
         `${freshManuals.length} ação(ões) pra você: ${freshManuals.map(itemTaskLine).join("; ")}`
       );
+      openActions += freshManuals.length;
     }
     if (pr.pending.includes("no_ft")) {
       ownerNotes.push("sem FT no título, na branch ou no corpo");
@@ -223,11 +181,13 @@ export function buildCareDm(input: CareDmInput): CareDm {
     }
     if (waitingDecisions.length > 0) {
       const since = decisionsState?.since ? careShortDay(new Date(decisionsState.since)) : "?";
-      row(2, "⏳ Esperando sua decisão", `desde ${since}${reminder ? "; ver thread" : ""} (responda no próprio PR)`);
+      row(2, "⏳ Esperando sua decisão", `desde ${since} (responda no próprio PR ou no botão Decidir)`);
+      openDecisions += waitingDecisions.length;
       changed ||= reminder;
     }
     if (waitingManuals.length > 0) {
       row(2, "🙋 Ação sua", waitingManuals.map(itemTaskLine).join("; "));
+      openActions += waitingManuals.length;
       changed ||= reminder;
     }
     if (freshWaits.length > 0 || waitingWaits.length > 0) {
@@ -251,23 +211,6 @@ export function buildCareDm(input: CareDmInput): CareDm {
       row(5, "👀 Esperando outra pessoa", waitingDetail(pr, result));
     }
 
-    const threadItems = [
-      ...freshDecisions,
-      ...freshManuals,
-      ...freshWaits,
-      ...(reminder ? [...waitingDecisions, ...waitingManuals, ...waitingWaits] : [])
-    ];
-    for (const item of threadItems) {
-      thread.push(...decisionReply(pr, item, baseUrl));
-      const kind = careItemKind(item);
-      if (kind === "decision") {
-        threadDecisions += 1;
-      } else if (kind === "manual") {
-        threadActions += 1;
-      } else {
-        threadWaits += 1;
-      }
-    }
     for (const command of pr.commands.filter((item) => !item.known)) {
       thread.push({ text: `Comando ${command.id} não reconhecido em ${prLink(pr)} ([comentário](${command.commentUrl})).`, buttons: [] });
       changed = true;
@@ -321,18 +264,21 @@ export function buildCareDm(input: CareDmInput): CareDm {
       ["| Situação | PR | Time | FT | Detalhe |", "|---|---|---|---|---|", ...rows.sort((a, b) => a.rank - b.rank).map((r) => r.line)].join("\n")
     );
   }
-  const threadBits: string[] = [];
-  if (threadDecisions > 0) {
-    threadBits.push(`${threadDecisions} ${threadDecisions === 1 ? "decisão" : "decisões"}`);
+  const openBits: string[] = [];
+  if (openDecisions > 0) {
+    openBits.push(`${openDecisions} ${openDecisions === 1 ? "decisão" : "decisões"}`);
   }
-  if (threadActions > 0) {
-    threadBits.push(`${threadActions} ${threadActions === 1 ? "ação" : "ações"}`);
+  if (openActions > 0) {
+    openBits.push(`${openActions} ${openActions === 1 ? "ação" : "ações"}`);
   }
-  if (threadWaits > 0) {
-    threadBits.push(`${threadWaits} ${threadWaits === 1 ? "espera" : "esperas"}`);
-  }
-  if (threadBits.length > 0) {
-    blocks.push(`🙋 **${threadBits.join(", ")} na thread** 👇`);
+  if (openBits.length > 0) {
+    const buttonHint =
+      openDecisions > 0 && openActions > 0
+        ? "Decidir/Fazer"
+        : openActions > 0
+          ? "Fazer"
+          : "Decidir";
+    blocks.push(`🙋 **${openBits.join(", ")}** — use o botão ${buttonHint}`);
   }
   if (laneLines.length > 0) {
     blocks.push(["**Jira**", ...laneLines].join("\n"));

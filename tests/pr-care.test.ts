@@ -407,7 +407,8 @@ describe("merge channel", () => {
         reactions.push(input.timestamp);
         return { ok: true, channel: "C", timestamp: input.timestamp, name: "rocket", added: true, alreadyReacted: false };
       },
-      mergeState: async (ref) => states[ref]
+      mergeState: async (ref) => states[ref],
+      threadReplies: async () => []
     });
     expect(replies).toEqual([{ threadTs: "1", text: "Mergeada em 14-12-2026" }]);
     expect(reactions).toEqual(["1", "4"]);
@@ -416,6 +417,27 @@ describe("merge channel", () => {
       partial: [{ ts: "2", permalink: "https://slack/p2", open: ["b#2"] }]
     });
     expect(ran.state).toEqual({ marked: ["1", "4", "9"], tracked: ["b#2"], lastReadAt: Math.floor(NOW.getTime() / 1000) });
+  });
+
+  it("does not post Mergeada when a re-read already sees one", async () => {
+    const link = (repo: string, n: number) => `https://github.com/jusfy/${repo}/pull/${n}`;
+    const replies: string[] = [];
+    const ran = await runCareChannel({ marked: [], tracked: [], lastReadAt: 0 }, NOW, {
+      read: async () => ({
+        channel: "C", oldest: "0", includeThreads: true, truncated: false, messageCount: 1,
+        messages: [message("1", link("a", 1))]
+      }),
+      reply: async (input) => {
+        replies.push(input.text);
+        return { ok: true, channel: "C", ts: "x", permalink: null };
+      },
+      react: async () => ({ ok: true, channel: "C", timestamp: "1", name: "rocket", added: true, alreadyReacted: false }),
+      mergeState: async () => ({ state: "MERGED", mergedAt: new Date("2026-12-15T02:00:00Z") }),
+      threadReplies: async () => [{ text: "Mergeada em 15-12-2026" }]
+    });
+    expect(replies).toEqual([]);
+    expect(ran.outcome.marked).toEqual([]);
+    expect(ran.state.marked).toEqual(["1"]);
   });
 
   it("is due after 30 minutes or when a followed PR merged", async () => {
@@ -534,7 +556,9 @@ describe("buildCareDm", () => {
       { text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }
     ]);
     expect(dm.main.text).toContain("1 decisão(ões) nova(s)");
-    expect(dm.main.text).toContain("1 decisão na thread");
+    expect(dm.main.text).toContain("1 decisão");
+    expect(dm.main.text).toContain("use o botão Decidir");
+    expect(dm.thread).toEqual([]);
   });
 
   it("DM only manual", () => {
@@ -553,7 +577,7 @@ describe("buildCareDm", () => {
     ]);
     expect(dm.main.text).toContain("validar em stg a renovação da visibilidade");
     expect(dm.main.text).not.toContain("Decidir");
-    expect(dm.thread[0]?.buttons[0]?.text).toContain("Fazer D1");
+    expect(dm.thread).toEqual([]);
   });
 
   it("DM only wait", () => {
@@ -577,9 +601,7 @@ describe("buildCareDm", () => {
     expect(dm.main.buttons).toEqual([]);
     expect(dm.main.text).toContain("Esperando outra pessoa");
     expect(dm.main.text).toContain("esperar jusfy-lawsuit#622 subir em prd e review do Leo");
-    expect(dm.thread[0]?.buttons).toEqual([]);
-    expect(dm.thread[0]?.text).toContain("**Esperando:** esperar jusfy-lawsuit#622");
-    expect(dm.thread[0]?.text).not.toContain("depende do jusfy-lawsuit#622 subir em prd e de novo review do Leo");
+    expect(dm.thread).toEqual([]);
   });
 
   it("DM truncates long wait what without task", () => {
@@ -624,7 +646,9 @@ describe("buildCareDm", () => {
     expect(dm.main.text).toContain("1 decisão(ões) nova(s)");
     expect(dm.main.text).toContain("validar em stg");
     expect(dm.main.text).toContain("falta o Leo");
-    expect(dm.main.text).toMatch(/1 decisão, 1 ação, 1 espera na thread/);
+    expect(dm.main.text).toMatch(/1 decisão, 1 ação/);
+    expect(dm.main.text).toContain("use o botão Decidir/Fazer");
+    expect(dm.thread).toEqual([]);
   });
 
   it("DM unchanged with manuals", () => {
@@ -680,7 +704,8 @@ describe("buildCareDm", () => {
     expect(dm.main.text).toContain("Esperando sua decisão");
     expect(dm.main.text).toContain("Ação sua");
     expect(dm.main.text).not.toContain("decisão(ões) nova(s)");
-    expect(dm.main.text).toMatch(/1 decisão, 1 ação na thread/);
+    expect(dm.main.text).toMatch(/1 decisão, 1 ação/);
+    expect(dm.thread).toEqual([]);
   });
 
   it("sends one line with the decide buttons when nothing changed", () => {
@@ -695,7 +720,7 @@ describe("buildCareDm", () => {
     expect(dm.thread).toEqual([]);
   });
 
-  it("builds the table, one thread reply per new decision and the extra blocks", () => {
+  it("builds the table with Decidir buttons and the extra blocks, without decision thread dumps", () => {
     const fixedPr = rawPr({ threads: [thread({ awaitsReply: false })] });
     const readyPr = rawPr({ number: 1, review: "APPROVED" });
     const draftPr = rawPr({ number: 2, draft: true, repo: "justracker-bots", ft: null });
@@ -736,35 +761,28 @@ describe("buildCareDm", () => {
     expect(dm.main.text).toContain("| 🔧 Consertei | [jusfy-lawsuit-front#256](https://github.com/jusfy/jusfy-lawsuit-front/pull/256) | GDC | FT-6161 | conflito resolvido ([commit](https://github.com/c/1)) |");
     expect(dm.main.text).toContain("| JusTracker | — | draft;");
     expect(dm.main.text).toContain("CI com falha (lint\\|x); review");
-    expect(dm.main.text).toContain("🙋 **1 decisão na thread** 👇");
+    expect(dm.main.text).toContain("🙋 **1 decisão** — use o botão Decidir");
     expect(dm.main.text).toContain("- [FT-6161](https://jusfy.atlassian.net/browse/FT-6161) Backlog → Revisar · [jusfy-lawsuit-front#256]");
     expect(dm.main.text).toContain("- ⚠️ [FT-8](https://jusfy.atlassian.net/browse/FT-8) em Executando sem PR aberto (não achei PR aberto nem mergeado)");
     expect(dm.main.text).toContain("- [leocaldeirajusfy em src/a.ts:10](https://github.com/jusfy/jusfy-lawsuit-front/pull/256#discussion_r100): Renomeia isso → com você, ver Decisões");
     expect(dm.main.text).toContain("🚀 **Avisei merge:** [thread](https://slack/p1) — a#1");
     expect(dm.main.text).toContain("⏸️ **Merge parcial:** thread — falta [b#2](https://github.com/jusfy/b/pull/2)");
     expect(dm.main.text).toContain("⚠️ agente falhou em x");
-    expect(dm.thread).toEqual([
-      {
-        text: [
-          "**D1** · [jusfy-lawsuit-front#256](https://github.com/jusfy/jusfy-lawsuit-front/pull/256) · FT-6161",
-          "Muda | contrato ([thread](https://github.com/jusfy/jusfy-lawsuit-front/pull/256#discussion_r100))",
-          "**Recomendação:** Sugiro (a)",
-          "_Ou comente no PR: `aceito D1`, `recuso D1` ou `D1: <o que fazer>`._"
-        ].join("\n"),
-        buttons: [{ text: "Decidir D1 · jusfy-lawsuit-front#256", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }]
-      }
+    expect(dm.main.buttons).toEqual([
+      { text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }
     ]);
+    expect(dm.thread).toEqual([]);
   });
 
-  it("asks for a done mark, not an acceptance, on a manual item", () => {
+  it("puts Decidir/Fazer on the main message for manual items, without a thread dump", () => {
     const after = withDecision({
       decisions: { items: [{ ...decision, manual: true }], since: null, remindedOn: "2026-12-14", lastId: 1 }
     });
     const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
-    const text = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() }).thread[0].text;
-    expect(text).toContain("**Só você consegue fazer:** Sugiro (b)");
-    expect(text).toContain("`feito D1`");
-    expect(text).not.toContain("aceito D1");
+    const dm = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() });
+    expect(dm.main.buttons[0]?.text).toContain("Fazer");
+    expect(dm.main.text).toContain("ação(ões) pra você");
+    expect(dm.thread).toEqual([]);
   });
 
   it("repeats waiting decisions on the daily reminder and reports unknown commands", () => {
@@ -773,9 +791,9 @@ describe("buildCareDm", () => {
     const prs = buildCareCollection([raw], state, AUTHOR, NOW).prs;
     const dm = buildCareDm({ ...base, prs, before: state, after: state, results: new Map() });
     expect(dm.main.text).toContain("| ⏳ Esperando sua decisão |");
-    expect(dm.main.text).toContain("desde 10/12; ver thread");
-    expect(dm.thread.map((reply) => reply.text.split("\n")[0])).toEqual([
-      "**D1** · [jusfy-lawsuit-front#256](https://github.com/jusfy/jusfy-lawsuit-front/pull/256) · FT-6161",
+    expect(dm.main.text).toContain("desde 10/12");
+    expect(dm.main.text).toContain("botão Decidir");
+    expect(dm.thread.map((reply) => reply.text)).toEqual([
       "Comando D9 não reconhecido em [jusfy-lawsuit-front#256](https://github.com/jusfy/jusfy-lawsuit-front/pull/256) ([comentário](https://github.com/jusfy/jusfy-lawsuit-front/pull/256#issuecomment-3))."
     ]);
   });
@@ -791,12 +809,16 @@ describe("buildCareDm", () => {
     expect(dm.main.text).toContain("D1: D1 aceito → card FT-7000");
   });
 
-  it("splits a decision longer than a Slack message, button on the last part", () => {
+  it("keeps a long decision off the Slack thread and only exposes the Decidir button", () => {
     const long = { ...decision, what: "x".repeat(4500) };
     const state = withDecision({ decisions: { items: [long], since: null, remindedOn: "2026-12-14", lastId: 1 } });
     const prs = buildCareCollection([rawPr()], state, AUTHOR, NOW).prs;
-    const dm = buildCareDm({ ...base, prs, before: state, after: state, results: new Map() });
-    expect(dm.thread.map((reply) => [reply.text.length <= 4000, reply.buttons.length])).toEqual([[true, 0], [true, 1]]);
+    const dm = buildCareDm({ ...base, prs, before: careState(), after: state, results: new Map() });
+    expect(dm.thread).toEqual([]);
+    expect(dm.main.buttons).toEqual([
+      { text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }
+    ]);
+    expect(dm.main.text).not.toContain("x".repeat(200));
   });
 });
 

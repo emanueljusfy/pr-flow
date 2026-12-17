@@ -139,6 +139,16 @@ function defaultOldestUnix(now = new Date()): string {
   return String((now.getTime() - DEFAULT_LOOKBACK_DAYS * 86_400_000) / 1000);
 }
 
+/** Reads replies of one thread (parent excluded). Allowed channels only. */
+export async function readSlackThreadReplies(input: {
+  channel: string;
+  threadTs: string;
+}): Promise<SlackThreadReplyMessage[]> {
+  const channel = input.channel.trim();
+  assertAllowedChannel(channel);
+  return fetchThreadReplies(channel, input.threadTs.trim());
+}
+
 async function fetchThreadReplies(channel: string, threadTs: string): Promise<SlackThreadReplyMessage[]> {
   const replies: SlackThreadReplyMessage[] = [];
   let cursor: string | undefined;

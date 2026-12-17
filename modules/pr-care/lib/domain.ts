@@ -23,6 +23,12 @@ export const CARE_MINE_STATUS_JQL = "status in (Executando, 10018, 10239)";
 export const CARE_PREFERRED_STATUS_CATEGORY = "indeterminate";
 export const CARE_CHANNEL_REREAD_MS = 30 * 60_000;
 export const CARE_CHANNEL_LOOKBACK_MS = 14 * 86_400_000;
+/**
+ * Running rounds younger than this are left alone when reclaiming orphans.
+ * Avoids a second process (or HMR) killing a live round and starting another —
+ * that was posting "Mergeada" and DMs twice.
+ */
+export const CARE_ORPHAN_GRACE_MS = 15 * 60_000;
 export const CARE_AGENT_TIMEOUT_MS = 50 * 60_000;
 export const CARE_AGENT_CONCURRENCY = 5;
 export const CARE_INTERVAL_PRESETS = [5, 10, 15, 30, 60] as const;

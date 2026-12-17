@@ -413,6 +413,10 @@ export async function executeCareRound(
         const ran = await (deps.runChannel ?? runCareChannel)(channelState, now);
         channel = ran.outcome;
         channelState = ran.state;
+        // Persist marked threads before the DM so an overlapping round does not re-post "Mergeada".
+        const channelSnap = structuredClone(state);
+        channelSnap.global.channel = channelState;
+        await saveCareState(channelSnap).catch(() => undefined);
         log(`canal: ${channel.marked.length} thread(s) marcada(s), ${channel.partial.length} parcial(is)`);
       }
     } catch (error) {
@@ -444,14 +448,18 @@ export async function executeCareRound(
   await pushLive("dm");
   if (slack) {
     try {
-      const send = deps.sendDm ?? sendPrivateSlackMessage;
-      const main = await send({ text: dm.main.text, markdown: true, buttons: dm.main.buttons.slice(0, 25) });
-      for (const reply of dm.thread) {
-        await send({ text: reply.text, markdown: true, buttons: reply.buttons, threadTs: main.ts });
+      if (dm.changed) {
+        const send = deps.sendDm ?? sendPrivateSlackMessage;
+        const main = await send({ text: dm.main.text, markdown: true, buttons: dm.main.buttons.slice(0, 25) });
+        for (const reply of dm.thread) {
+          await send({ text: reply.text, markdown: true, buttons: reply.buttons, threadTs: main.ts });
+        }
+        after = markCareNotified(after, collection, now);
+        await (deps.markCards ?? markCareCardsReported)(cards.map((card) => card.jiraKey), now).catch(() => undefined);
+        log(`DM enviada (${dm.thread.length} resposta(s) na thread)`);
+      } else {
+        log("DM omitida (sem mudança desde a última rodada)");
       }
-      after = markCareNotified(after, collection, now);
-      await (deps.markCards ?? markCareCardsReported)(cards.map((card) => card.jiraKey), now).catch(() => undefined);
-      log(`DM enviada (${dm.changed ? `completa, ${dm.thread.length} resposta(s) na thread` : "sem mudança"})`);
     } catch (error) {
       log(`DM falhou (${message(error)})`);
     }

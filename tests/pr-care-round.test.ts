@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { careAgentResultSchema, runCareAgent } from "@/modules/pr-care/lib/agent";
 import { applyCareHygiene, collectCarePrs, ghJson, resolveCareOrphanFtEvidence } from "@/modules/pr-care/lib/collect";
 import type { CareResult } from "@/modules/pr-care/lib/domain";
-import { CARE_MINE_STATUS_JQL } from "@/modules/pr-care/lib/domain";
+import { CARE_MINE_STATUS_JQL, CARE_ORPHAN_GRACE_MS } from "@/modules/pr-care/lib/domain";
 import { classifyCareFts, moveCareJiraCard, pickCareTransition, readCareJiraCards } from "@/modules/pr-care/lib/jira";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import type { CareLiveGraph, CareLiveSnapshot } from "@/modules/pr-care/lib/live-graph";
@@ -114,12 +114,12 @@ describe("PR care round", () => {
       expect(agents).toEqual([`${conflicted.key}|gdc|card|kiro|claude-sonnet-5-5`]);
       expect(moved).toEqual(["FT-7:Revisar"]);
       expect(hygiene).toEqual([{ repo: conflicted.repo, number: 256, assignee: AUTHOR, reviewers: ["leocaldeirajusfy"] }]);
-      expect(sent).toHaveLength(2);
+      expect(sent).toHaveLength(1);
       expect(sent[0].text).toContain("| 🔧 Consertei |");
       expect(sent[0].text).toContain("FT-7](https://jusfy.atlassian.net/browse/FT-7) Backlog → Revisar");
+      expect(sent[0].text).toContain("use o botão Decidir");
       expect(sent[0].buttons).toEqual([{ text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://app/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }]);
-      expect(sent[1]).toMatchObject({ threadTs: "ts1" });
-      expect(sent[1].text).toContain("**Recomendação:** Sugiro (a)");
+      expect(sent.every((message) => !message.threadTs)).toBe(true);
 
       const state = await loadCareState();
       expect(state.global.epicFts).toEqual(["FT-7"]);
@@ -148,9 +148,10 @@ describe("PR care round", () => {
       const second = harness({ collect: async () => [tidy], readCards: async () => [{ key: "FT-7", status: "Revisar", summary: "" }] });
       expect(await runRound(second.deps)).toMatchObject({ attention: 0, agents: 0, changed: false });
       expect(second.agents).toEqual([]);
-      expect(second.sent).toHaveLength(1);
-      expect(second.sent[0].text).toContain("sem mudança desde a última rodada");
-      expect(second.sent[0].buttons).toHaveLength(1);
+      expect(second.sent).toHaveLength(0);
+      expect((await listCareRounds()).some((round) => round.log.includes("DM omitida (sem mudança desde a última rodada)"))).toBe(
+        true
+      );
     });
   });
 
@@ -425,7 +426,7 @@ describe("PR care round", () => {
     await withAiReviewTestDb(async () => {
       const { deps } = harness();
       await updateCareConfig({ enabled: true, nextRunAt: new Date(NOW.getTime() + 60_000) });
-      const orphanId = await insertCareRound("cron", new Date(NOW.getTime() - 60_000));
+      const orphanId = await insertCareRound("cron", new Date(NOW.getTime() - CARE_ORPHAN_GRACE_MS - 60_000));
       resetCareRoundLockForTests();
 
       expect(await runCareCronTick(deps)).toEqual({ status: "not_due" });
@@ -441,6 +442,20 @@ describe("PR care round", () => {
       const rounds = await listCareRounds();
       expect(rounds[0]).toMatchObject({ trigger: "cron", status: "succeeded" });
       expect(rounds[0].id).not.toBe(orphanId);
+    });
+  });
+
+  it("does not reclaim a fresh running round as an orphan", async () => {
+    await withAiReviewTestDb(async () => {
+      const { deps } = harness();
+      await updateCareConfig({ enabled: true, nextRunAt: new Date(NOW.getTime() + 60_000) });
+      const liveId = await insertCareRound("manual", new Date(NOW.getTime() - 60_000));
+      resetCareRoundLockForTests();
+
+      expect(await runCareCronTick(deps)).toEqual({ status: "not_due" });
+      expect((await listCareRounds()).find((round) => round.id === liveId)).toMatchObject({
+        status: "running"
+      });
     });
   });
 });

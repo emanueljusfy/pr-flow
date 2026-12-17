@@ -11,17 +11,21 @@ import { getCareMergeState } from "@/modules/pr-care/lib/collect";
 import {
   addSlackChannelReaction,
   readSlackChannel,
+  readSlackThreadReplies,
   replyInSlackThread,
   type SlackChannelToolMessage
 } from "@/modules/slack/lib/slack-thread-channel-service";
 
 const PR_LINK = new RegExp(`github\\.com/${CARE_ORG}/([A-Za-z0-9._-]+)/pull/(\\d+)`, "g");
+const MERGE_REPLY = /^\s*Mergead[ao]s?\b/i;
 
 export type CareChannelDeps = {
   read?: typeof readSlackChannel;
   reply?: typeof replyInSlackThread;
   react?: typeof addSlackChannelReaction;
   mergeState?: (ref: string) => Promise<{ state: string; mergedAt: Date | null }>;
+  /** Re-read one thread before posting (defaults to Slack). Used to avoid duplicate "Mergeada". */
+  threadReplies?: (threadTs: string) => Promise<Array<{ text: string }>>;
 };
 
 /** `<repo>#<n>` of every PR link in the message and its thread, without repeats. */
@@ -47,6 +51,10 @@ export function careMergeMessage(merges: ReadonlyArray<{ ref: string; day: strin
   return merges.map((merge) => `${merge.ref} mergeada em ${merge.day}`).join(" e ");
 }
 
+function hasMergeReply(replies: ReadonlyArray<{ text: string }> | undefined): boolean {
+  return (replies ?? []).some((item) => MERGE_REPLY.test(item.text));
+}
+
 /** The channel is read again after 30 min, or as soon as a PR it follows is merged. */
 export async function isCareChannelDue(state: CareChannelState, now: Date, deps: CareChannelDeps = {}): Promise<boolean> {
   if (now.getTime() - state.lastReadAt * 1000 >= CARE_CHANNEL_REREAD_MS) {
@@ -67,6 +75,7 @@ export async function isCareChannelDue(state: CareChannelState, now: Date, deps:
 /**
  * Answers "Mergeada em DD-MM-AAAA" and reacts with 🚀 on threads of #squad-gdc-pr whose PRs all merged.
  * A thread someone already marked (🚀 or a "Mergeada" reply) is only recorded; a partial merge is reported, not posted.
+ * Re-reads the thread right before posting so two overlapping rounds do not double-reply.
  */
 export async function runCareChannel(
   state: CareChannelState,
@@ -77,6 +86,10 @@ export async function runCareChannel(
   const reply = deps.reply ?? replyInSlackThread;
   const react = deps.react ?? addSlackChannelReaction;
   const mergeState = deps.mergeState ?? getCareMergeState;
+  const threadReplies =
+    deps.threadReplies ??
+    (async (threadTs: string) =>
+      readSlackThreadReplies({ channel: CARE_MERGE_CHANNEL, threadTs }));
 
   const history = await read({
     channel: CARE_MERGE_CHANNEL,
@@ -97,7 +110,7 @@ export async function runCareChannel(
     if (refs.length === 0) {
       continue;
     }
-    if ((message.replies ?? []).some((item) => /^\s*Mergead[ao]s?\b/i.test(item.text))) {
+    if (hasMergeReply(message.replies)) {
       await react({ channel: CARE_MERGE_CHANNEL, timestamp: message.ts, name: "rocket" });
       marked.add(message.ts);
       continue;
@@ -122,9 +135,16 @@ export async function runCareChannel(
     open.forEach((ref) => tracked.add(ref));
 
     if (merges.length > 0 && open.length === 0) {
+      // Another overlapping round may have posted between our history read and now.
+      const latest = await threadReplies(message.ts).catch(() => message.replies ?? []);
+      if (hasMergeReply(latest)) {
+        await react({ channel: CARE_MERGE_CHANNEL, timestamp: message.ts, name: "rocket" });
+        marked.add(message.ts);
+        continue;
+      }
+      marked.add(message.ts);
       await reply({ channel: CARE_MERGE_CHANNEL, threadTs: message.ts, text: careMergeMessage(merges) });
       await react({ channel: CARE_MERGE_CHANNEL, timestamp: message.ts, name: "rocket" });
-      marked.add(message.ts);
       outcome.marked.push({ ts: message.ts, permalink: message.permalink, prs: merges.map((merge) => merge.ref) });
     } else if (merges.length > 0) {
       outcome.partial.push({ ts: message.ts, permalink: message.permalink, open });
