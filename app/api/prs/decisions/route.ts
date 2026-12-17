@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { sanitizeErrorForLog } from "@/modules/observability/lib/log-sanitize";
 import { writeSystemLogFireAndForget } from "@/modules/observability/lib/system-logger";
+import { kickCareDecisionApply } from "@/modules/pr-care/lib/decision-apply";
 import {
   PrDecisionsError,
   postPrDecisionsComment,
@@ -59,9 +60,18 @@ export async function POST(request: Request) {
     );
   }
 
-  const { repo, pr } = parsed.data;
+  const { repo, pr, decisions } = parsed.data;
   try {
     const result = await postPrDecisionsComment(parsed.data);
+    try {
+      kickCareDecisionApply({
+        repo,
+        pr,
+        ids: decisions.map((decision) => decision.id)
+      });
+    } catch {
+      // Apply kick must not flip the successful comment response.
+    }
     return NextResponse.json(result);
   } catch (error) {
     if (error instanceof PrDecisionsError) {

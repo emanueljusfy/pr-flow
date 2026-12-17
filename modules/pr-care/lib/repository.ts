@@ -98,7 +98,18 @@ function normalizeGlobal(raw: Partial<CareGlobalState>): CareGlobalState {
 }
 
 function normalizePrState(raw: Partial<CarePrState>): CarePrState {
-  return { ...raw, threads: raw.threads ?? {}, conversation: raw.conversation ?? {} };
+  const next: CarePrState = { ...raw, threads: raw.threads ?? {}, conversation: raw.conversation ?? {} };
+  // Missing `applying` migrates as none; empty/invalid claims drop on read.
+  if (
+    next.applying &&
+    (!Array.isArray(next.applying.ids) ||
+      next.applying.ids.length === 0 ||
+      typeof next.applying.startedAt !== "string" ||
+      (next.applying.source !== "decision" && next.applying.source !== "round"))
+  ) {
+    delete next.applying;
+  }
+  return next;
 }
 
 export async function loadCareState(): Promise<CareState> {
@@ -180,9 +191,14 @@ export async function countCareRounds(): Promise<number> {
   return Number(rows[0]?.count ?? 0);
 }
 
+/** True when a full (cron/manual) round is running. Decision-apply rows do not block the orchestrator. */
 export async function hasRunningCareRound(): Promise<boolean> {
-  const rows = await getDb().select({ id: prCareRounds.id }).from(prCareRounds).where(eq(prCareRounds.status, "running")).limit(1);
-  return rows.length > 0;
+  const rows = await getDb()
+    .select({ id: prCareRounds.id, trigger: prCareRounds.trigger })
+    .from(prCareRounds)
+    .where(eq(prCareRounds.status, "running"))
+    .limit(20);
+  return rows.some((row) => row.trigger === "cron" || row.trigger === "manual");
 }
 
 /**

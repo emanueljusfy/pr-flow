@@ -139,6 +139,16 @@ function fts(text: string): string[] {
   return [...text.matchAll(FT_PATTERN)].map((match) => `FT-${match[1]}`);
 }
 
+/** One open PR by repo+number (threads, conversation, checks). Used by full collect and decision-apply. */
+export async function collectCarePr(
+  repo: string,
+  number: number,
+  author: string,
+  run: CommandRunner = defaultRunner
+): Promise<CareRawPr> {
+  return collectOne(repo, number, author, run);
+}
+
 async function collectOne(repo: string, number: number, author: string, run: CommandRunner): Promise<CareRawPr> {
   const [view, graph] = await Promise.all([
     ghJson(["pr", "view", String(number), "-R", `${CARE_ORG}/${repo}`, "--json", PR_FIELDS], run),

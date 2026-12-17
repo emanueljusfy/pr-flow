@@ -1,3 +1,4 @@
+import { clearCareApplyingIds } from "@/modules/pr-care/lib/applying";
 import { careIsoSeconds, careLocalDay } from "@/modules/pr-care/lib/care-time";
 import type {
   CareDecisionItem,
@@ -163,6 +164,7 @@ export function applyCareRound(input: {
       if (settled.length > 0) {
         const ids = new Set(settled.map((item) => item.id));
         seen.settled = [...(seen.settled ?? []).filter((item) => !ids.has(item.id)), ...settled].slice(-SETTLED_MAX);
+        clearCareApplyingIds(seen, [...ids]);
       }
       if (items.length > 0) {
         const hadItems = (previous?.items.length ?? 0) > 0;

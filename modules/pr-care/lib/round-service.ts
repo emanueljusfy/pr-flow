@@ -1,7 +1,14 @@
 import { getGithubLogin } from "@/modules/app/lib/github-login-repository";
 import { isJiraConfigured } from "@/modules/jira/lib/jira-config";
 import { fetchJiraIssueDetail } from "@/modules/jira/lib/jira-issue-detail-service";
+import { tryAcquireCareAgentLock } from "@/modules/pr-care/lib/agent-lock";
 import { runCareAgent } from "@/modules/pr-care/lib/agent";
+import {
+  clearAllCareApplying,
+  clearStaleCareApplying,
+  claimCareApplying,
+  stripApplyingDecisionWork
+} from "@/modules/pr-care/lib/applying";
 import { careStamp } from "@/modules/pr-care/lib/care-time";
 import { isCareChannelDue, runCareChannel } from "@/modules/pr-care/lib/channel";
 import { applyCareHygiene, collectCarePrs, resolveCareOrphanFtEvidence } from "@/modules/pr-care/lib/collect";
@@ -322,51 +329,89 @@ export async function executeCareRound(
     }
   }
 
-  const targets = prs.filter(needsAgent);
+  // Drop decision commands already claimed by decision-apply (or settled); clear stale claims first.
+  state = structuredClone(state);
+  for (const pr of prs) {
+    const seen = state.prs[pr.key];
+    if (seen) {
+      clearStaleCareApplying(seen, now);
+    }
+  }
+  const stripped = prs.map((pr) => stripApplyingDecisionWork(pr, state.prs[pr.key], now));
+  collection = { ...collection, prs: stripped };
+  const targets = stripped.filter(needsAgent);
   const chains = careAgentChains(targets);
   const recentlyMerged = careRecentlyMergedForDash(state, now, collection.closed);
-  await pushLive("agents", buildCareAgentGraph(graph, chains, prs, recentlyMerged));
+  await pushLive("agents", buildCareAgentGraph(graph, chains, stripped, recentlyMerged));
   const runAgent = deps.runAgent ?? runCareAgent;
   const readCard = deps.readCard ?? defaultReadCard;
   const openedCards = targets.length > 0 ? await (deps.listAllCards ?? listCareCards)().catch(() => []) : [];
   await runPool(chains, CARE_AGENT_CONCURRENCY, async (chain) => {
     for (const pr of chain) {
-      log(`agente em ${pr.key} (${pr.pending.join(", ")})`);
-      graph = setCareAgentStatus(graph, pr.key, "running");
-      await pushLive("agents");
-      let card: string | null = null;
-      if (jira && pr.ft) {
-        card = await readCard(pr.ft).catch(() => null);
+      const release = tryAcquireCareAgentLock(pr.key);
+      if (!release) {
+        log(`${pr.key}: agente já em andamento (mutex); pulo nesta rodada`);
+        notes.push(`agente já rodando em [${pr.key}](${pr.url}); pulo nesta rodada`);
+        continue;
       }
-      const outcome = await runAgent({ pr, agentId: config.agentId, model: config.model, card, related: careRelatedWork(pr, prs, openedCards) });
-      if (outcome.ok) {
-        const { result, reopened } = splitReopenedItems(pr, outcome.result);
-        results.set(pr.key, result);
-        for (const item of reopened) {
-          notes.push(`não reabri em [${pr.key}](${pr.url}) um assunto que você já decidiu: ${(item.task ?? item.what).slice(0, 200)}`);
+      try {
+        const decisionIds = pr.commands.map((command) => command.id);
+        if (decisionIds.length > 0) {
+          const seen = (state.prs[pr.key] ??= { threads: {}, conversation: {} });
+          claimCareApplying(seen, decisionIds, "round", now);
+          await saveCareState(state).catch(() => undefined);
         }
-        let pending: CarePr["pending"] | undefined;
-        if (result.conflict === "resolved") {
-          markCareConflictResolved(pr);
-          const current = graph.agents.find((agent) => agent.prKey === pr.key)?.pending ?? pr.pending;
-          pending = current.filter((item) => item !== "conflict");
+        log(`agente em ${pr.key} (${pr.pending.join(", ")})`);
+        graph = setCareAgentStatus(graph, pr.key, "running");
+        await pushLive("agents");
+        let card: string | null = null;
+        if (jira && pr.ft) {
+          card = await readCard(pr.ft).catch(() => null);
         }
-        graph = setCareAgentStatus(graph, pr.key, "succeeded", {
-          summary: result.summary || undefined,
-          pending
+        const outcome = await runAgent({
+          pr,
+          agentId: config.agentId,
+          model: config.model,
+          card,
+          related: careRelatedWork(pr, stripped, openedCards)
         });
-        log(`${pr.key}: ${result.summary || "sem resumo"}`);
-      } else {
-        notes.push(`agente falhou em [${pr.key}](${pr.url}): ${outcome.error}; tento de novo na próxima rodada`);
-        graph = setCareAgentStatus(graph, pr.key, "failed", { error: outcome.error });
-        log(`${pr.key}: agente falhou (${outcome.error})`);
+        if (outcome.ok) {
+          const { result, reopened } = splitReopenedItems(pr, outcome.result);
+          results.set(pr.key, result);
+          for (const item of reopened) {
+            notes.push(
+              `não reabri em [${pr.key}](${pr.url}) um assunto que você já decidiu: ${(item.task ?? item.what).slice(0, 200)}`
+            );
+          }
+          let pending: CarePr["pending"] | undefined;
+          if (result.conflict === "resolved") {
+            markCareConflictResolved(pr);
+            const current = graph.agents.find((agent) => agent.prKey === pr.key)?.pending ?? pr.pending;
+            pending = current.filter((item) => item !== "conflict");
+          }
+          graph = setCareAgentStatus(graph, pr.key, "succeeded", {
+            summary: result.summary || undefined,
+            pending
+          });
+          log(`${pr.key}: ${result.summary || "sem resumo"}`);
+        } else {
+          notes.push(`agente falhou em [${pr.key}](${pr.url}): ${outcome.error}; tento de novo na próxima rodada`);
+          if (state.prs[pr.key]) {
+            clearAllCareApplying(state.prs[pr.key]);
+            await saveCareState(state).catch(() => undefined);
+          }
+          graph = setCareAgentStatus(graph, pr.key, "failed", { error: outcome.error });
+          log(`${pr.key}: agente falhou (${outcome.error})`);
+        }
+        await pushLive("agents");
+      } finally {
+        release();
       }
-      await pushLive("agents");
     }
   });
 
   const targetKeys = new Set(targets.map((pr) => pr.key));
-  for (const pr of prs) {
+  for (const pr of stripped) {
     if (pr.pending.length === 0 || targetKeys.has(pr.key)) {
       continue;
     }
@@ -382,7 +427,7 @@ export async function executeCareRound(
     }
     results.set(pr.key, result);
   }
-  for (const pr of prs) {
+  for (const pr of stripped) {
     const result = results.get(pr.key);
     if (result && pr.ft && classified.has(pr.ft)) {
       result.inEpic = classified.get(pr.ft);
@@ -390,7 +435,7 @@ export async function executeCareRound(
   }
 
   await pushLive("hygiene");
-  for (const pr of prs.filter((item) => !item.draft && item.pending.includes("hygiene"))) {
+  for (const pr of stripped.filter((item) => !item.draft && item.pending.includes("hygiene"))) {
     const reviewers = !needsReviewer(pr) ? [] : pr.context === "gdc" ? [CARE_GDC_REVIEWER] : [...CARE_JUSTRACKER_REVIEWERS];
     const assignee = pr.assignees.includes(login) ? null : login;
     if (!assignee && reviewers.length === 0) {
@@ -431,9 +476,15 @@ export async function executeCareRound(
 
   let after = applyCareRound({ state, collection, results, lanesChecked, stampLaneDay, now });
   after.global.channel = channelState;
+  // Agent finished: drop leftover applying claims so unsettled ids can retry next round.
+  for (const key of targetKeys) {
+    if (after.prs[key]?.applying) {
+      clearAllCareApplying(after.prs[key]);
+    }
+  }
 
   const dm = buildCareDm({
-    prs,
+    prs: stripped,
     before: state,
     after,
     results,
@@ -470,7 +521,7 @@ export async function executeCareRound(
   await saveCareState(after);
   if (deps.roundId) {
     const mergedForDash = careRecentlyMergedForDash(after, now, collection.closed);
-    const refreshed = refreshCareAgentGraph(graph, chains, prs, mergedForDash);
+    const refreshed = refreshCareAgentGraph(graph, chains, stripped, mergedForDash);
     graph = advanceCarePhaseTiming(
       {
         ...refreshed,

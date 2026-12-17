@@ -30,6 +30,8 @@ export const CARE_CHANNEL_LOOKBACK_MS = 14 * 86_400_000;
  */
 export const CARE_ORPHAN_GRACE_MS = 15 * 60_000;
 export const CARE_AGENT_TIMEOUT_MS = 50 * 60_000;
+/** Clear stale `applying` claims after the agent wall clock plus a grace window. */
+export const CARE_APPLYING_STALE_MS = CARE_AGENT_TIMEOUT_MS + 5 * 60_000;
 export const CARE_AGENT_CONCURRENCY = 5;
 export const CARE_INTERVAL_PRESETS = [5, 10, 15, 30, 60] as const;
 /** Rounds history drawer page size. */
@@ -208,6 +210,13 @@ export type CareDecisions = {
   lastId: number;
 };
 
+/** Ids currently being applied by decision-apply or a full-round agent. */
+export type CareApplying = {
+  ids: string[];
+  startedAt: string;
+  source: "decision" | "round";
+};
+
 /** What the routine remembers about one PR between rounds. */
 export type CarePrState = {
   url?: string;
@@ -220,6 +229,8 @@ export type CarePrState = {
   /** Highest `D<n>` ever used; outlives `decisions`, so a number never names two subjects. */
   lastDecisionId?: number;
   settled?: CareSettledDecision[];
+  /** Decision ids claimed while an agent applies them; missing migrates as none. */
+  applying?: CareApplying;
   ciSeen?: { sha: string; failures: string[] };
   conflictSha?: string;
   changesRequestedSha?: string;
@@ -313,7 +324,7 @@ export type CareRelatedWork = {
   stacked: Array<{ url: string; title: string; ft: string | null }>;
 };
 
-export type CareRoundTrigger = "cron" | "manual";
+export type CareRoundTrigger = "cron" | "manual" | "decision";
 export type CareRoundStatus = "running" | "succeeded" | "failed";
 
 export type PrCareConfigDto = {

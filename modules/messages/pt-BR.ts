@@ -547,7 +547,7 @@ export const ptBR = {
     roundsPage: (from: number, to: number, total: number) => `${from}–${to} de ${total}`,
     roundsPrev: "Anteriores",
     roundsNext: "Próximas",
-    trigger: { cron: "agendada", manual: "manual" },
+    trigger: { cron: "agendada", manual: "manual", decision: "decisão" },
     status: { running: "rodando", succeeded: "ok", failed: "falhou" },
     showLog: "Ver log",
     validation: {
