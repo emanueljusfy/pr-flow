@@ -150,38 +150,56 @@ describe("PR care decision apply", () => {
   it("skips classify lanes channel and dm", async () => {
     await withAiReviewTestDb(async () => {
       await saveCareState(stateWithDecisions());
-      const classify = vi.fn();
-      const moveCard = vi.fn();
-      const runChannel = vi.fn();
-      const sendDm = vi.fn();
-      const started = await startCareDecisionApply(
-        { repo: "jusfy-lawsuit-front", pr: 256, ids: ["D1"] },
-        {
-          now: () => NOW,
-          getLogin: async () => AUTHOR,
-          collectOne: async () => rawWithAccept("D1"),
-          runAgent: async ({ pr }) => ({
-            ok: true,
-            result: {
-              key: pr.key,
-              threads: { "conversa:9": "resolvida" },
-              commits: [],
-              pushed: false,
-              needsYou: [],
-              waiting: "",
-              summary: "ok"
-            }
-          }),
-          listCards: async () => []
+      const jira = await import("@/modules/pr-care/lib/jira");
+      const channel = await import("@/modules/pr-care/lib/channel");
+      const slack = await import("@/modules/slack/lib/slack-private-message-service");
+      const round = await import("@/modules/pr-care/lib/round-service");
+      const collect = await import("@/modules/pr-care/lib/collect");
+      const classify = vi.spyOn(jira, "classifyCareFts");
+      const moveCard = vi.spyOn(jira, "moveCareJiraCard");
+      const runChannel = vi.spyOn(channel, "runCareChannel");
+      const sendDm = vi.spyOn(slack, "sendPrivateSlackMessage");
+      const startRound = vi.spyOn(round, "startCareRound");
+      const collectAll = vi.spyOn(collect, "collectCarePrs");
+      try {
+        const started = await startCareDecisionApply(
+          { repo: "jusfy-lawsuit-front", pr: 256, ids: ["D1"] },
+          {
+            now: () => NOW,
+            getLogin: async () => AUTHOR,
+            collectOne: async () => rawWithAccept("D1"),
+            runAgent: async ({ pr }) => ({
+              ok: true,
+              result: {
+                key: pr.key,
+                threads: { "conversa:9": "resolvida" },
+                commits: [],
+                pushed: false,
+                needsYou: [],
+                waiting: "",
+                summary: "ok"
+              }
+            }),
+            listCards: async () => []
+          }
+        );
+        if (started.status === "started") {
+          await started.done;
         }
-      );
-      if (started.status === "started") {
-        await started.done;
+        expect(classify).not.toHaveBeenCalled();
+        expect(moveCard).not.toHaveBeenCalled();
+        expect(runChannel).not.toHaveBeenCalled();
+        expect(sendDm).not.toHaveBeenCalled();
+        expect(startRound).not.toHaveBeenCalled();
+        expect(collectAll).not.toHaveBeenCalled();
+      } finally {
+        classify.mockRestore();
+        moveCard.mockRestore();
+        runChannel.mockRestore();
+        sendDm.mockRestore();
+        startRound.mockRestore();
+        collectAll.mockRestore();
       }
-      expect(classify).not.toHaveBeenCalled();
-      expect(moveCard).not.toHaveBeenCalled();
-      expect(runChannel).not.toHaveBeenCalled();
-      expect(sendDm).not.toHaveBeenCalled();
     });
   });
 

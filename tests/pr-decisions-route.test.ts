@@ -48,11 +48,15 @@ describe("POST /api/prs/decisions", () => {
     const applyGate = new Promise<void>((resolve) => {
       resolveApply = resolve;
     });
-    kickCareDecisionApply.mockImplementation(() => {
-      void applyGate;
-    });
+    // Return an unsettled promise: if POST awaited the kick, it would not return until we resolve.
+    kickCareDecisionApply.mockImplementation(() => applyGate);
     const { POST } = await import("@/app/api/prs/decisions/route");
-    const response = await POST(request(validBody, { origin: "http://localhost:3847" }));
+    const response = await Promise.race([
+      POST(request(validBody, { origin: "http://localhost:3847" })),
+      new Promise<Response>((_, reject) => {
+        setTimeout(() => reject(new Error("POST awaited decision apply")), 200);
+      })
+    ]);
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({
       commentUrl: expect.stringMatching(/issuecomment-1$/),
@@ -65,6 +69,7 @@ describe("POST /api/prs/decisions", () => {
       ids: ["D1"]
     });
     resolveApply();
+    await applyGate;
   });
 
   it("returns 200 when decision apply kick throws", async () => {
