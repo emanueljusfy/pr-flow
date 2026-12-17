@@ -764,7 +764,8 @@ describe("buildCareDm", () => {
     expect(dm.main.text).toContain("🙋 **1 decisão** — use o botão Decidir");
     expect(dm.main.text).toContain("- [FT-6161](https://jusfy.atlassian.net/browse/FT-6161) Backlog → Revisar · [jusfy-lawsuit-front#256]");
     expect(dm.main.text).toContain("- ⚠️ [FT-8](https://jusfy.atlassian.net/browse/FT-8) em Executando sem PR aberto (não achei PR aberto nem mergeado)");
-    expect(dm.main.text).toContain("- [leocaldeirajusfy em src/a.ts:10](https://github.com/jusfy/jusfy-lawsuit-front/pull/256#discussion_r100): Renomeia isso → com você, ver Decisões");
+    expect(dm.main.text).not.toContain("Comentários em aberto");
+    expect(dm.main.text).not.toContain("Renomeia isso");
     expect(dm.main.text).toContain("🚀 **Avisei merge:** [thread](https://slack/p1) — a#1");
     expect(dm.main.text).toContain("⏸️ **Merge parcial:** thread — falta [b#2](https://github.com/jusfy/b/pull/2)");
     expect(dm.main.text).toContain("⚠️ agente falhou em x");

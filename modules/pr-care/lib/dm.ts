@@ -284,23 +284,6 @@ export function buildCareDm(input: CareDmInput): CareDm {
     blocks.push(["**Jira**", ...laneLines].join("\n"));
   }
 
-  const open = prs.filter((pr) => pr.openComments.length > 0);
-  if (open.length > 0) {
-    const sections = open.map((pr) => {
-      const decided = new Set((after.prs[pr.key]?.decisions?.items ?? []).map((item) => item.link));
-      const lines = pr.openComments.map((comment) => {
-        const who = decided.has(comment.url)
-          ? "com você, ver Decisões"
-          : comment.withWhom === "reviewer"
-            ? `respondido, falta ${comment.author} resolver`
-            : "a rotina trata na próxima rodada";
-        return `- [${comment.author} em ${comment.where}](${comment.url}): ${comment.text} → ${who}`;
-      });
-      return [`${prLink(pr)} · ${pr.openComments.length} aberto(s)`, ...lines].join("\n");
-    });
-    blocks.push(["**Comentários em aberto**", ...sections].join("\n\n"));
-  }
-
   const tail: string[] = [];
   for (const merge of marked) {
     tail.push(`🚀 **Avisei merge:** ${merge.permalink ? `[thread](${merge.permalink})` : "thread"} — ${merge.prs.join(", ")}`);
