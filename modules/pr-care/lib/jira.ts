@@ -93,8 +93,11 @@ export async function moveCareJiraCard(move: CareLaneMove, now: Date, fetchJira:
     throw new Error(`sem transição direta de ${move.from} para ${move.to}`);
   }
   await postJira(`/issue/${move.ft}/transitions`, { transition: { id: transition.id } }, fetchJira);
+  const finished = move.to === "Finalizado";
   const prs = move.prs
-    .map((pr) => `${pr.pr} (${pr.url}) — ${pr.draft ? "draft" : "aguardando review"}`)
+    .map((pr) =>
+      finished ? `${pr.pr} (${pr.url})` : `${pr.pr} (${pr.url}) — ${pr.draft ? "draft" : "aguardando review"}`
+    )
     .join("; ");
   await postJira(
     `/issue/${move.ft}/comment`,
@@ -104,7 +107,7 @@ export async function moveCareJiraCard(move: CareLaneMove, now: Date, fetchJira:
         version: 1,
         content: [
           paragraph(`Movido de ${move.from} para ${move.to} pela rotina de PRs do Emanuel (${careStamp(now)}).`),
-          paragraph(`PRs abertos: ${prs}`)
+          paragraph(`${finished ? "PRs mergeados" : "PRs abertos"}: ${prs}`)
         ]
       }
     },

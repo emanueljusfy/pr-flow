@@ -282,6 +282,8 @@ export type CareLanePrLink = { pr: string; url: string; draft: boolean };
 export type CareLaneMove = { ft: string; from: string; to: string; summary: string; prs: CareLanePrLink[]; ok?: boolean };
 export type CareLaneWarning = { ft: string; status?: string; summary?: string; prs: CareLanePrLink[]; reason: string };
 export type CareLanePlan = { moves: CareLaneMove[]; warnings: CareLaneWarning[] };
+/** Merged / closed-without-merge PRs for a mine card that has no open PR (daily lane check). */
+export type CareLaneOrphanEvidence = { merged: CareLanePrLink[]; closedUnmerged: CareLanePrLink[] };
 export type CareJiraCard = { key: string; status: string; summary: string; mine?: boolean };
 
 export type CareChannelMerge = { ts: string; permalink: string | null; prs: string[] };

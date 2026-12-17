@@ -4,7 +4,8 @@ import { fetchJiraIssueDetail } from "@/modules/jira/lib/jira-issue-detail-servi
 import { runCareAgent } from "@/modules/pr-care/lib/agent";
 import { careStamp } from "@/modules/pr-care/lib/care-time";
 import { isCareChannelDue, runCareChannel } from "@/modules/pr-care/lib/channel";
-import { applyCareHygiene, collectCarePrs } from "@/modules/pr-care/lib/collect";
+import { applyCareHygiene, collectCarePrs, resolveCareOrphanFtEvidence } from "@/modules/pr-care/lib/collect";
+import { defaultRunner } from "@/modules/prs/lib/gh-client";
 import { buildCareDm } from "@/modules/pr-care/lib/dm";
 import {
   CARE_AGENT_CONCURRENCY,
@@ -13,6 +14,7 @@ import {
   CARE_JUSTRACKER_REVIEWERS,
   careBaseUrl,
   type CareChannelOutcome,
+  type CareLaneOrphanEvidence,
   type CareOpenedCard,
   type CareRelatedWork,
   type CareLanePlan,
@@ -34,10 +36,11 @@ import {
 import { advanceCarePhaseTiming, seedCareRoundPhaseTiming } from "@/modules/pr-care/lib/phase-duration";
 import { getCareLiveMemory, publishCareLiveGraph } from "@/modules/pr-care/lib/live-hub";
 import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
-import { planCareLanes } from "@/modules/pr-care/lib/lanes";
+import { careOrphanMineFts, planCareLanes } from "@/modules/pr-care/lib/lanes";
 import { readLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
 import { buildCareCollection, needsReviewer, type CareCollection } from "@/modules/pr-care/lib/pending";
 import { applyCareRound, markCareNotified, splitReopenedItems } from "@/modules/pr-care/lib/record";
+import { listCareEnabledRepositorySlugs } from "@/modules/prs/lib/monitored-repositories-service";
 import {
   failOrphanCareRounds,
   getCareConfig,
@@ -58,10 +61,17 @@ export type CareRoundDeps = {
   now?: () => Date;
   getLogin?: () => Promise<string | null>;
   collect?: typeof collectCarePrs;
+  /**
+   * Care-enabled slugs for collect/closed detection.
+   * Omit to load from Settings → Repositórios.
+   * Return `undefined` in tests to keep legacy “any missing key may close” behavior.
+   */
+  careSlugs?: () => Promise<readonly string[] | undefined>;
   jiraConfigured?: () => boolean;
   classify?: typeof classifyCareFts;
   readCards?: typeof readCareJiraCards;
   moveCard?: typeof moveCareJiraCard;
+  orphanEvidence?: typeof resolveCareOrphanFtEvidence;
   readCard?: (ft: string) => Promise<string | null>;
   runAgent?: typeof runCareAgent;
   hygiene?: typeof applyCareHygiene;
@@ -225,8 +235,19 @@ export async function executeCareRound(
   await pushLive("collect");
 
   let state = await loadCareState();
-  const raws = await (deps.collect ?? collectCarePrs)(login);
-  let collection: CareCollection = buildCareCollection(raws, state, login, now);
+  const careSlugs = deps.careSlugs
+    ? await deps.careSlugs()
+    : await listCareEnabledRepositorySlugs();
+  if (careSlugs !== undefined && careSlugs.length === 0) {
+    notes.push(
+      "Nenhum repositório com Cuidar ligado em Configurações → Repositórios; a rodada não coleta PRs e não marca nada como mergeado."
+    );
+    log("nenhum repositório com Cuidar ligado — collect vazio de propósito");
+  }
+  const raws = deps.collect
+    ? await deps.collect(login)
+    : await collectCarePrs(login, defaultRunner, careSlugs ?? []);
+  let collection: CareCollection = buildCareCollection(raws, state, login, now, careSlugs);
   log(`${raws.length} PR(s) aberto(s); com pendência: ${collection.attention.join(", ") || "nenhum"}`);
 
   const results = new Map<string, CareResult>();
@@ -267,7 +288,16 @@ export async function executeCareRound(
       try {
         const fts = [...new Set(prs.map((pr) => pr.ft).filter((ft): ft is string => Boolean(ft)))];
         const cards = await (deps.readCards ?? readCareJiraCards)(fts, collection.laneDaily);
-        lanes = planCareLanes(prs, cards);
+        let orphanEvidence = new Map<string, CareLaneOrphanEvidence>();
+        const orphanFts = careOrphanMineFts(prs, cards);
+        if (orphanFts.length > 0) {
+          try {
+            orphanEvidence = await (deps.orphanEvidence ?? resolveCareOrphanFtEvidence)(orphanFts, state, login);
+          } catch (error) {
+            notes.push(`não consegui procurar PRs mergeados dos cards sem PR aberto (${message(error)})`);
+          }
+        }
+        lanes = planCareLanes(prs, cards, orphanEvidence);
         for (const move of lanes.moves) {
           try {
             await (deps.moveCard ?? moveCareJiraCard)(move, now);

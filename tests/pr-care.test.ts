@@ -133,6 +133,27 @@ describe("buildCareCollection", () => {
     expect(collection).toMatchObject({ attention: ["lane_daily"], closed: ["old#1"], laneDaily: true });
     expect(buildCareCollection([quiet], careState(state.prs, { laneDay: "2026-12-15" }), AUTHOR, NOW).attention).toEqual([]);
   });
+
+  it("does not mass-close tracked PRs when careSlugs is empty", () => {
+    const state = careState({
+      "jusfy-lawsuit#622": { threads: {}, conversation: {} },
+      "jusfy-front#4073": { threads: {}, conversation: {} }
+    });
+    const collection = buildCareCollection([], state, AUTHOR, NOW, []);
+    expect(collection.closed).toEqual([]);
+    expect(collection.prs).toEqual([]);
+  });
+
+  it("only closes missing PRs whose repo is care-enabled", () => {
+    const state = careState({
+      "jusfy-lawsuit#622": { threads: {}, conversation: {} },
+      "jusfy-front#4073": { threads: {}, conversation: {} },
+      "other-repo#1": { threads: {}, conversation: {} }
+    });
+    const open = rawPr({ repo: "jusfy-lawsuit", number: 555 });
+    const collection = buildCareCollection([open], state, AUTHOR, NOW, ["jusfy/jusfy-lawsuit"]);
+    expect(collection.closed).toEqual(["jusfy-lawsuit#622"]);
+  });
 });
 
 describe("assignDecisionIds", () => {
@@ -293,7 +314,31 @@ describe("planCareLanes", () => {
       ["FT-4", "card em BLOCK com PR aberto; não mexo"],
       ["FT-5", "raia Estranha fora do fluxo conhecido; não mexo"],
       ["FT-6", "card não encontrado no Jira"],
-      ["FT-8", "em Revisar sem PR aberto (PR já mergeado ou fechado?)"]
+      ["FT-8", "em Revisar sem PR aberto (não achei PR aberto nem mergeado)"]
+    ]);
+  });
+
+  it("moves orphan mine cards to Finalizado when merged evidence exists", () => {
+    const merged = [{ pr: "repo#9", url: "https://github.com/jusfy/repo/pull/9", draft: false }];
+    const plan = planCareLanes(
+      [],
+      [
+        { key: "FT-10", status: "Executando", summary: "feito", mine: true },
+        { key: "FT-11", status: "Revisar", summary: "feito", mine: true },
+        { key: "FT-12", status: "Revisar", summary: "fechado", mine: true }
+      ],
+      new Map([
+        ["FT-10", { merged, closedUnmerged: [] }],
+        ["FT-11", { merged, closedUnmerged: [] }],
+        ["FT-12", { merged: [], closedUnmerged: [{ pr: "repo#8", url: "https://u/8", draft: false }] }]
+      ])
+    );
+    expect(plan.moves.map((move) => [move.ft, move.from, move.to, move.prs])).toEqual([
+      ["FT-10", "Executando", "Finalizado", merged],
+      ["FT-11", "Revisar", "Finalizado", merged]
+    ]);
+    expect(plan.warnings.map((warning) => [warning.ft, warning.reason])).toEqual([
+      ["FT-12", "em Revisar sem PR aberto (achei PR fechado sem merge: repo#8)"]
     ]);
   });
 });
@@ -663,7 +708,7 @@ describe("buildCareDm", () => {
       laneDaily: true,
       lanes: {
         moves: [{ ft: "FT-6161", from: "Backlog", to: "Revisar", summary: "", prs: [{ pr: fixedPr.key, url: fixedPr.url, draft: false }], ok: true }],
-        warnings: [{ ft: "FT-8", prs: [], reason: "em Executando sem PR aberto" }]
+        warnings: [{ ft: "FT-8", prs: [], reason: "em Executando sem PR aberto (não achei PR aberto nem mergeado)" }]
       },
       channel: { marked: [{ ts: "1", permalink: "https://slack/p1", prs: ["a#1"] }], partial: [{ ts: "2", permalink: null, open: ["b#2"] }] },
       notes: ["agente falhou em x"]
@@ -679,7 +724,7 @@ describe("buildCareDm", () => {
     expect(dm.main.text).toContain("CI com falha (lint\\|x); review");
     expect(dm.main.text).toContain("🙋 **1 decisão na thread** 👇");
     expect(dm.main.text).toContain("- [FT-6161](https://jusfy.atlassian.net/browse/FT-6161) Backlog → Revisar · [jusfy-lawsuit-front#256]");
-    expect(dm.main.text).toContain("- ⚠️ [FT-8](https://jusfy.atlassian.net/browse/FT-8) em Executando sem PR aberto");
+    expect(dm.main.text).toContain("- ⚠️ [FT-8](https://jusfy.atlassian.net/browse/FT-8) em Executando sem PR aberto (não achei PR aberto nem mergeado)");
     expect(dm.main.text).toContain("- [leocaldeirajusfy em src/a.ts:10](https://github.com/jusfy/jusfy-lawsuit-front/pull/256#discussion_r100): Renomeia isso → com você, ver Decisões");
     expect(dm.main.text).toContain("🚀 **Avisei merge:** [thread](https://slack/p1) — a#1");
     expect(dm.main.text).toContain("⏸️ **Merge parcial:** thread — falta [b#2](https://github.com/jusfy/b/pull/2)");

@@ -1,5 +1,15 @@
 import { z } from "zod";
-import { CARE_ORG, CARE_SIGNATURE, type CareComment, type CareHistoryEntry, type CareRawPr, type CareThread } from "@/modules/pr-care/lib/domain";
+import {
+  CARE_ORG,
+  CARE_SIGNATURE,
+  type CareComment,
+  type CareHistoryEntry,
+  type CareLaneOrphanEvidence,
+  type CareLanePrLink,
+  type CareRawPr,
+  type CareState,
+  type CareThread
+} from "@/modules/pr-care/lib/domain";
 import { summarizeChecks } from "@/modules/pr-care/lib/pending";
 import { hasPrDecisionMarker } from "@/modules/pr-decisions/lib/pr-decisions-commands";
 import { GhCommandError, defaultRunner, type CommandRunner } from "@/modules/prs/lib/gh-client";
@@ -295,6 +305,118 @@ export async function getCareMergeState(
     await ghJson(["pr", "view", number, "-R", `${CARE_ORG}/${repo}`, "--json", "state,mergedAt"], run)
   );
   return { state: data.state, mergedAt: data.state === "MERGED" && data.mergedAt ? new Date(data.mergedAt) : null };
+}
+
+const mergedSearchSchema = z.array(
+  z.object({
+    repository: z.object({ name: z.string() }),
+    number: z.number(),
+    url: z.string().nullish(),
+    title: z.string()
+  })
+);
+
+function carePrLink(key: string, url?: string | null): CareLanePrLink | null {
+  const [repo, number] = key.split("#");
+  if (!repo || !number) {
+    return null;
+  }
+  return {
+    pr: key,
+    url: url || `https://github.com/${CARE_ORG}/${repo}/pull/${number}`,
+    draft: false
+  };
+}
+
+/**
+ * For mine cards in Executando/Revisar with no open PR: find merged PRs of each FT
+ * (care state first, then `gh search`), plus closed-without-merge refs for clearer warnings.
+ */
+export async function resolveCareOrphanFtEvidence(
+  fts: readonly string[],
+  state: CareState,
+  author: string,
+  run: CommandRunner = defaultRunner,
+  mergeState: typeof getCareMergeState = getCareMergeState
+): Promise<Map<string, CareLaneOrphanEvidence>> {
+  const result = new Map<string, CareLaneOrphanEvidence>();
+  for (const ft of fts) {
+    result.set(ft, { merged: [], closedUnmerged: [] });
+  }
+  if (fts.length === 0) {
+    return result;
+  }
+
+  const want = new Set(fts);
+  for (const [key, seen] of Object.entries(state.prs)) {
+    if (!seen.closed || !seen.ft || !want.has(seen.ft)) {
+      continue;
+    }
+    const link = carePrLink(key, seen.url);
+    if (!link) {
+      continue;
+    }
+    const bucket = result.get(seen.ft)!;
+    try {
+      const { state: prState } = await mergeState(key, run);
+      if (prState === "MERGED") {
+        bucket.merged.push(link);
+      } else {
+        bucket.closedUnmerged.push(link);
+      }
+    } catch {
+      // Search below may still find a merge; otherwise the FT keeps an empty bucket.
+    }
+  }
+
+  for (const ft of fts) {
+    const bucket = result.get(ft)!;
+    if (bucket.merged.length > 0) {
+      continue;
+    }
+    try {
+      const hits = mergedSearchSchema.parse(
+        await ghJson(
+          [
+            "search",
+            "prs",
+            "--owner",
+            CARE_ORG,
+            "--author",
+            author,
+            "--state",
+            "merged",
+            "--limit",
+            "20",
+            "--json",
+            "repository,number,url,title",
+            ft
+          ],
+          run
+        )
+      );
+      const ftRe = new RegExp(`\\b${ft.replace("-", "\\-")}\\b`, "i");
+      const known = new Set(bucket.merged.map((item) => item.pr));
+      for (const hit of hits) {
+        if (!ftRe.test(hit.title)) {
+          continue;
+        }
+        const key = `${hit.repository.name}#${hit.number}`;
+        if (known.has(key)) {
+          continue;
+        }
+        known.add(key);
+        const link = carePrLink(key, hit.url);
+        if (link) {
+          bucket.merged.push(link);
+        }
+      }
+    } catch {
+      // Leave empty → planCareLanes warns that no PR was found.
+    }
+  }
+
+  return result;
 }
 
 /** Adds the author as assignee and asks the context reviewers. Each call fails on its own. */

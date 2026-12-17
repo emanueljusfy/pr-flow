@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { careAgentResultSchema, runCareAgent } from "@/modules/pr-care/lib/agent";
-import { applyCareHygiene, collectCarePrs, ghJson } from "@/modules/pr-care/lib/collect";
+import { applyCareHygiene, collectCarePrs, ghJson, resolveCareOrphanFtEvidence } from "@/modules/pr-care/lib/collect";
 import type { CareResult } from "@/modules/pr-care/lib/domain";
 import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
 import { convertLegacyCareState } from "@/modules/pr-care/lib/legacy-import";
@@ -38,12 +38,15 @@ function harness(overrides: Partial<CareRoundDeps> = {}) {
     now: () => NOW,
     getLogin: async () => AUTHOR,
     collect: async () => [],
+    // Test DB has no careEnabled rows; keep legacy closed detection for harness collect doubles.
+    careSlugs: async () => undefined,
     jiraConfigured: () => true,
     classify: async () => new Map(),
     readCards: async () => [],
     moveCard: async (move) => {
       moved.push(`${move.ft}:${move.to}`);
     },
+    orphanEvidence: async (fts) => new Map(fts.map((ft) => [ft, { merged: [], closedUnmerged: [] }])),
     readCard: async () => "card",
     runAgent: async ({ pr }) => {
       agents.push(pr.key);
@@ -147,6 +150,33 @@ describe("PR care round", () => {
       expect(second.sent).toHaveLength(1);
       expect(second.sent[0].text).toContain("sem mudança desde a última rodada");
       expect(second.sent[0].buttons).toHaveLength(1);
+    });
+  });
+
+  it("moves orphan mine cards to Finalizado when merged evidence exists", async () => {
+    await withAiReviewTestDb(async () => {
+      await saveCareState(careState());
+      const merged = [{ pr: "repo#9", url: "https://github.com/jusfy/repo/pull/9", draft: false }];
+      const { deps, moved, sent } = harness({
+        collect: async () => [],
+        readCards: async () => [
+          { key: "FT-8", status: "Revisar", summary: "órfão", mine: true },
+          { key: "FT-9", status: "Executando", summary: "sem pr", mine: true }
+        ],
+        orphanEvidence: async () =>
+          new Map([
+            ["FT-8", { merged, closedUnmerged: [] }],
+            ["FT-9", { merged: [], closedUnmerged: [] }]
+          ])
+      });
+
+      const outcome = await runRound(deps);
+
+      expect(outcome).toMatchObject({ changed: true });
+      expect(moved).toEqual(["FT-8:Finalizado"]);
+      expect(sent[0].text).toContain("FT-8](https://jusfy.atlassian.net/browse/FT-8) Revisar → Finalizado");
+      expect(sent[0].text).toContain("repo#9");
+      expect(sent[0].text).toContain("em Executando sem PR aberto (não achei PR aberto nem mergeado)");
     });
   });
 
@@ -488,6 +518,68 @@ describe("PR care GitHub and Jira calls", () => {
     expect(JSON.stringify(requests[2].body)).toContain("Movido de Backlog para Revisar pela rotina de PRs do Emanuel (15/12 10:30).");
     expect(JSON.stringify(requests[2].body)).toContain("r#1 (https://u) — aguardando review");
     await expect(moveCareJiraCard({ ...move, to: "Executando" }, NOW, fetchJira)).rejects.toThrow(/sem transição direta/);
+
+    requests.length = 0;
+    const finishFetch = (async (path: string, init?: { body?: unknown }) => {
+      const body = init?.body ? JSON.parse(String(init.body)) : null;
+      requests.push({ path, body });
+      if (path.endsWith("/transitions") && !body) {
+        return { transitions: [{ id: "41", to: { name: "Finalizado" } }] };
+      }
+      if (path.endsWith("/transitions")) {
+        throw new SyntaxError("Unexpected end of JSON input");
+      }
+      return {};
+    }) as typeof import("@/modules/jira/lib/jira-client").jiraFetch;
+    await moveCareJiraCard(
+      { ft: "FT-8", from: "Revisar", to: "Finalizado", summary: "", prs: [{ pr: "r#9", url: "https://u/9", draft: false }] },
+      NOW,
+      finishFetch
+    );
+    expect(JSON.stringify(requests[2].body)).toContain("PRs mergeados: r#9 (https://u/9)");
+    expect(JSON.stringify(requests[2].body)).not.toContain("aguardando review");
+  });
+
+  it("resolves orphan FT evidence from closed care state and merged search", async () => {
+    const state = careState({
+      "repo#1": { threads: {}, conversation: {}, closed: true, ft: "FT-10", url: "https://github.com/jusfy/repo/pull/1" },
+      "repo#2": { threads: {}, conversation: {}, closed: true, ft: "FT-11", url: "https://github.com/jusfy/repo/pull/2" }
+    });
+    const calls: string[][] = [];
+    const evidence = await resolveCareOrphanFtEvidence(
+      ["FT-10", "FT-11", "FT-12"],
+      state,
+      AUTHOR,
+      async (args) => {
+        calls.push(args);
+        if (args[0] === "pr" && args[1] === "view") {
+          const number = args[2];
+          return {
+            stdout: JSON.stringify({ state: number === "1" ? "MERGED" : "CLOSED", mergedAt: number === "1" ? "2026-12-14T12:00:00Z" : null }),
+            stderr: "",
+            exitCode: 0
+          };
+        }
+        if (args[0] === "search") {
+          const ft = args.at(-1);
+          return {
+            stdout: JSON.stringify(
+              ft === "FT-12"
+                ? [{ repository: { name: "other" }, number: 3, url: "https://github.com/jusfy/other/pull/3", title: "FT-12 done" }]
+                : []
+            ),
+            stderr: "",
+            exitCode: 0
+          };
+        }
+        return { stdout: "[]", stderr: "", exitCode: 0 };
+      }
+    );
+    expect([...evidence.get("FT-10")!.merged.map((pr) => pr.pr)]).toEqual(["repo#1"]);
+    expect([...evidence.get("FT-11")!.closedUnmerged.map((pr) => pr.pr)]).toEqual(["repo#2"]);
+    expect([...evidence.get("FT-12")!.merged.map((pr) => pr.pr)]).toEqual(["other#3"]);
+    const searched = calls.filter((args) => args[0] === "search").map((args) => args.at(-1)).sort();
+    expect(searched).toEqual(["FT-11", "FT-12"]);
   });
 });
 

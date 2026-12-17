@@ -16,6 +16,7 @@ import {
   type CareState
 } from "@/modules/pr-care/lib/domain";
 import { parsePrDecisionCommands } from "@/modules/pr-decisions/lib/pr-decisions-commands";
+import { repositoriesMatch } from "@/modules/prs/lib/repository-actions";
 
 const OK_STATES = new Set(["SUCCESS", "NEUTRAL", "SKIPPED"]);
 const FAILED_STATES = new Set([
@@ -232,10 +233,33 @@ export type CareCollection = {
   laneDaily: boolean;
 };
 
-export function buildCareCollection(raws: readonly CareRawPr[], state: CareState, author: string, now: Date): CareCollection {
+/**
+ * Whether a tracked PR key may be treated as closed when missing from this round's open set.
+ * - `careSlugs === undefined`: legacy (any missing key can close) — used by older call sites/tests.
+ * - empty `careSlugs`: never close (no Cuidar repos → empty collect must not mass-merge the dash).
+ * - otherwise: only keys whose repo is care-enabled (they would have been collected if still open).
+ */
+export function careKeyEligibleForClosed(key: string, careSlugs: readonly string[] | undefined): boolean {
+  if (careSlugs === undefined) {
+    return true;
+  }
+  if (careSlugs.length === 0) {
+    return false;
+  }
+  const repo = key.includes("#") ? key.slice(0, key.indexOf("#")) : key;
+  return careSlugs.some((slug) => repositoriesMatch(repo, slug));
+}
+
+export function buildCareCollection(
+  raws: readonly CareRawPr[],
+  state: CareState,
+  author: string,
+  now: Date,
+  careSlugs?: readonly string[]
+): CareCollection {
   const open = new Set(raws.map((raw) => raw.key));
   const closed = Object.entries(state.prs)
-    .filter(([key, value]) => !open.has(key) && !value.closed)
+    .filter(([key, value]) => !open.has(key) && !value.closed && careKeyEligibleForClosed(key, careSlugs))
     .map(([key]) => key);
   const closedKeys = new Set(closed);
   const prs = raws.map((raw) => computeCarePr(raw, state, author, now, closedKeys));
