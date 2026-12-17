@@ -19,7 +19,8 @@ const prTitleBodySchema = z.object({
   body: z.string().nullable().optional().default("")
 });
 
-function truncate(text: string, max: number): string {
+/** Truncates prompt slices; exported so tests can lock the AC 9 budget. */
+export function truncateDecisionChatText(text: string, max: number): string {
   if (text.length <= max) {
     return text;
   }
@@ -70,7 +71,7 @@ export async function loadDecisionChatContext(
     commentsText = usable
       .map((comment) => {
         const who = comment.authorLogin ?? "?";
-        return `@${who} (${comment.createdAt}):\n${truncate(comment.body, PR_DECISIONS_CHAT_COMMENT_BODY_MAX)}`;
+        return `@${who} (${comment.createdAt}):\n${truncateDecisionChatText(comment.body, PR_DECISIONS_CHAT_COMMENT_BODY_MAX)}`;
       })
       .join("\n\n");
   } catch {
@@ -80,7 +81,7 @@ export async function loadDecisionChatContext(
   const diffOut = await run(["pr", "diff", String(input.pr), "--repo", repository]);
   const diff =
     diffOut.exitCode === 0
-      ? truncate(diffOut.stdout, PR_DECISIONS_CHAT_DIFF_MAX)
+      ? truncateDecisionChatText(diffOut.stdout, PR_DECISIONS_CHAT_DIFF_MAX)
       : `(falha ao ler diff: ${diffOut.stderr.slice(0, 200) || "erro"})`;
 
   return { title, body, comments: commentsText, diff };

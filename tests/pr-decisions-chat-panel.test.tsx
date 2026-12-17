@@ -181,12 +181,22 @@ describe("PrDecisionsChatPanel", () => {
       } as Response)
       .mockResolvedValueOnce({
         ok: true,
+        json: async () => ({ reply: "Recuse.", suggestion: { action: "reject" } })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
         json: async () => ({ reply: "Marque feito.", suggestion: { action: "done" } })
+      } as Response)
+      .mockResolvedValueOnce({
+        ok: true,
+        json: async () => ({ reply: "Recuse manual.", suggestion: { action: "reject" } })
       } as Response);
 
     renderForm([
       item("D1", { state: "open" }, { task: "renomear" }),
-      item("D2", { state: "open" }, { manual: true, task: "fechar #258" })
+      item("D2", { state: "open" }, { manual: true, task: "fechar #258" }),
+      item("D3", { state: "open" }, { task: "outra decisão" }),
+      item("D4", { state: "open" }, { manual: true, task: "outra manual" })
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D1" }));
     fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "?" } });
@@ -196,12 +206,26 @@ describe("PrDecisionsChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Aplicar Aceitar" }));
     expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/\*\*Vou fazer:\*\*/);
 
+    fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D3" }));
+    fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "recusar?" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Aplicar Recusar" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar Recusar" }));
+    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/\*\*Não vou fazer:\*\* outra decisão/);
+
     fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D2" }));
     fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "e o D2?" } });
     fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Aplicar Já fiz" })).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "Aplicar Já fiz" }));
     expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/\*\*Já fiz:\*\*/);
+
+    fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D4" }));
+    fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "recusar manual" } });
+    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Aplicar Recusar" })).toBeInTheDocument());
+    fireEvent.click(screen.getByRole("button", { name: "Aplicar Recusar" }));
+    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/\*\*Não vou fazer:\*\* outra manual/);
 
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === "/api/prs/decisions")).toBe(false);
   });

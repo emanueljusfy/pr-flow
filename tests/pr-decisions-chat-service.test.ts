@@ -1,7 +1,14 @@
 import { describe, expect, it, vi } from "vitest";
+import {
+  PR_DECISIONS_CHAT_DIFF_MAX,
+  truncateDecisionChatText
+} from "@/modules/pr-decisions/lib/pr-decisions-chat-context";
 import { buildDecisionChatPrompt } from "@/modules/pr-decisions/lib/pr-decisions-chat-prompt";
 import { runPrDecisionsChat } from "@/modules/pr-decisions/lib/pr-decisions-chat-service";
-import type { PrDecisionsChatBody } from "@/modules/pr-decisions/lib/pr-decisions-chat-validation";
+import {
+  prDecisionsChatAgentResultSchema,
+  type PrDecisionsChatBody
+} from "@/modules/pr-decisions/lib/pr-decisions-chat-validation";
 
 const baseBody: PrDecisionsChatBody = {
   repo: "jusfy-lawsuit-front",
@@ -47,6 +54,12 @@ describe("pr-decisions-chat-service", () => {
   });
 
   it("builds prompt with item PR thread and diff", () => {
+    const longDiff = `${"x".repeat(PR_DECISIONS_CHAT_DIFF_MAX + 50)}`;
+    const truncated = truncateDecisionChatText(longDiff, PR_DECISIONS_CHAT_DIFF_MAX);
+    expect(truncated.length).toBeLessThan(longDiff.length);
+    expect(truncated.endsWith("…(truncado)")).toBe(true);
+    expect(truncated.slice(0, PR_DECISIONS_CHAT_DIFF_MAX)).toBe(longDiff.slice(0, PR_DECISIONS_CHAT_DIFF_MAX));
+
     const prompt = buildDecisionChatPrompt({
       repo: baseBody.repo,
       pr: baseBody.pr,
@@ -56,7 +69,7 @@ describe("pr-decisions-chat-service", () => {
         title: "Fix emitente",
         body: "muda o nome",
         comments: "@rev: muda aqui",
-        diff: "diff --git a/x.ts"
+        diff: truncated
       }
     });
     expect(prompt).toContain("renomear o emitente");
@@ -64,12 +77,26 @@ describe("pr-decisions-chat-service", () => {
     expect(prompt).toContain("Fix emitente");
     expect(prompt).toContain("muda o nome");
     expect(prompt).toContain("@rev: muda aqui");
-    expect(prompt).toContain("diff --git a/x.ts");
+    expect(prompt).toContain("…(truncado)");
     expect(prompt).toContain("devo aceitar?");
     expect(prompt).toContain("jusfy/jusfy-lawsuit-front#256");
   });
 
   it("returns reply and optional suggestion actions", async () => {
+    for (const action of ["accept", "reject", "done"] as const) {
+      const parsed = prDecisionsChatAgentResultSchema.safeParse({
+        reply: `sugere ${action}`,
+        suggestion: { action }
+      });
+      expect(parsed.success, action).toBe(true);
+      if (parsed.success) {
+        expect(parsed.data.suggestion).toEqual({ action });
+      }
+    }
+    expect(prDecisionsChatAgentResultSchema.safeParse({ reply: "x", suggestion: { action: "other" } }).success).toBe(
+      false
+    );
+
     const withSuggestion = await runPrDecisionsChat(baseBody, {
       getConfig: async () => ({ agentId: "kiro", model: "m" }) as never,
       loadContext: async () => ({ title: "", body: "", comments: "", diff: "" }),
