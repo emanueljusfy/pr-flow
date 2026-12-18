@@ -346,6 +346,8 @@ export async function executeCareRound(
   const stripped = prs.map((pr) => stripApplyingDecisionWork(pr, state.prs[pr.key], now));
   collection = { ...collection, prs: stripped };
   const targets = stripped.filter(needsAgent);
+  const claimedIds = new Map<string, string[]>();
+  const agentRan = new Set<string>();
   const chains = careAgentChains(targets);
   const recentlyMerged = careRecentlyMergedForDash(state, now, collection.closed);
   await pushLive("agents", buildCareAgentGraph(graph, chains, stripped, recentlyMerged));
@@ -361,13 +363,24 @@ export async function executeCareRound(
         continue;
       }
       try {
-        const decisionIds = pr.commands.map((command) => command.id);
-        if (decisionIds.length > 0) {
-          const seen = (state.prs[pr.key] ??= { threads: {}, conversation: {} });
-          claimCareApplying(seen, decisionIds, "round", now);
-          await saveCareState(state, { keys: [pr.key], global: false }).catch(() => undefined);
+        const fresh = await loadCareState();
+        const agentPr = stripApplyingDecisionWork(pr, fresh.prs[pr.key], now);
+        if (!needsAgent(agentPr)) {
+          log(`${pr.key}: decisão já resolvida; pulo o agente nesta rodada`);
+          continue;
         }
-        log(`agente em ${pr.key} (${pr.pending.join(", ")})`);
+        const decisionIds = agentPr.commands.map((command) => command.id);
+        if (decisionIds.length > 0) {
+          const row = (fresh.prs[pr.key] ??= { threads: {}, conversation: {} });
+          claimCareApplying(row, decisionIds, "round", now);
+          await saveCareState(fresh, { keys: [pr.key], global: false }).catch(() => undefined);
+          claimedIds.set(
+            pr.key,
+            decisionIds.map((id) => id.toUpperCase())
+          );
+        }
+        agentRan.add(pr.key);
+        log(`agente em ${pr.key} (${agentPr.pending.join(", ")})`);
         graph = setCareAgentStatus(graph, pr.key, "running");
         await pushLive("agents");
         let card: string | null = null;
@@ -375,7 +388,7 @@ export async function executeCareRound(
           card = await readCard(pr.ft).catch(() => null);
         }
         const outcome = await runAgent({
-          pr,
+          pr: agentPr,
           agentId: config.agentId,
           model: config.model,
           card,
@@ -402,9 +415,14 @@ export async function executeCareRound(
           log(`${pr.key}: ${result.summary || "sem resumo"}`);
         } else {
           notes.push(`agente falhou em [${pr.key}](${pr.url}): ${outcome.error}; tento de novo na próxima rodada`);
-          if (state.prs[pr.key]) {
-            clearAllCareApplying(state.prs[pr.key]);
-            await saveCareState(state, { keys: [pr.key], global: false }).catch(() => undefined);
+          const claimed = claimedIds.get(pr.key) ?? [];
+          if (claimed.length > 0) {
+            const failed = await loadCareState();
+            const row = failed.prs[pr.key];
+            if (row) {
+              clearCareApplyingIds(row, claimed);
+              await saveCareState(failed, { keys: [pr.key], global: false }).catch(() => undefined);
+            }
           }
           graph = setCareAgentStatus(graph, pr.key, "failed", { error: outcome.error });
           log(`${pr.key}: agente falhou (${outcome.error})`);
@@ -533,7 +551,8 @@ export async function executeCareRound(
     stampLaneDay,
     now,
     channelState: channel ? channelState : null,
-    targetKeys,
+    claimedIds,
+    agentRan,
     notified
   });
   if (deps.roundId) {
@@ -566,6 +585,11 @@ function message(error: unknown): string {
 /** Same cap as `record.ts`, so a settle that landed during the round is not sliced off. */
 const CARE_SETTLED_KEEP = 20;
 
+/** `settled.at` is UTC seconds. A settle in the round's start second counts as during the round. */
+function careRoundStartSecondMs(roundStartedAtMs: number): number {
+  return Math.floor(roundStartedAtMs / 1000) * 1000;
+}
+
 function careRoundWriteKeys(
   collection: CareCollection,
   results: ReadonlyMap<string, CareResult>,
@@ -588,7 +612,9 @@ function careRoundWriteKeys(
 /** A decision settled after the round started must stay settled, even if this round's needsYou still lists it. */
 function retainSettledAfterRoundStart(fresh: CareState, persisted: CareState, roundStartedAtMs: number): void {
   for (const [key, freshPr] of Object.entries(fresh.prs)) {
-    const late = (freshPr.settled ?? []).filter((item) => Date.parse(item.at) > roundStartedAtMs);
+    const late = (freshPr.settled ?? []).filter(
+      (item) => Date.parse(item.at) >= careRoundStartSecondMs(roundStartedAtMs)
+    );
     if (late.length === 0) {
       continue;
     }
@@ -618,7 +644,8 @@ async function persistCareRoundSave(input: {
   stampLaneDay: boolean;
   now: Date;
   channelState: CareState["global"]["channel"] | null;
-  targetKeys: ReadonlySet<string>;
+  claimedIds: ReadonlyMap<string, readonly string[]>;
+  agentRan: ReadonlySet<string>;
   notified: boolean;
 }): Promise<void> {
   const fresh = await loadCareState();
@@ -633,11 +660,13 @@ async function persistCareRoundSave(input: {
   if (input.channelState) {
     persisted.global.channel = input.channelState;
   }
-  for (const key of input.targetKeys) {
+  for (const key of input.agentRan) {
+    const ids = input.claimedIds.get(key);
     const row = persisted.prs[key];
-    if (row?.applying) {
-      clearAllCareApplying(row);
+    if (!ids || ids.length === 0 || !row?.applying || row.applying.source !== "round") {
+      continue;
     }
+    clearCareApplyingIds(row, ids);
   }
   if (input.notified) {
     persisted = markCareNotified(persisted, input.collection, input.now);

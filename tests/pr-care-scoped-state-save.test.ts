@@ -18,6 +18,13 @@ const KEY_256 = "jusfy-lawsuit-front#256";
 const KEY_300 = "jusfy-lawsuit-front#300";
 const KEY_1 = "jusfy-lawsuit-front#1";
 const APPLY_AT = "2026-12-15T13:38:42Z";
+const SAME_SECOND = "2026-12-15T13:30:00.500Z";
+const SAME_SECOND_AT = "2026-12-15T13:30:00Z";
+const DECISION_CLAIM = {
+  ids: ["D10"],
+  source: "decision" as const,
+  startedAt: "2026-12-15T13:38:42.000Z"
+};
 
 function openDecisions(items: Array<{ id: string; what: string }>) {
   return { items, since: "2026-12-15T12:30:25Z", remindedOn: DAY, lastId: 10 };
@@ -35,6 +42,27 @@ function comment(id: number, text: string, repo = "jusfy-lawsuit-front", number 
     version: "2026-12-15T13:26:24Z",
     url: `https://github.com/jusfy/${repo}/pull/${number}#issuecomment-${id}`
   };
+}
+
+async function settleD10(applyNow: string): Promise<void> {
+  const started = await startCareDecisionApply(
+    { repo: "customer-management-service", pr: 117, ids: ["D10"] },
+    {
+      now: () => new Date(applyNow),
+      getLogin: async () => AUTHOR,
+      collectOne: async () =>
+        rawPr({
+          repo: "customer-management-service",
+          number: 117,
+          conversation: [comment(10, "recuso D10", "customer-management-service", 117)]
+        }),
+      runAgent: async ({ pr }) => agentOk(pr.key, "recusado", [])
+    }
+  );
+  if (started.status !== "started") {
+    throw new Error(`apply did not start: ${started.reason}`);
+  }
+  await started.done;
 }
 
 function agentOk(key: string, summary: string, needsYou: CareResult["needsYou"] = []): { ok: true; result: CareResult } {
@@ -734,6 +762,202 @@ describe("PR care scoped state save", () => {
       expect((await listCareRounds()).some((round) => round.log.includes(`${KEY_117}: agente já em andamento (mutex); pulo nesta rodada`))).toBe(
         true
       );
+    });
+  });
+
+  it("agent failure keeps a settle that landed before the agent", async () => {
+    await withAiReviewTestDb(async () => {
+      await saveCareState(
+        careState(
+          { [KEY_117]: quiet({ decisions: openDecisions([{ id: "D10", what: "Contrato" }]) }) },
+          { epicFts: ["FT-6161"], laneDay: DAY }
+        )
+      );
+      const seen = held();
+      const { deps, agents } = harness({
+        jiraConfigured: () => false,
+        collect: async () => [
+          rawPr({
+            repo: "customer-management-service",
+            number: 117,
+            mergeable: "CONFLICTING",
+            conversation: [comment(10, "recuso D10", "customer-management-service", 117)]
+          })
+        ],
+        listAllCards: async () => {
+          await seen.run(() => settleD10(APPLY_AT));
+          return [];
+        },
+        runAgent: async ({ pr }) => {
+          agents.push(pr.key);
+          return { ok: false, error: "boom" };
+        }
+      });
+
+      await runRound(deps);
+      seen.assert();
+
+      const row = (await loadCareState()).prs[KEY_117];
+      expect(row.settled).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: "D10", action: "reject", at: APPLY_AT })])
+      );
+      expect(row.decisions?.items.map((item) => item.id) ?? []).not.toContain("D10");
+      expect(agents).toContain(KEY_117);
+    });
+  });
+
+  it("agent success keeps a settle that landed before the agent", async () => {
+    await withAiReviewTestDb(async () => {
+      await saveCareState(
+        careState(
+          { [KEY_117]: quiet({ decisions: openDecisions([{ id: "D10", what: "Contrato" }]) }) },
+          { epicFts: ["FT-6161"], laneDay: DAY }
+        )
+      );
+      const seen = held();
+      const { deps, agents } = harness({
+        jiraConfigured: () => false,
+        collect: async () => [
+          rawPr({
+            repo: "customer-management-service",
+            number: 117,
+            mergeable: "CONFLICTING",
+            conversation: [comment(10, "recuso D10", "customer-management-service", 117)]
+          })
+        ],
+        listAllCards: async () => {
+          await seen.run(() => settleD10(APPLY_AT));
+          return [];
+        },
+        runAgent: async ({ pr }) => {
+          agents.push(pr.key);
+          return agentOk(pr.key, "ainda aberto", [{ id: "D10", what: "Contrato" }]);
+        }
+      });
+
+      await runRound(deps);
+      seen.assert();
+
+      const row = (await loadCareState()).prs[KEY_117];
+      expect(row.settled).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: "D10", action: "reject", at: APPLY_AT })])
+      );
+      expect(row.decisions?.items.map((item) => item.id) ?? []).not.toContain("D10");
+      expect(row.applying?.ids ?? []).not.toContain("D10");
+      expect(row.last).toBe("ainda aberto");
+      expect(agents).toContain(KEY_117);
+    });
+  });
+
+  it("final save keeps a decision claim written after the agent", async () => {
+    await withAiReviewTestDb(async () => {
+      await saveCareState(
+        careState({ [KEY_117]: quiet() }, { epicFts: ["FT-6161"], laneDay: DAY })
+      );
+      const { deps, agents } = harness({
+        jiraConfigured: () => false,
+        collect: async () => [
+          rawPr({
+            repo: "customer-management-service",
+            number: 117,
+            mergeable: "CONFLICTING"
+          })
+        ],
+        runAgent: async ({ pr }) => {
+          agents.push(pr.key);
+          return agentOk(pr.key, "ok");
+        },
+        listCards: async () => {
+          await patchPr(KEY_117, { applying: DECISION_CLAIM });
+          return [];
+        }
+      });
+
+      await runRound(deps);
+
+      expect((await loadCareState()).prs[KEY_117].applying).toEqual(DECISION_CLAIM);
+      expect(agents).toContain(KEY_117);
+    });
+  });
+
+  it("laneSeen save keeps a decision claim on a mutex skip", async () => {
+    await withAiReviewTestDb(async () => {
+      await saveCareState(
+        careState(
+          {
+            [KEY_117]: {
+              threads: {},
+              conversation: {},
+              hygieneSha: "sha1",
+              readySha: "sha1",
+              applying: DECISION_CLAIM
+            }
+          },
+          { epicFts: ["FT-6161"], laneDay: DAY }
+        )
+      );
+      const release = tryAcquireCareAgentLock(KEY_117);
+      if (!release) {
+        throw new Error("lock was already held");
+      }
+      const { deps, agents } = harness({
+        readCards: async () => [{ key: "FT-6161", status: "Backlog", summary: "card" }],
+        collect: async () => [
+          rawPr({
+            repo: "customer-management-service",
+            number: 117,
+            mergeable: "CONFLICTING"
+          })
+        ]
+      });
+      try {
+        await runRound(deps);
+      } finally {
+        release();
+      }
+
+      const row = (await loadCareState()).prs[KEY_117];
+      expect(row.laneSeen).toBe(LANE);
+      expect(row.applying).toEqual(DECISION_CLAIM);
+      expect(agents).not.toContain(KEY_117);
+    });
+  });
+
+  it("settled in the round start second stays settled", async () => {
+    await withAiReviewTestDb(async () => {
+      await saveCareState(
+        careState(
+          { [KEY_117]: quiet({ decisions: openDecisions([{ id: "D10", what: "Contrato" }]) }) },
+          { epicFts: ["FT-6161"], laneDay: DAY }
+        )
+      );
+      const seen = held();
+      const { deps } = harness({
+        now: () => new Date(SAME_SECOND),
+        jiraConfigured: () => false,
+        collect: async () => [
+          rawPr({
+            repo: "customer-management-service",
+            number: 117,
+            mergeable: "CONFLICTING"
+          })
+        ],
+        runAgent: async ({ pr }) => agentOk(pr.key, "ainda aberto", [{ id: "D10", what: "Contrato" }]),
+        listCards: async () => {
+          await seen.run(() => settleD10(SAME_SECOND));
+          return [];
+        }
+      });
+
+      await runRound(deps);
+      seen.assert();
+
+      const row = (await loadCareState()).prs[KEY_117];
+      expect(row.settled).toEqual(
+        expect.arrayContaining([expect.objectContaining({ id: "D10", action: "reject", at: SAME_SECOND_AT })])
+      );
+      expect(row.decisions?.items.map((item) => item.id) ?? []).not.toContain("D10");
+      expect(row.applying?.ids ?? []).not.toContain("D10");
     });
   });
 });
