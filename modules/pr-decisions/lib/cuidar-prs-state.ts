@@ -52,7 +52,10 @@ export async function readPrDecisionLookup(repo: string, pr: number): Promise<Cu
       requestedBy: item.requestedBy,
       history: item.history?.filter((entry) => isHttpUrl(entry.url)),
       steps: item.steps,
-      reply: item.reply
+      reply: item.reply,
+      runbook: item.runbook,
+      feedback: item.feedback,
+      draft: item.draft
     })),
     since: state?.decisions?.since ?? null,
     seenCommentKeys: Object.keys(state?.conversation ?? {})

@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { ptBR } from "@/modules/messages/pt-BR";
+import { isSameOriginJsonRequest } from "@/modules/app/lib/same-origin-json";
 import { sanitizeErrorForLog } from "@/modules/observability/lib/log-sanitize";
 import { writeSystemLogFireAndForget } from "@/modules/observability/lib/system-logger";
 import { kickCareDecisionApply } from "@/modules/pr-care/lib/decision-apply";
@@ -21,23 +22,6 @@ const STATUS_BY_CODE: Record<PrDecisionsErrorCode, number> = {
   unauthenticated: 401,
   gh_failed: 502
 };
-
-/** Blocks cross-site form posts: JSON content type only, and same origin when the browser sends Origin. */
-function isSameOriginJsonRequest(request: Request): boolean {
-  const contentType = request.headers.get("content-type") ?? "";
-  if (!contentType.toLowerCase().startsWith("application/json")) {
-    return false;
-  }
-  const origin = request.headers.get("origin");
-  if (!origin) {
-    return true;
-  }
-  try {
-    return new URL(origin).host === (request.headers.get("host") ?? new URL(request.url).host);
-  } catch {
-    return false;
-  }
-}
 
 export async function POST(request: Request) {
   if (!isSameOriginJsonRequest(request)) {

@@ -32,6 +32,38 @@ export const ptBR = {
     done: "Já fiz",
     none: "Sem resposta",
     manualHint: "Só você consegue fazer isso; a rotina não tem permissão.",
+    manual: {
+      runbookTitle: "Passo a passo",
+      goal: "Objetivo",
+      env: "Onde roda",
+      steps: "Passos",
+      expected: "Saída esperada",
+      sendBack: "Devolver",
+      noRunbook: "Sem passo a passo salvo: use o contexto acima e cole no retorno cada comando que rodar.",
+      copyPrompt: "Copiar prompt",
+      copiedPrompt: "Prompt copiado. Cole no agente que vai rodar isso.",
+      copyPromptAriaLabel: (id: string) => `Copiar prompt do item ${id}`,
+      feedbackLabel: "Retorno",
+      feedbackPlaceholder: "Cole a saída, o print em texto ou a observação.",
+      feedbackAria: (id: string) => `Retorno do item ${id}`,
+      feedbackSend: "Enviar retorno",
+      feedbackSentAt: (at: string) => `Último retorno em ${at}`,
+      feedbackSent: "Retorno enviado; a rotina está analisando.",
+      analyzing: "Analisando retorno…",
+      draftLabel: "Resposta para o revisor",
+      draftMissing: "Falta para fechar",
+      draftAria: (id: string) => `Resposta do item ${id}`,
+      postReply: "Postar no PR",
+      postReplyAriaLabel: (id: string) => `Postar a resposta do item ${id} no PR`,
+      replyPosted: "Resposta postada",
+      replyLink: "Ver comentário",
+      replyRequested: (logins: string) => `Review pedido de novo a ${logins}.`,
+      replyRereviewFailed: "Não consegui pedir review de novo; faça à mão.",
+      errors: {
+        feedback: "Não consegui enviar o retorno.",
+        reply: "Não consegui postar a resposta."
+      }
+    },
     waitHint: "Nada pra você fazer agora; a rotina tira isso quando a dependência cair.",
     acceptAll: "Aceitar tudo",
     markAllDone: "Marcar tudo como “Já fiz”",
@@ -586,7 +618,61 @@ export const ptBR = {
     roundsPage: (from: number, to: number, total: number) => `${from}–${to} de ${total}`,
     roundsPrev: "Anteriores",
     roundsNext: "Próximas",
-    trigger: { cron: "agendada", manual: "manual", decision: "decisão" },
+    trigger: { cron: "agendada", manual: "manual", decision: "decisão", feedback: "retorno" },
+    manual: {
+      feedback: {
+        invalid: "Corpo inválido: mande repo, pr, id (D<n>) e text (até 20000 caracteres).",
+        unknownItem: "Não achei esse item manual aberto neste PR.",
+        closed: "Esse item já foi fechado; o retorno não entra mais.",
+        unavailable: "A rotina ainda não assumiu este estado; o retorno não tem onde entrar."
+      },
+      reply: {
+        invalid: "Corpo inválido: mande repo, pr, id (D<n>) e text.",
+        unknown_item: "Não achei esse item manual aberto neste PR.",
+        no_draft: "Ainda não tem resposta pronta para esse item; mande o retorno e espere a análise.",
+        closed: "Esse item já foi respondido.",
+        busy: "A rotina ainda está analisando este PR; tenta de novo daqui a pouco.",
+        not_open: "O PR não está aberto; a resposta não foi postada.",
+        not_author: "Você não é o autor deste PR; a resposta não foi postada.",
+        no_login: "Sem login do GitHub configurado; a resposta não foi postada.",
+        unauthenticated: "GitHub CLI sem autenticação; a resposta não foi postada.",
+        gh_failed: "O GitHub recusou a resposta; o item continua aberto com o rascunho."
+      },
+      forbiddenOrigin: "Requisição recusada: a origem não é o PR Flow.",
+      handoff: {
+        intro: "Você vai executar uma ação manual de um PR do Emanuel e devolver o resultado para o PR Flow. Siga o passo a passo; se um passo não rodar, pare e relate o erro exato.",
+        pr: "PR",
+        item: "Item",
+        requestedBy: "Pedido por",
+        comment: "Comentário do revisor",
+        context: "Contexto",
+        goal: "Objetivo",
+        env: "Onde roda",
+        steps: "Passos",
+        expected: "Saída esperada",
+        sendBack: "O que devolver",
+        noRunbook: "Não tem passo a passo salvo: decida os comandos a partir do contexto e registre cada um no retorno.",
+        rules: "Regras",
+        ruleLines: [
+          "- Não comente no PR, não resolva thread, não faça merge, não faça commit nem push.",
+          "- Não invente passo: se um comando não existir ou falhar, pare e relate."
+        ],
+        prdRule:
+          "- Ambiente prd: só leitura (SELECT, EXPLAIN, GET). Nada de escrita, alteração de env ou deploy; se a ação exige escrever, pare e relate o que a leitura mostrou.",
+        callbackTitle: "Quando terminar, devolva o resultado ao PR Flow:",
+        mcpTool: "ferramenta MCP `submit_pr_care_feedback`",
+        callbackLimit: (max: number) => `O texto vai até ${max} caracteres; se passar, resuma e diga o que ficou de fora.`,
+        envLabel: {
+          local: "local",
+          dev: "dev",
+          stg: "stg",
+          prd: "prd",
+          github: "GitHub",
+          jira: "Jira",
+          other: "outro"
+        }
+      }
+    },
     status: { running: "rodando", succeeded: "ok", failed: "falhou" },
     showLog: "Ver log",
     validation: {

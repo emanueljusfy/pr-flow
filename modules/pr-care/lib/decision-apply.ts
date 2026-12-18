@@ -11,7 +11,7 @@ import {
 } from "@/modules/pr-care/lib/applying";
 import { careStamp } from "@/modules/pr-care/lib/care-time";
 import { collectCarePr } from "@/modules/pr-care/lib/collect";
-import type { CareResult } from "@/modules/pr-care/lib/domain";
+import { careFeedbackPending, type CareResult, type CareRoundTrigger } from "@/modules/pr-care/lib/domain";
 import {
   emptyCareLiveGraph,
   setCareAgentStatus,
@@ -38,6 +38,8 @@ export type CareDecisionApplyInput = {
   repo: string;
   pr: number;
   ids: string[];
+  /** `feedback`: the ids are manual items with an owner or agent feedback to analyse, not PR commands. */
+  trigger?: Extract<CareRoundTrigger, "decision" | "feedback">;
 };
 
 export type CareDecisionApplyResult =
@@ -120,7 +122,13 @@ export async function startCareDecisionApply(
     clearStaleCareApplying(seen, now);
   }
 
-  const claimable = claimableDecisionIds(posted, state.prs[key], now);
+  const trigger = input.trigger ?? "decision";
+  const claimable =
+    trigger === "feedback"
+      ? claimableDecisionIds(posted, state.prs[key], now).filter((id) =>
+          (state.prs[key]?.decisions?.items ?? []).some((item) => item.id === id && careFeedbackPending(item))
+        )
+      : claimableDecisionIds(posted, state.prs[key], now);
   if (claimable.length === 0) {
     return { status: "skipped", reason: "nothing_to_claim" };
   }
@@ -135,9 +143,9 @@ export async function startCareDecisionApply(
   const publish = deps.publishLive ?? publishCareLiveGraph;
   let roundId: string;
   try {
-    state = writeCareApplyingClaim(state, key, claimable, "decision", now);
+    state = writeCareApplyingClaim(state, key, claimable, trigger === "feedback" ? "feedback" : "decision", now);
     await saveKey(state);
-    roundId = await insertRound("decision", now);
+    roundId = await insertRound(trigger, now);
   } catch (error) {
     release();
     throw error;
@@ -176,9 +184,20 @@ export async function startCareDecisionApply(
         clearStaleCareApplying(fresh.prs[key], now);
       }
       const computed = computeCarePr(raw, fresh, login, now);
-      const scoped = keepDecisionCommands(computed, claimable);
-      if (scoped.commands.length === 0) {
-        log(`${key}: nenhum comando das decisões ${claimable.join(",")} ainda visível; pulo`);
+      const scoped =
+        trigger === "feedback"
+          ? { ...computed, commands: [], pending: ["manual_feedback" as const] }
+          : keepDecisionCommands(computed, claimable);
+      const hasWork =
+        trigger === "feedback"
+          ? computed.decisions.some((item) => claimable.includes(item.id) && careFeedbackPending(item))
+          : scoped.commands.length > 0;
+      if (!hasWork) {
+        log(
+          trigger === "feedback"
+            ? `${key}: nenhum retorno de ${claimable.join(",")} ainda visível; pulo`
+            : `${key}: nenhum comando das decisões ${claimable.join(",")} ainda visível; pulo`
+        );
         if (fresh.prs[key]) {
           clearCareApplyingIds(fresh.prs[key], claimable);
           await saveKey(fresh);
@@ -193,7 +212,11 @@ export async function startCareDecisionApply(
         return;
       }
 
-      log(`agente em ${key} (decision: ${scoped.commands.map((c) => c.id).join(",")})`);
+      log(
+        trigger === "feedback"
+          ? `agente em ${key} (retorno: ${claimable.join(",")})`
+          : `agente em ${key} (decision: ${scoped.commands.map((c) => c.id).join(",")})`
+      );
       const config = await (deps.getConfig ?? getCareConfig)();
       const openedCards = await (deps.listCards ?? listCareCards)().catch(() => []);
       const related = {
