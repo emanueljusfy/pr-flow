@@ -1,4 +1,5 @@
 import type { MonitoredPr, MonitoredPrRaw, PrReview } from "@/modules/prs/lib/domain";
+import { isBlockingCommentedReview } from "@/modules/prs/lib/core/blocking-commented-review";
 import {
   buildExcludedReviewLogins,
   filterExcludedLogins,
@@ -10,6 +11,14 @@ import { buildSolicitedReviewerSet } from "@/modules/prs/lib/core/solicited-revi
 
 const VALID_REVIEW_STATES = new Set(["COMMENTED", "APPROVED", "CHANGES_REQUESTED"]);
 
+function isEmptyCommentedReply(review: PrReview): boolean {
+  return review.state === "COMMENTED" && typeof review.body === "string" && review.body.trim() === "";
+}
+
+function isBlockingComment(review: PrReview): boolean {
+  return review.state === "COMMENTED" && typeof review.body === "string" && isBlockingCommentedReview(review.body);
+}
+
 function getLatestReviewPerLogin(reviews: PrReview[]): Map<string, PrReview> {
   const sortedReviews = [...reviews].sort((a, b) => {
     const left = Date.parse(a.submittedAt);
@@ -19,6 +28,9 @@ function getLatestReviewPerLogin(reviews: PrReview[]): Map<string, PrReview> {
 
   const latestByLogin = new Map<string, PrReview>();
   for (const review of sortedReviews) {
+    if (isEmptyCommentedReply(review) && latestByLogin.has(review.login)) {
+      continue;
+    }
     latestByLogin.set(review.login, review);
   }
 
@@ -34,11 +46,23 @@ const DECISION_REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMIS
  */
 function getDismissedReviewers(reviews: PrReview[]): Set<string> {
   const latestDecision = getLatestReviewPerLogin(reviews.filter((review) => DECISION_REVIEW_STATES.has(review.state)));
-  return new Set(
-    Array.from(latestDecision.entries())
-      .filter(([, review]) => review.state === "DISMISSED")
-      .map(([login]) => login)
-  );
+  const dismissed = new Set<string>();
+  for (const [login, review] of latestDecision) {
+    if (review.state !== "DISMISSED") {
+      continue;
+    }
+    const dismissedAt = Date.parse(review.submittedAt);
+    const blockedLater = reviews.some(
+      (candidate) =>
+        candidate.login === login &&
+        isBlockingComment(candidate) &&
+        Date.parse(candidate.submittedAt) > dismissedAt
+    );
+    if (!blockedLater) {
+      dismissed.add(login);
+    }
+  }
+  return dismissed;
 }
 
 function withoutExcludedReviews(reviews: PrReview[], excluded: Set<string>): PrReview[] {
@@ -75,7 +99,7 @@ export function aggregateReviewerStatus(pr: MonitoredPrRaw): MonitoredPr {
     if (review && VALID_REVIEW_STATES.has(review.state)) {
       if (review.state === "APPROVED") {
         aprovou.push(login);
-      } else if (review.state === "CHANGES_REQUESTED") {
+      } else if (review.state === "CHANGES_REQUESTED" || isBlockingComment(review)) {
         solicitouAlteracoes.push(login);
       }
       continue;

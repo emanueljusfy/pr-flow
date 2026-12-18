@@ -4,6 +4,8 @@ export interface PrReview {
   login: string;
   state: ReviewState;
   submittedAt: string;
+  /** Absent on reviews stored before the sync asked GitHub for the body. */
+  body?: string;
 }
 
 export interface MonitoredPrRaw {
