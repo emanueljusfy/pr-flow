@@ -1438,10 +1438,12 @@ describe("collectCarePr review time and commits", () => {
             commits: {
               nodes: [
                 {
-                  oid: "aaa111",
-                  committedDate: AUTHOR_COMMIT_AT,
-                  author: { user: { login: AUTHOR } },
-                  parents: { totalCount }
+                  commit: {
+                    oid: "aaa111",
+                    committedDate: AUTHOR_COMMIT_AT,
+                    author: { user: { login: AUTHOR } },
+                    parents: { totalCount }
+                  }
                 }
               ]
             }
@@ -1562,10 +1564,12 @@ describe("collectCarePr review time and commits", () => {
             commits: {
               nodes: [
                 {
-                  oid: "aaa111",
-                  committedDate: AUTHOR_COMMIT_AT,
-                  author: { user: { login: AUTHOR } },
-                  parents: { totalCount: 1 }
+                  commit: {
+                    oid: "aaa111",
+                    committedDate: AUTHOR_COMMIT_AT,
+                    author: { user: { login: AUTHOR } },
+                    parents: { totalCount: 1 }
+                  }
                 }
               ]
             }
