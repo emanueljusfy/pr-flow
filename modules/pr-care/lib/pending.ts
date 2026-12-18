@@ -107,6 +107,9 @@ export function needsReviewer(
       if (pr.requestedReviewers.includes(CARE_GDC_REVIEWER)) {
         return false;
       }
+      if (pr.review === "APPROVED" && state !== "APPROVED") {
+        return false;
+      }
       return pr.headCommits.some((commit) => qualifiesForRerequest(commit, author, reviewedAt));
     }
     if (pr.review === "APPROVED") {

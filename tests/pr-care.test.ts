@@ -1370,6 +1370,20 @@ describe("needsReviewer gdc re-request", () => {
       needsReviewer(gdcReview({ reviews: { [LEO]: "DISMISSED" }, reviewSubmittedAt: { [LEO]: LEO_AT }, headCommits: [] }), AUTHOR)
     ).toBe(true);
   });
+
+  it("approved review by someone else does not ask Leo", () => {
+    expect(
+      needsReviewer(
+        gdcReview({
+          review: "APPROVED",
+          reviews: { [LEO]: "COMMENTED" },
+          reviewSubmittedAt: { [LEO]: LEO_AT },
+          headCommits: [authorCommit(AUTHOR_COMMIT_AT)]
+        }),
+        AUTHOR
+      )
+    ).toBe(false);
+  });
 });
 
 describe("collectCarePr review time and commits", () => {
@@ -1449,5 +1463,139 @@ describe("collectCarePr review time and commits", () => {
     await expect(
       collectCarePr("customer-management-service", 117, AUTHOR, async (args) => run(args[0] === "pr" ? view : graph("2"))())
     ).rejects.toThrow();
+  });
+
+  it("latestReviews keeps Leo's review time outside the graphql window", async () => {
+    const view = {
+      number: 117,
+      title: "FT-6201 ingest",
+      url: "https://github.com/jusfy/customer-management-service/pull/117",
+      isDraft: false,
+      headRefName: "feat/FT-6201",
+      headRefOid: "abc",
+      baseRefName: "main",
+      body: "https://jusfy.atlassian.net/browse/FT-6201",
+      mergeable: "MERGEABLE",
+      reviewDecision: "REVIEW_REQUIRED",
+      statusCheckRollup: [],
+      assignees: [{ login: AUTHOR }],
+      reviewRequests: [],
+      latestReviews: [{ author: { login: LEO }, state: "COMMENTED", submittedAt: LEO_AT }]
+    };
+    const graph = {
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: { nodes: [] },
+            comments: { nodes: [] },
+            reviews: {
+              nodes: Array.from({ length: 30 }, (_, index) => ({
+                state: "COMMENTED",
+                submittedAt: "2026-12-18T12:00:00Z",
+                author: { login: `other${index}`, __typename: "User" },
+                body: "",
+                url: `https://github.com/jusfy/customer-management-service/pull/117#pullrequestreview-${index}`
+              }))
+            },
+            commits: { nodes: [] }
+          }
+        }
+      }
+    };
+    const raw = await collectCarePr("customer-management-service", 117, AUTHOR, async (args) => ({
+      exitCode: 0,
+      stdout: JSON.stringify(args[0] === "pr" ? view : graph),
+      stderr: ""
+    }));
+    expect(graph.data.repository.pullRequest.reviews.nodes.some((review) => review.author.login === LEO)).toBe(false);
+    expect(raw.reviewSubmittedAt?.[LEO]).toBe(LEO_AT);
+    expect(
+      needsReviewer(
+        {
+          review: raw.review,
+          context: "gdc",
+          requestedReviewers: raw.requestedReviewers,
+          reviews: raw.reviews,
+          reviewSubmittedAt: raw.reviewSubmittedAt,
+          headCommits: raw.headCommits
+        },
+        AUTHOR
+      )
+    ).toBe(false);
+  });
+
+  it("collect asks for the last commits and re-requests after one", async () => {
+    let query = "";
+    const view = {
+      number: 117,
+      title: "FT-6201 ingest",
+      url: "https://github.com/jusfy/customer-management-service/pull/117",
+      isDraft: false,
+      headRefName: "feat/FT-6201",
+      headRefOid: "abc",
+      baseRefName: "main",
+      body: "https://jusfy.atlassian.net/browse/FT-6201",
+      mergeable: "MERGEABLE",
+      reviewDecision: "REVIEW_REQUIRED",
+      statusCheckRollup: [],
+      assignees: [{ login: AUTHOR }],
+      reviewRequests: [],
+      latestReviews: [{ author: { login: LEO }, state: "COMMENTED", submittedAt: LEO_AT }]
+    };
+    const graph = {
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: { nodes: [] },
+            comments: { nodes: [] },
+            reviews: {
+              nodes: [
+                {
+                  state: "COMMENTED",
+                  submittedAt: LEO_AT,
+                  author: { login: LEO, __typename: "User" },
+                  body: "segunda",
+                  url: "https://github.com/jusfy/customer-management-service/pull/117#pullrequestreview-2"
+                }
+              ]
+            },
+            commits: {
+              nodes: [
+                {
+                  oid: "aaa111",
+                  committedDate: AUTHOR_COMMIT_AT,
+                  author: { user: { login: AUTHOR } },
+                  parents: { totalCount: 1 }
+                }
+              ]
+            }
+          }
+        }
+      }
+    };
+    const raw = await collectCarePr("customer-management-service", 117, AUTHOR, async (args) => {
+      if (args[0] === "api") {
+        query = args.find((arg) => arg.startsWith("query=")) ?? "";
+      }
+      return { exitCode: 0, stdout: JSON.stringify(args[0] === "pr" ? view : graph), stderr: "" };
+    });
+    expect(query).toContain("commits(last:100)");
+    expect(raw.headCommits).toEqual([
+      { oid: "aaa111", committedAt: AUTHOR_COMMIT_AT, authorLogin: AUTHOR, parentCount: 1 }
+    ]);
+    expect(raw.reviewSubmittedAt).toEqual({ [LEO]: LEO_AT });
+    expect(
+      needsReviewer(
+        {
+          review: raw.review,
+          context: "gdc",
+          requestedReviewers: raw.requestedReviewers,
+          reviews: raw.reviews,
+          reviewSubmittedAt: raw.reviewSubmittedAt,
+          headCommits: raw.headCommits
+        },
+        AUTHOR
+      )
+    ).toBe(true);
   });
 });
