@@ -5,7 +5,16 @@ import { z } from "zod";
 import { getAgentAdapter, resolveAdapterBinary, type BinaryProbe } from "@/modules/pr-ai-review/lib/agent-registry";
 import { defaultCommandRunner, type CommandRunner } from "@/modules/pr-ai-review/lib/command-runner";
 import { buildCareAgentPrompt, type CareAgentPaths } from "@/modules/pr-care/lib/agent-prompt";
-import { CARE_AGENT_TIMEOUT_MS, careBaseUrl, type CarePr, type CareRelatedWork, type CareResult } from "@/modules/pr-care/lib/domain";
+import {
+  CARE_AGENT_TIMEOUT_MS,
+  CARE_DECISION_HISTORY_MAX,
+  CARE_DECISION_STEPS_MAX,
+  careBaseUrl,
+  type CareDecisionHistoryEntry,
+  type CarePr,
+  type CareRelatedWork,
+  type CareResult
+} from "@/modules/pr-care/lib/domain";
 
 const CLAUDE_TOOLS = [
   "mcp__claude_ai_Atlassian_MCP__getJiraIssue",
@@ -34,6 +43,49 @@ const optionalText = z
   .nullish()
   .transform((value) => value?.trim() || undefined);
 
+const HISTORY_TONE = { neutro: "neutral", problema: "problem", ok: "ok" } as const;
+
+function isHttp(value: string): boolean {
+  try {
+    const url = new URL(value);
+    return url.protocol === "https:" || url.protocol === "http:";
+  } catch {
+    return false;
+  }
+}
+
+/** Optional item history: invalid entries are dropped one by one, never the whole item. */
+const historySchema = z
+  .array(z.unknown())
+  .nullish()
+  .catch(undefined)
+  .transform((entries): CareDecisionHistoryEntry[] | undefined => {
+    const list = (entries ?? []).flatMap((entry) => {
+      const parsed = z
+        .object({
+          rotulo: z.string().trim().min(1),
+          url: z.string().trim(),
+          tom: z.enum(["neutro", "problema", "ok"]).optional().catch(undefined)
+        })
+        .safeParse(entry);
+      return parsed.success && isHttp(parsed.data.url)
+        ? [{ label: parsed.data.rotulo, url: parsed.data.url, tone: HISTORY_TONE[parsed.data.tom ?? "neutro"] }]
+        : [];
+    });
+    return list.length > 0 ? list.slice(0, CARE_DECISION_HISTORY_MAX) : undefined;
+  });
+
+const stepsSchema = z
+  .array(z.unknown())
+  .nullish()
+  .catch(undefined)
+  .transform((steps) => {
+    const list = (steps ?? [])
+      .flatMap((step) => (typeof step === "string" && step.trim() ? [step.trim()] : []))
+      .slice(0, CARE_DECISION_STEPS_MAX);
+    return list.length > 0 ? list : undefined;
+  });
+
 /** The result file the agent writes, in the field names the prompt asks for. */
 export const careAgentResultSchema = z
   .object({
@@ -59,7 +111,13 @@ export const careAgentResultSchema = z
           link: optionalText,
           proposta: optionalText,
           fazer: optionalText,
-          tipo: z.enum(["decisao", "manual", "espera"]).optional().catch(undefined)
+          tipo: z.enum(["decisao", "manual", "espera"]).optional().catch(undefined),
+          titulo: optionalText.catch(undefined),
+          bloqueante: z.boolean().nullish().catch(undefined),
+          pedido_por: optionalText.catch(undefined),
+          historico: historySchema,
+          passos: stepsSchema,
+          resposta: optionalText.catch(undefined)
         })
       )
       .optional(),
@@ -79,7 +137,13 @@ export const careAgentResultSchema = z
       proposal: item.proposta,
       task: item.fazer,
       manual: item.tipo === "manual" || undefined,
-      wait: item.tipo === "espera" || undefined
+      wait: item.tipo === "espera" || undefined,
+      title: item.titulo,
+      blocking: item.bloqueante ?? undefined,
+      requestedBy: item.pedido_por,
+      history: item.historico,
+      steps: item.passos,
+      reply: item.resposta
     })),
     waiting: raw.esperando?.trim() ?? "",
     summary: raw.resumo?.trim() ?? ""

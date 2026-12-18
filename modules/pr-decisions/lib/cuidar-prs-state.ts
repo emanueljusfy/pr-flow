@@ -46,7 +46,13 @@ export async function readPrDecisionLookup(repo: string, pr: number): Promise<Cu
       fazer: item.task,
       manual: item.manual,
       wait: item.wait,
-      link: isHttpUrl(item.link) ? item.link : undefined
+      link: isHttpUrl(item.link) ? item.link : undefined,
+      title: item.title,
+      blocking: item.blocking,
+      requestedBy: item.requestedBy,
+      history: item.history?.filter((entry) => isHttpUrl(entry.url)),
+      steps: item.steps,
+      reply: item.reply
     })),
     since: state?.decisions?.since ?? null,
     seenCommentKeys: Object.keys(state?.conversation ?? {})

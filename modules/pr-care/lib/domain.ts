@@ -147,7 +147,32 @@ export type CareDecisionItem = {
   manual?: boolean;
   /** Waiting on another PR or person; the owner has nothing to do now. */
   wait?: boolean;
+  /** Short headline for the item; older state falls back to `task`/`what`. */
+  title?: string;
+  /** Blocks the merge (true) or not (false); unknown when omitted. */
+  blocking?: boolean;
+  /** GitHub login of who asked for it (reviewer, bot). */
+  requestedBy?: string;
+  /** Comments and reviews that led to the item, oldest first. */
+  history?: CareDecisionHistoryEntry[];
+  /** Proposal broken into steps; older state only has `proposal`. */
+  steps?: string[];
+  /** Suggested reply to post in the thread once the item is handled. */
+  reply?: string;
 };
+
+/** How a history entry reads: plain, it raised a problem, or it cleared one. */
+export type CareDecisionHistoryTone = "neutral" | "problem" | "ok";
+
+export type CareDecisionHistoryEntry = {
+  label: string;
+  url: string;
+  tone: CareDecisionHistoryTone;
+};
+
+/** Caps for the optional item details the agent writes. */
+export const CARE_DECISION_HISTORY_MAX = 10;
+export const CARE_DECISION_STEPS_MAX = 8;
 
 /** Classify an item; missing flags (old state) mean decision. */
 export function careItemKind(item: Pick<CareDecisionItem, "manual" | "wait">): CareNeedKind {

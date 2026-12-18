@@ -1,10 +1,8 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { ExternalLink, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { ptBR } from "@/modules/messages/pt-BR";
@@ -12,47 +10,20 @@ import {
   PrDecisionsChatPanel,
   type PrDecisionsChatMessage
 } from "@/modules/pr-decisions/components/pr-decisions-chat-panel";
+import {
+  PrDecisionsItemCard,
+  type PrDecisionsChoice,
+  type PrDecisionsFormItem
+} from "@/modules/pr-decisions/components/pr-decisions-item-card";
 import { buildPrDecisionComment } from "@/modules/pr-decisions/lib/pr-decisions-comment";
 import { withoutPrDecisionMarkers } from "@/modules/pr-decisions/lib/pr-decisions-commands";
-import type { PrDecisionStatus } from "@/modules/pr-decisions/lib/pr-decisions-status";
-import {
-  PR_DECISION_TEXT_MAX,
-  type PrDecision,
-  type PrDecisionAction
-} from "@/modules/pr-decisions/lib/pr-decisions-validation";
+import type { PrDecision } from "@/modules/pr-decisions/lib/pr-decisions-validation";
+
+export type { PrDecisionsFormItem } from "@/modules/pr-decisions/components/pr-decisions-item-card";
 
 const copy = ptBR.prDecisions;
-const chatCopy = ptBR.prDecisions.chat;
-
-type Choice = PrDecisionAction | "none";
-
-export type PrDecisionsFormItem = {
-  id: string;
-  what: string | null;
-  proposal: string | null;
-  task: string | null;
-  /** Only the owner can do it: offers "done" in place of "accept". */
-  manual: boolean;
-  /** Waiting on someone/PR else: read-only, no actions. */
-  wait: boolean;
-  link: string | null;
-  status: PrDecisionStatus;
-};
 
 type PostedResult = { commentUrl: string | null; prUrl: string };
-
-const CHOICES: Array<{ value: Choice; label: string }> = [
-  { value: "accept", label: copy.accept },
-  { value: "reject", label: copy.reject },
-  { value: "other", label: copy.other },
-  { value: "none", label: copy.none }
-];
-
-const MANUAL_CHOICES: typeof CHOICES = [
-  { value: "done", label: copy.done },
-  { value: "reject", label: copy.reject },
-  { value: "none", label: copy.none }
-];
 
 export function PrDecisionsForm({
   repo,
@@ -69,7 +40,7 @@ export function PrDecisionsForm({
   stateNotice: string | null;
   items: PrDecisionsFormItem[];
 }) {
-  const [choices, setChoices] = useState<Record<string, Choice>>({});
+  const [choices, setChoices] = useState<Record<string, PrDecisionsChoice>>({});
   const [texts, setTexts] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [posted, setPosted] = useState<PostedResult | null>(null);
@@ -77,21 +48,14 @@ export function PrDecisionsForm({
   const [chatItemId, setChatItemId] = useState<string | null>(null);
   const [chatById, setChatById] = useState<Record<string, PrDecisionsChatMessage[]>>({});
 
-  const chatItem = useMemo(
-    () => (chatItemId ? items.find((item) => item.id === chatItemId) ?? null : null),
-    [chatItemId, items]
-  );
-
-  function canChat(item: PrDecisionsFormItem): boolean {
-    return item.status.state === "open" && !item.wait;
-  }
-
   const openItems = useMemo(() => items.filter((item) => item.status.state === "open"), [items]);
   const actionableItems = useMemo(() => openItems.filter((item) => !item.wait), [openItems]);
+  const acceptable = useMemo(() => actionableItems.filter((item) => !item.manual), [actionableItems]);
+  const manuals = useMemo(() => actionableItems.filter((item) => item.manual), [actionableItems]);
 
-  const acceptable = useMemo(
-    () => actionableItems.filter((item) => !item.manual),
-    [actionableItems]
+  const chatItem = useMemo(
+    () => (chatItemId ? actionableItems.find((item) => item.id === chatItemId) ?? null : null),
+    [chatItemId, actionableItems]
   );
 
   const { decisions, missingText } = useMemo(() => {
@@ -115,15 +79,24 @@ export function PrDecisionsForm({
 
   const preview = withoutPrDecisionMarkers(buildPrDecisionComment(decisions, actionableItems));
   const canSubmit = !posted && !submitting && decisions.length > 0 && missingText.length === 0;
+  const decidedCount = actionableItems.filter((item) => choices[item.id]).length;
+  const progress = actionableItems.length > 0 ? Math.round((decidedCount / actionableItems.length) * 100) : 0;
+  const markAllLabel =
+    acceptable.length > 0 && manuals.length > 0
+      ? copy.markAllMixed
+      : manuals.length > 0
+        ? copy.markAllDone
+        : copy.acceptAll;
 
-  function choose(id: string, choice: Choice) {
+  function choose(id: string, choice: PrDecisionsChoice) {
     setChoices((current) => ({ ...current, [id]: choice }));
   }
 
-  function acceptAll() {
+  function markAll() {
     setChoices((current) => ({
       ...current,
-      ...Object.fromEntries(acceptable.map((item) => [item.id, "accept" as const]))
+      ...Object.fromEntries(acceptable.map((item) => [item.id, "accept" as const])),
+      ...Object.fromEntries(manuals.map((item) => [item.id, "done" as const]))
     }));
   }
 
@@ -161,216 +134,138 @@ export function PrDecisionsForm({
   }
 
   return (
-    <div className="flex flex-col gap-4 md:flex-row md:items-start">
-      <div className="flex min-w-0 max-w-3xl flex-1 flex-col gap-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <a
-          href={prUrl}
-          target="_blank"
-          rel="noreferrer"
-          className="inline-flex items-center gap-1 text-sm text-[var(--app-link)] hover:underline"
-        >
-          {copy.prLink(prLabel)}
-          <ExternalLink className="size-3.5" aria-hidden />
-        </a>
-        <Button variant="outline" size="sm" onClick={acceptAll} disabled={Boolean(posted) || acceptable.length === 0}>
-          {copy.acceptAll}
-        </Button>
-      </div>
+    <div className="flex flex-col gap-6 lg:flex-row lg:items-start">
+      <section aria-label={copy.title} className="flex min-w-0 flex-1 flex-col gap-4">
+        {stateNotice ? <p className="text-xs text-[var(--app-text-muted)]">{stateNotice}</p> : null}
 
-      {stateNotice ? (
-        <p className="text-xs text-[var(--app-text-muted)]">{stateNotice}</p>
-      ) : null}
-
-      <ul className="flex flex-col gap-3">
-        {items.map((item) => {
-          const choice = choices[item.id] ?? "none";
-          return (
+        <ul className="flex flex-col gap-4">
+          {items.map((item) => (
             <li key={item.id}>
-              <Surface className="flex flex-col gap-3 p-4">
-                <div className="flex flex-col gap-1">
-                  <div className="flex flex-wrap items-baseline gap-2">
-                    <span className="text-sm font-semibold text-[var(--app-text)]">{item.id}</span>
-                    {item.link ? (
-                      <a
-                        href={item.link}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-[var(--app-link)] hover:underline"
-                      >
-                        {copy.thread}
-                        <ExternalLink className="size-3" aria-hidden />
-                      </a>
-                    ) : null}
-                    {canChat(item) ? (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={chatItemId === item.id ? "default" : "outline"}
-                        aria-label={chatCopy.conversarAriaLabel(item.id)}
-                        aria-pressed={chatItemId === item.id}
-                        disabled={Boolean(posted)}
-                        onClick={() => setChatItemId(item.id)}
-                      >
-                        <MessageSquare className="size-3.5" aria-hidden />
-                        {chatCopy.conversar}
-                      </Button>
-                    ) : null}
-                  </div>
-                  {item.what ? (
-                    <p className="text-sm text-[var(--app-text)]">{item.what}</p>
-                  ) : (
-                    <p className="text-sm text-[var(--app-text-muted)]">{copy.itemMissing}</p>
-                  )}
-                  {item.proposal ? (
-                    <p className="text-sm text-[var(--app-text-muted)]">
-                      <span className="font-medium">{copy.proposal}:</span> {item.proposal}
-                    </p>
-                  ) : null}
-                  {item.manual && !item.wait ? (
-                    <p className="text-xs text-[var(--app-text-muted)]">{copy.manualHint}</p>
-                  ) : null}
-                </div>
+              <PrDecisionsItemCard
+                item={item}
+                choice={choices[item.id]}
+                text={texts[item.id] ?? ""}
+                locked={Boolean(posted)}
+                chatOpen={chatItemId === item.id}
+                onChoose={(choice) => choose(item.id, choice)}
+                onText={(text) => setTexts((current) => ({ ...current, [item.id]: text }))}
+                onOpenChat={() => setChatItemId(item.id)}
+              />
+            </li>
+          ))}
+        </ul>
 
-                {item.wait && item.status.state === "open" ? (
-                  <p
-                    className="text-sm text-[var(--app-text-muted)]"
-                    data-testid={`pr-decision-wait-${item.id}`}
-                  >
-                    {copy.waitHint}
-                  </p>
-                ) : item.status.state === "decided" ? (
-                  <p className="flex flex-wrap items-center gap-2 text-sm text-[var(--app-text)]">
-                    <span className="font-medium">{copy.decidedLabel[item.status.action]}.</span>
-                    <span className="text-[var(--app-text-muted)]">{copy.decidedHint}</span>
+        {openItems.length === 0 ? (
+          <Surface variant="dashed" className="p-4 text-sm text-[var(--app-text-muted)]">
+            {copy.nothingOpen}
+          </Surface>
+        ) : null}
+      </section>
+
+      <aside className="flex w-full flex-col gap-4 lg:sticky lg:top-4 lg:w-80 xl:w-96">
+        {chatItem ? (
+          <div className="flex h-[28rem] overflow-hidden rounded-xl border border-[var(--app-border)] [&>*]:w-full [&>*]:border-l-0">
+            <PrDecisionsChatPanel
+              repo={repo}
+              pr={pr}
+              item={{
+                id: chatItem.id,
+                what: chatItem.what,
+                proposal: chatItem.proposal,
+                task: chatItem.task,
+                manual: chatItem.manual,
+                link: chatItem.link
+              }}
+              messages={chatById[chatItem.id] ?? []}
+              onMessagesChange={(messages) => setChatById((current) => ({ ...current, [chatItem.id]: messages }))}
+              onClose={() => setChatItemId(null)}
+              onApplySuggestion={(action) => choose(chatItem.id, action)}
+              disabled={Boolean(posted)}
+            />
+          </div>
+        ) : null}
+
+        <Surface className="flex flex-col gap-3 p-4">
+          <div className="flex items-baseline justify-between gap-2">
+            <h2 className="text-sm font-semibold text-[var(--app-text)]">{copy.progressTitle}</h2>
+            <span className="text-xs text-[var(--app-text-muted)]">
+              {copy.progressCount(decidedCount, actionableItems.length)}
+            </span>
+          </div>
+          <div
+            role="progressbar"
+            aria-label={copy.progressTitle}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={progress}
+            className="h-1.5 overflow-hidden rounded-full bg-[var(--app-surface-inset)]"
+          >
+            <div className="h-full rounded-full bg-[var(--brand)] transition-[width]" style={{ width: `${progress}%` }} />
+          </div>
+          <Button
+            variant="outline"
+            onClick={markAll}
+            disabled={Boolean(posted) || actionableItems.length === 0}
+          >
+            {markAllLabel}
+          </Button>
+        </Surface>
+
+        {openItems.length > 0 ? (
+          <Surface className="flex flex-col gap-3 p-4">
+            <h2 className="text-sm font-semibold text-[var(--app-text)]">{copy.previewTitle}</h2>
+            {preview ? (
+              <pre
+                aria-label={copy.previewTitle}
+                className="panel-inset whitespace-pre-wrap break-words rounded-lg px-3 py-2.5 font-mono text-xs leading-relaxed text-[var(--app-text)]"
+              >
+                {preview}
+              </pre>
+            ) : (
+              <p className="rounded-lg border border-dashed border-[var(--app-border)] px-3 py-5 text-center text-sm text-[var(--app-text-muted)]">
+                {copy.previewEmpty}
+              </p>
+            )}
+            {missingText.length > 0 ? (
+              <p className="text-sm text-destructive">{copy.otherTextMissing(missingText.join(", "))}</p>
+            ) : null}
+            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+
+            {posted ? (
+              <div className="flex flex-col gap-2">
+                <span className="text-sm text-[var(--app-text)]">
+                  {posted.commentUrl ? copy.posted : copy.postedNoLink}
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {posted.commentUrl ? (
                     <a
-                      href={item.status.commentUrl}
+                      href={posted.commentUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="inline-flex items-center gap-1 text-xs text-[var(--app-link)] hover:underline"
+                      className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
                     >
                       {copy.commentLink}
-                      <ExternalLink className="size-3" aria-hidden />
                     </a>
-                  </p>
-                ) : item.status.state === "closed" ? (
-                  <p className="text-sm text-[var(--app-text-muted)]">{copy.closed}</p>
-                ) : (
-                  <div role="group" aria-label={copy.actionsAriaLabel(item.id)} className="flex flex-wrap gap-2">
-                    {(item.manual ? MANUAL_CHOICES : CHOICES).map((option) => (
-                      <Button
-                        key={option.value}
-                        size="sm"
-                        variant={choice === option.value ? "default" : "outline"}
-                        aria-pressed={choice === option.value}
-                        disabled={Boolean(posted)}
-                        onClick={() => choose(item.id, option.value)}
-                      >
-                        {option.label}
-                      </Button>
-                    ))}
-                  </div>
-                )}
-
-                {item.status.state === "open" && !item.wait && choice === "other" ? (
-                  <Input
-                    value={texts[item.id] ?? ""}
-                    maxLength={PR_DECISION_TEXT_MAX}
-                    placeholder={copy.otherPlaceholder}
-                    aria-label={copy.otherAriaLabel(item.id)}
-                    disabled={Boolean(posted)}
-                    onChange={(event) =>
-                      setTexts((current) => ({ ...current, [item.id]: event.target.value }))
-                    }
-                  />
-                ) : null}
-              </Surface>
-            </li>
-          );
-        })}
-      </ul>
-
-      {openItems.length === 0 ? (
-        <Surface variant="dashed" className="p-4 text-sm text-[var(--app-text-muted)]">
-          {copy.nothingOpen}
-        </Surface>
-      ) : (
-        <>
-        <Surface variant="inset" className="flex flex-col gap-2 p-4">
-          <h2 className="text-sm font-semibold text-[var(--app-text)]">{copy.previewTitle}</h2>
-          {preview ? (
-            <pre
-              aria-label={copy.previewTitle}
-              className="whitespace-pre-wrap break-words font-mono text-sm text-[var(--app-text)]"
-            >
-              {preview}
-            </pre>
-          ) : (
-            <p className="text-sm text-[var(--app-text-muted)]">{copy.previewEmpty}</p>
-          )}
-          {missingText.length > 0 ? (
-            <p className="text-sm text-destructive">{copy.otherTextMissing(missingText.join(", "))}</p>
-          ) : null}
-        </Surface>
-  
-        {error ? <p className="text-sm text-destructive">{error}</p> : null}
-  
-        {posted ? (
-          <Surface className="flex flex-wrap items-center gap-3 p-4">
-            <span className="text-sm text-[var(--app-text)]">
-              {posted.commentUrl ? copy.posted : copy.postedNoLink}
-            </span>
-            {posted.commentUrl ? (
-              <a
-                href={posted.commentUrl}
-                target="_blank"
-                rel="noreferrer"
-                className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-              >
-                {copy.commentLink}
-              </a>
-            ) : null}
-            <a
-              href={posted.prUrl}
-              target="_blank"
-              rel="noreferrer"
-              className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
-            >
-              {copy.prLink(prLabel)}
-            </a>
+                  ) : null}
+                  <a
+                    href={posted.prUrl}
+                    target="_blank"
+                    rel="noreferrer"
+                    className={cn(buttonVariants({ variant: "outline", size: "sm" }))}
+                  >
+                    {copy.prLink(prLabel)}
+                  </a>
+                </div>
+              </div>
+            ) : (
+              <Button size="lg" onClick={submit} disabled={!canSubmit}>
+                {submitting ? copy.submitting : copy.submit}
+              </Button>
+            )}
+            <span className="text-xs text-[var(--app-text-muted)]">{copy.noneHint}</span>
           </Surface>
-        ) : (
-          <div>
-            <Button onClick={submit} disabled={!canSubmit}>
-              {submitting ? copy.submitting : copy.submit}
-            </Button>
-          </div>
-        )}
-        </>
-      )}
-      </div>
-
-      {chatItem && canChat(chatItem) ? (
-        <PrDecisionsChatPanel
-          repo={repo}
-          pr={pr}
-          item={{
-            id: chatItem.id,
-            what: chatItem.what,
-            proposal: chatItem.proposal,
-            task: chatItem.task,
-            manual: chatItem.manual,
-            link: chatItem.link
-          }}
-          messages={chatById[chatItem.id] ?? []}
-          onMessagesChange={(messages) =>
-            setChatById((current) => ({ ...current, [chatItem.id]: messages }))
-          }
-          onClose={() => setChatItemId(null)}
-          onApplySuggestion={(action) => choose(chatItem.id, action)}
-          disabled={Boolean(posted)}
-        />
-      ) : null}
+        ) : null}
+      </aside>
     </div>
   );
 }

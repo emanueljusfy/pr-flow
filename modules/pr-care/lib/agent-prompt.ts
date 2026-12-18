@@ -92,13 +92,23 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
  "conflito":"nao_havia|resolvido|abortado","ci":"ok|corrigido|rerun|base|precisa_de_voce",
  "threads":{"<id da thread ou conversa:<id>>":"resolvida|respondida|precisa_de_voce"},
  "commits":[{"url":"","descricao":""}],"empurrou":false,
- "precisa_de_voce":[{"id":"D1","o_que":"","link":"","proposta":"","fazer":"","tipo":"decisao|manual|espera"}],
+ "precisa_de_voce":[{"id":"D1","titulo":"","o_que":"","link":"","proposta":"","fazer":"","tipo":"decisao|manual|espera",
+   "bloqueante":true,"pedido_por":"<login>","historico":[{"rotulo":"","url":"","tom":"neutro|problema|ok"}],
+   "passos":[""],"resposta":""}],
  "esperando":"","resumo":"<uma linha>"}
 \`\`\`
 
 Item que já estava em \`decisoes\` mantém o \`id\`; item novo vai sem \`id\`. \`precisa_de_voce\` é a lista **completa** do que segue com o Emanuel neste PR depois da rodada: os itens de \`decisoes\` que continuam abertos mais os novos. Lista vazia (\`[]\`) significa que não sobrou item. Item que o revisor deu como resolvido, que o Emanuel decidiu ou fez, ou cuja dependência de espera já caiu, sai da lista. Em cada item, \`o_que\` e \`proposta\` vêm completos (a proposta de mudança e a de resposta já escritas) e \`link\` aponta a thread ou o comentário.
 
 \`fazer\` é obrigatório em todo item: uma frase curta, começando por verbo no infinitivo. Em \`decisao\` diz o que vai ser feito se ele aceitar (ex.: "abrir um card só para os eventos Segment do Confronto e citar aqui") — é o texto que sai publicado no PR, então quem lê é o revisor: sem \`D<n>\`, sem opções, sem a resposta pronta e sem a assinatura da rotina. Em \`manual\` é a ação que só ele consegue fazer. Em \`espera\` resume em uma linha o que ou quem falta (ex.: "esperar jusfy-lawsuit#622 subir em prd e review do Leo") — é o que aparece na DM; \`o_que\` pode trazer o contexto longo.
+
+Os campos abaixo aparecem na tela de decisões do Emanuel; escreva sempre que souber, e mantenha os que o item já tinha em \`decisoes\` quando nada mudou:
+- \`titulo\`: manchete curta do item (até ~80 caracteres), sem \`D<n>\`. Ex.: "Conferir as envs do consumir-prazos em prd".
+- \`bloqueante\`: \`true\` se o revisor trava o merge por causa disso (pediu mudança, condicionou a aprovação), \`false\` se é sugestão ou follow-up. Na dúvida, omita.
+- \`pedido_por\`: login do GitHub de quem pediu (o autor da thread ou do review).
+- \`historico\`: os comentários e reviews que levaram ao item, do mais antigo ao mais novo, até 10. \`rotulo\` curto ("Review 13:38", "Aprovação 15:38", "Stg 17/12"), \`url\` do comentário ou review, \`tom\` \`problema\` quando ali apareceu o problema, \`ok\` quando ali algo foi aprovado ou conferido, senão \`neutro\`. Com \`historico\` preenchido, \`o_que\` conta o contexto sem colar as URLs: elas já aparecem como links.
+- \`passos\`: a proposta em passos curtos, um por entrada, na ordem em que o Emanuel faz (até 8). A \`proposta\` continua vindo completa.
+- \`resposta\`: o texto pronto para o Emanuel colar na thread depois de resolver, falando com o revisor, sem assinatura da rotina. Em \`espera\`, omita.
 
 \`tipo\` — use **um** por item:
 - \`decisao\`: a rotina consegue aplicar se o Emanuel aceitar (código/teste neste PR, resposta na thread, abrir card via API). Ele escolhe aceitar, recusar ou outra.
@@ -182,7 +192,17 @@ export function toAgentPr(pr: CarePr, related: CareRelatedWork = { cards: [], st
       link: item.link,
       proposta: item.proposal,
       fazer: item.task,
-      tipo: item.wait ? "espera" : item.manual ? "manual" : "decisao"
+      tipo: item.wait ? "espera" : item.manual ? "manual" : "decisao",
+      titulo: item.title,
+      bloqueante: item.blocking,
+      pedido_por: item.requestedBy,
+      historico: item.history?.map((entry) => ({
+        rotulo: entry.label,
+        url: entry.url,
+        tom: entry.tone === "problem" ? "problema" : entry.tone === "ok" ? "ok" : "neutro"
+      })),
+      passos: item.steps,
+      resposta: item.reply
     })),
     decididas: pr.settled.map((item) => ({
       id: item.id,

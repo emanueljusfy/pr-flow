@@ -113,7 +113,17 @@ export const cuidarPrsDecisionItemSchema = z.object({
   manual: z.boolean().optional(),
   /** Waiting on another PR or person; owner has nothing to do now. */
   wait: z.boolean().optional(),
-  link: z.string().optional()
+  link: z.string().optional(),
+  /** Details the PR care routine writes; the old skill's file never has them. */
+  title: z.string().optional().catch(undefined),
+  blocking: z.boolean().optional().catch(undefined),
+  requestedBy: z.string().optional().catch(undefined),
+  history: z
+    .array(z.object({ label: z.string(), url: z.string(), tone: z.enum(["neutral", "problem", "ok"]) }))
+    .optional()
+    .catch(undefined),
+  steps: z.array(z.string()).optional().catch(undefined),
+  reply: z.string().optional().catch(undefined)
 });
 
 export type CuidarPrsDecisionItem = z.infer<typeof cuidarPrsDecisionItemSchema>;
