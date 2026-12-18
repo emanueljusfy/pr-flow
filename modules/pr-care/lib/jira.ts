@@ -208,6 +208,25 @@ export async function createCareJiraCard(card: CareNewCard, fetchJira: Fetch = j
   }
 }
 
+const commentSchema = z.object({ id: z.string().optional() }).passthrough();
+
+export type CareCardComment = { ft: string; body: string; origin: string };
+
+/** Comments on the PR's own card: the body split into paragraphs, then where it came from. */
+export async function commentCareJiraCard(comment: CareCardComment, fetchJira: Fetch = jiraFetch): Promise<string | undefined> {
+  const paragraphs = [...comment.body.split(/\n{2,}/), comment.origin].map((text) => text.trim()).filter(Boolean);
+  const response = await fetchJira<unknown>(`/issue/${comment.ft}/comment`, {
+    method: "POST",
+    body: JSON.stringify({ body: { type: "doc", version: 1, content: paragraphs.map(paragraph) } })
+  });
+  return commentSchema.parse(response ?? {}).id;
+}
+
 export function careJiraUrl(key: string): string {
   return getJiraBrowseUrl(key);
+}
+
+export function careJiraCommentUrl(key: string, commentId: string | undefined): string {
+  const url = careJiraUrl(key);
+  return commentId ? `${url}?focusedCommentId=${encodeURIComponent(commentId)}` : url;
 }

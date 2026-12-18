@@ -915,6 +915,10 @@ describe("agent contract", () => {
     expect(prompt).toContain('"o_que": "Eventos Segment"');
     expect(prompt).toContain(`curl -s -X POST http://app/api/prs/care/cards`);
     expect(prompt).toContain('"repo":"jusfy-lawsuit-front","pr":256,"ft":"FT-6161"');
+    expect(prompt).toContain(`curl -s -X POST http://app/api/prs/care/jira-comment`);
+    expect(prompt).toContain("D<n> aceito → comentário em FT-…");
+    expect(prompt).toContain("abrir card ou comentar no card do PR pelo PR Flow no passo 5b");
+    expect(prompt).toContain("mover card ou editar descrição no Jira");
   });
 
   it("shows the agent what was already said, decided and started elsewhere", () => {

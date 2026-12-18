@@ -604,6 +604,14 @@ export const ptBR = {
       origin: (id: string, prUrl: string) => `Aberto pela rotina de PRs do Emanuel a partir da decisão ${id} do PR ${prUrl}.`,
       dm: (card: string, summary: string, id: string, pr: string) => `🎫 Abri o card ${card} — ${summary}. Saiu da decisão ${id} que você aceitou em ${pr}.`
     },
+    jiraComment: {
+      invalidBody: "Corpo inválido: mande repo, pr, ft (FT-123), decisionId (D1) e body.",
+      unknownDecision: (id: string, pr: string) => `${id} não é uma decisão conhecida de ${pr}.`,
+      wrongCard: (ft: string, prFt: string, pr: string) => `${ft} não é o card de ${pr} (o card dele é ${prFt}).`,
+      jiraOff: "Jira não configurado no PR Flow.",
+      failed: (detail: string) => `Não consegui comentar no card do Jira (${detail}).`,
+      origin: (id: string, prUrl: string) => `Registrado pela rotina de PRs do Emanuel a partir da decisão ${id} do PR ${prUrl}.`
+    },
     flow: {
       title: "Agentes da rodada",
       empty: "Nenhuma rodada com grafo ainda. Rode a rotina pra ver o orquestrador e os agentes.",
