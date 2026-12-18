@@ -875,6 +875,21 @@ describe("agent contract", () => {
     expect(prompt).toContain("`fazer` é obrigatório em todo item");
   });
 
+  it("includes safe non-contract-changing improvements in mechanical scope while keeping contract changes in precisa_de_voce", () => {
+    const pr = computeCarePr(rawPr(), withDecision(), AUTHOR, NOW);
+    const prompt = buildCareAgentPrompt({
+      pr,
+      card: null,
+      paths: { reposRoot: "/r", workDir: "/w", resultFile: "/w/r.json", baseUrl: "http://app" }
+    });
+    expect(prompt).toContain(".context/docs/*");
+    expect(prompt).toContain("`error` → `warning`");
+    expect(prompt).toContain("`IF EXISTS`");
+    expect(prompt).toContain("BOM");
+    expect(prompt).toContain("remoção de comentário/docstring explicativo");
+    expect(prompt).toContain("Muda comportamento, contrato, migration, escopo do card, ordem de deploy");
+  });
+
   it("wait or manual blocks ready", () => {
     const approved = rawPr({ review: "APPROVED" });
     const manualState = withDecision({

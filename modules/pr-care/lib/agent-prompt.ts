@@ -53,7 +53,7 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
 
    | Tipo | O que fazer |
    |---|---|
-   | Mecânico e sem ambiguidade (nome, tipo, duplicação, teste que falta para comportamento já previsto no card, guarda óbvia, texto) | Aplicar, testar, commitar, responder na thread com o link do commit e resolver a thread depois do push |
+   | Mecânico, seguro e sem ambiguidade — sem mudar contrato, semântica de migration, escopo do card nem ordem de deploy (nome, tipo, duplicação, teste que falta para comportamento já previsto no card, guarda defensiva idempotente como \`IF EXISTS\` ou remover BOM antes de parsear JSON, ajuste de nível de log como \`error\` → \`warning\` em indisponibilidade transitória/por requisição, atualização de doc/runbook em \`.context/docs/*\`, remoção de comentário/docstring explicativo, texto) | Aplicar, testar, commitar, responder na thread com o link do commit e resolver a thread depois do push |
    | Pergunta factual que o código ou o card responde | Responder citando \`arquivo:linha\` ou o trecho do card. Sem opinião |
    | Sugestão de bot (CodeRabbit) que não procede | Responder em uma frase por que não se aplica, com a evidência, e resolver a thread |
    | Muda comportamento, contrato, migration, escopo do card, ordem de deploy ou gate do runbook; discorda do que o card manda; ou é ambíguo | **Não** aplicar e **não** responder. Vira "precisa de você", com a proposta de mudança e a de resposta já escritas |
