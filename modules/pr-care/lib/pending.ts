@@ -73,15 +73,52 @@ export function careContext(pr: Pick<CareRawPr, "repo" | "ft">, global: CareGlob
   return null;
 }
 
-export function needsReviewer(pr: Pick<CarePr, "review" | "context" | "requestedReviewers" | "reviews">): boolean {
-  if (pr.review === "APPROVED") {
+const LEO_REVIEWED = new Set(["COMMENTED", "CHANGES_REQUESTED", "APPROVED"]);
+
+function reviewInstant(value: string | undefined): number | null {
+  if (!value) {
+    return null;
+  }
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+/** True when this commit is a non-merge by the PR author strictly after Leo's latest review. */
+function qualifiesForRerequest(
+  commit: { committedAt: string; authorLogin: string; parentCount: number },
+  author: string,
+  reviewedAt: number
+): boolean {
+  if (commit.parentCount !== 1 || commit.authorLogin === "" || commit.authorLogin !== author) {
     return false;
   }
+  const at = reviewInstant(commit.committedAt);
+  return at !== null && at > reviewedAt;
+}
+
+export function needsReviewer(
+  pr: Pick<CarePr, "review" | "context" | "requestedReviewers" | "reviews" | "reviewSubmittedAt" | "headCommits">,
+  author: string
+): boolean {
   if (pr.context === "gdc") {
+    const state = pr.reviews[CARE_GDC_REVIEWER];
+    const reviewedAt = reviewInstant(pr.reviewSubmittedAt?.[CARE_GDC_REVIEWER]);
+    if (LEO_REVIEWED.has(state ?? "") && reviewedAt !== null && pr.headCommits !== undefined) {
+      if (pr.requestedReviewers.includes(CARE_GDC_REVIEWER)) {
+        return false;
+      }
+      return pr.headCommits.some((commit) => qualifiesForRerequest(commit, author, reviewedAt));
+    }
+    if (pr.review === "APPROVED") {
+      return false;
+    }
     return (
       !pr.requestedReviewers.includes(CARE_GDC_REVIEWER) &&
-      !["CHANGES_REQUESTED", "APPROVED"].includes(pr.reviews[CARE_GDC_REVIEWER] ?? "")
+      !["CHANGES_REQUESTED", "APPROVED"].includes(state ?? "")
     );
+  }
+  if (pr.review === "APPROVED") {
+    return false;
   }
   if (pr.context === "justracker") {
     return pr.requestedReviewers.length === 0 && Object.keys(pr.reviews).length === 0;
@@ -253,7 +290,7 @@ export function computeCarePr(
     pending.push("changes_requested");
   }
   const noAssignee = !pr.assignees.includes(author);
-  const noReviewer = needsReviewer(pr);
+  const noReviewer = needsReviewer(pr, author);
   const noCard = context === "gdc" && !pr.bodyHasCard;
   if ((noAssignee || noReviewer || !pr.titleHasFt || noCard) && (seen.hygieneSha !== pr.sha || noAssignee || noReviewer)) {
     pending.push("hygiene");

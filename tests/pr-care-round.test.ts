@@ -458,6 +458,58 @@ describe("PR care round", () => {
       });
     });
   });
+
+  it("does not re-request Leo without an author commit", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = rawPr({
+        number: 117,
+        repo: "customer-management-service",
+        assignees: [AUTHOR],
+        requestedReviewers: [],
+        reviews: { leocaldeirajusfy: "COMMENTED" },
+        reviewSubmittedAt: { leocaldeirajusfy: "2026-12-18T13:51:00Z" },
+        headCommits: [],
+        threads: [],
+        conversation: []
+      });
+      const { deps, hygiene } = harness({
+        collect: async () => [pr],
+        classify: async (fts) => new Map(fts.map((ft) => [ft, true])),
+        readCards: async () => [{ key: "FT-6161", status: "Revisar", summary: "" }]
+      });
+      await runRound(deps);
+      expect(hygiene.some((call) => (call as { reviewers: string[] }).reviewers.includes("leocaldeirajusfy"))).toBe(
+        false
+      );
+    });
+  });
+
+  it("re-requests Leo after an author commit", async () => {
+    await withAiReviewTestDb(async () => {
+      const pr = rawPr({
+        number: 117,
+        repo: "customer-management-service",
+        assignees: [AUTHOR],
+        requestedReviewers: [],
+        reviews: { leocaldeirajusfy: "COMMENTED" },
+        reviewSubmittedAt: { leocaldeirajusfy: "2026-12-18T13:51:00Z" },
+        headCommits: [
+          { oid: "aaa111", committedAt: "2026-12-18T14:00:00Z", authorLogin: AUTHOR, parentCount: 1 }
+        ],
+        threads: [],
+        conversation: []
+      });
+      const { deps, hygiene } = harness({
+        collect: async () => [pr],
+        classify: async (fts) => new Map(fts.map((ft) => [ft, true])),
+        readCards: async () => [{ key: "FT-6161", status: "Revisar", summary: "" }]
+      });
+      await runRound(deps);
+      expect(hygiene).toEqual([
+        { repo: "customer-management-service", number: 117, assignee: null, reviewers: ["leocaldeirajusfy"] }
+      ]);
+    });
+  });
 });
 
 describe("PR care GitHub and Jira calls", () => {

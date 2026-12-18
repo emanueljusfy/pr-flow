@@ -25,7 +25,8 @@ reviewThreads(first:100){nodes{id isResolved isOutdated path line
 first: comments(first:1){nodes{author{login __typename} body url}}
 last: comments(last:1){nodes{databaseId author{login __typename} body url}}}}
 comments(last:50){nodes{databaseId updatedAt author{login __typename} body url}}
-reviews(last:30){nodes{databaseId state submittedAt author{login __typename} body url}}}}}
+reviews(last:30){nodes{databaseId state submittedAt author{login __typename} body url}}
+commits(first:100){nodes{oid committedDate author{user{login}} parents{totalCount}}}}}}
 `;
 const HISTORY_MAX = 30;
 const HISTORY_TEXT_MAX = 2000;
@@ -106,7 +107,19 @@ const threadsSchema = z.object({
               url: z.string()
             })
           )
-        })
+        }),
+        commits: z
+          .object({
+            nodes: z.array(
+              z.object({
+                oid: z.string(),
+                committedDate: z.string(),
+                author: z.object({ user: z.object({ login: z.string() }).nullish() }).nullish(),
+                parents: z.object({ totalCount: z.number() })
+              })
+            )
+          })
+          .nullish()
       })
     })
   })
@@ -257,6 +270,27 @@ async function collectOne(repo: string, number: number, author: string, run: Com
     }
   }
 
+  const reviewSubmittedAt: Record<string, string> = {};
+  for (const review of pull.reviews.nodes) {
+    const login = review.author?.login;
+    const at = review.submittedAt;
+    if (!login || !at || Number.isNaN(Date.parse(at))) {
+      continue;
+    }
+    const previous = reviewSubmittedAt[login];
+    if (!previous || Date.parse(at) > Date.parse(previous)) {
+      reviewSubmittedAt[login] = at;
+    }
+  }
+  const headCommits = pull.commits
+    ? pull.commits.nodes.map((commit) => ({
+        oid: commit.oid,
+        committedAt: commit.committedDate,
+        authorLogin: commit.author?.user?.login ?? "",
+        parentCount: commit.parents.totalCount
+      }))
+    : undefined;
+
   return {
     key: `${repo}#${number}`,
     repo,
@@ -276,6 +310,8 @@ async function collectOne(repo: string, number: number, author: string, run: Com
     assignees: (pr.assignees ?? []).map((assignee) => assignee.login),
     requestedReviewers: (pr.reviewRequests ?? []).map((request) => request.login || request.slug || ""),
     reviews,
+    reviewSubmittedAt,
+    ...(headCommits ? { headCommits } : {}),
     threads,
     staleThreadUrls: [...staleThreadUrls],
     conversation,
