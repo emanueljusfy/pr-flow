@@ -71,6 +71,14 @@ export const CARE_WAIT_DETAIL_MAX = 120;
 
 export type CareChecks = { ok: number; failed: number; pending: number; failures: string[] };
 
+/** One commit on the PR head, as collected for the reviewer re-request rule. */
+export type CareHeadCommit = {
+  oid: string;
+  committedAt: string;
+  authorLogin: string;
+  parentCount: number;
+};
+
 export type CareThread = {
   id: string;
   path: string;
@@ -127,6 +135,13 @@ export type CareRawPr = {
   assignees: string[];
   requestedReviewers: string[];
   reviews: Record<string, string>;
+  /** Latest parseable `submittedAt` per reviewer login. Absent when the collect had none. */
+  reviewSubmittedAt?: Record<string, string>;
+  /**
+   * Commits on the PR. Absent when the collect did not return them (old payload).
+   * An empty array means the collect ran and there were none.
+   */
+  headCommits?: CareHeadCommit[];
   threads: CareThread[];
   /** URLs of review-thread comments that are resolved or outdated (for pruning stale decisions). */
   staleThreadUrls?: string[];

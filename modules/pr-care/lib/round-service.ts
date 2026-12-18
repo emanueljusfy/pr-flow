@@ -441,7 +441,7 @@ export async function executeCareRound(
 
   await pushLive("hygiene");
   for (const pr of stripped.filter((item) => !item.draft && item.pending.includes("hygiene"))) {
-    const reviewers = !needsReviewer(pr) ? [] : pr.context === "gdc" ? [CARE_GDC_REVIEWER] : [...CARE_JUSTRACKER_REVIEWERS];
+    const reviewers = !needsReviewer(pr, login) ? [] : pr.context === "gdc" ? [CARE_GDC_REVIEWER] : [...CARE_JUSTRACKER_REVIEWERS];
     const assignee = pr.assignees.includes(login) ? null : login;
     if (!assignee && reviewers.length === 0) {
       continue;
