@@ -142,6 +142,90 @@ describe("collectOpenPrsFromRepos pagination", () => {
     expect(run.mock.calls[2]?.[0]).toEqual(expect.arrayContaining(["-F", "after=null"]));
     expect(run.mock.calls[3]?.[0]).toEqual(expect.arrayContaining(["-F", "after=cursor-page-1"]));
   });
+
+  it("maps review body from the open PR query", async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
+      .mockResolvedValueOnce({ stdout: "emanueljusfy", stderr: "", exitCode: 0 })
+      .mockResolvedValueOnce(
+        graphqlOpenPrsPage(
+          [
+            {
+              id: "PR_117",
+              number: 117,
+              title: "FT-6201",
+              url: "https://github.com/jusfy/customer-management-service/pull/117",
+              author: { login: "emanueljusfy" },
+              reviewRequests: { nodes: [] },
+              reviews: {
+                nodes: [
+                  {
+                    author: { login: "leocaldeirajusfy" },
+                    state: "COMMENTED",
+                    submittedAt: "2026-12-18T13:51:00Z",
+                    body: "🔴 Bloqueante"
+                  }
+                ]
+              }
+            },
+            {
+              id: "PR_118",
+              number: 118,
+              title: "thread reply",
+              url: "https://github.com/jusfy/customer-management-service/pull/118",
+              author: { login: "emanueljusfy" },
+              reviewRequests: { nodes: [] },
+              reviews: {
+                nodes: [
+                  {
+                    author: { login: "leocaldeirajusfy" },
+                    state: "COMMENTED",
+                    submittedAt: "2026-12-18T14:00:00Z",
+                    body: null
+                  }
+                ]
+              }
+            }
+          ],
+          { hasNextPage: false, endCursor: null }
+        )
+      );
+
+    const result = await collectOpenPrsFromRepos(["jusfy/customer-management-service"], run);
+    const queryArg = run.mock.calls[2]?.[0].find((arg: string) => arg.startsWith("query="));
+
+    expect(queryArg).toMatch(/reviews\(first: 100\)[\s\S]*?\bbody\b/);
+    expect(result.prs[0].reviews[0].body).toBe("🔴 Bloqueante");
+    expect(result.prs[1].reviews[0].body).toBe("");
+  });
+
+  it("rejects a non-string review body", async () => {
+    const run = vi
+      .fn()
+      .mockResolvedValueOnce({ stdout: "", stderr: "", exitCode: 0 })
+      .mockResolvedValueOnce({ stdout: "emanueljusfy", stderr: "", exitCode: 0 })
+      .mockResolvedValueOnce(
+        graphqlOpenPrsPage(
+          [
+            {
+              id: "PR_117",
+              number: 117,
+              title: "FT-6201",
+              url: "https://github.com/jusfy/customer-management-service/pull/117",
+              reviews: {
+                nodes: [{ author: { login: "leocaldeirajusfy" }, state: "COMMENTED", body: 1 }]
+              }
+            }
+          ],
+          { hasNextPage: false, endCursor: null }
+        )
+      );
+
+    await expect(collectOpenPrsFromRepos(["jusfy/customer-management-service"], run)).rejects.toBeInstanceOf(
+      GhCommandError
+    );
+  });
 });
 
 describe("defaultRunner", () => {

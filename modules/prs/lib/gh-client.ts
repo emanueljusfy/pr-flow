@@ -8,6 +8,10 @@ import { pullRequestFilesResponseSchema } from "@/modules/prs/lib/pr-files-valid
 import { pullRequestMergeStateResponseSchema } from "@/modules/prs/lib/pr-merge-state-validation";
 import { pullRequestOverviewResponseSchema } from "@/modules/prs/lib/pr-overview-validation";
 import { prHistoryGraphqlResponseSchema } from "@/modules/prs/lib/pr-history-validation";
+import {
+  openPullRequestsResponseSchema,
+  type OpenPullRequestNode
+} from "@/modules/prs/lib/pr-open-prs-validation";
 
 const execFileAsync = promisify(execFile);
 
@@ -71,6 +75,7 @@ query($owner: String!, $name: String!, $after: String) {
           nodes {
             state
             submittedAt
+            body
             author {
               login
             }
@@ -81,24 +86,6 @@ query($owner: String!, $name: String!, $after: String) {
   }
 }
 `;
-
-type GraphqlPrNode = {
-  id: string;
-  number: number;
-  title: string;
-  url: string;
-  createdAt?: string;
-  baseRefName?: string;
-  headRefName?: string;
-  headRefOid?: string;
-  isDraft?: boolean;
-  mergeStateStatus?: string;
-  mergeable?: string;
-  author?: { login?: string };
-  reviewThreads?: { nodes?: Array<{ isResolved?: boolean }> };
-  reviewRequests?: { nodes?: Array<{ requestedReviewer?: { login?: string } }> };
-  reviews?: { nodes?: Array<{ state?: string; submittedAt?: string; author?: { login?: string } }> };
-};
 
 async function defaultRunner(args: string[]): Promise<CommandOutput> {
   const startTime = Date.now();
@@ -193,22 +180,33 @@ export interface CollectOpenPrsResult {
 
 export type CollectOpenAuthorPrsResult = CollectOpenPrsResult;
 
-function mapGraphqlPrNode(pr: GraphqlPrNode, repo: string): MonitoredPrRaw {
+function mapGraphqlPrNode(pr: OpenPullRequestNode, repo: string): MonitoredPrRaw {
   const requestedReviewers =
-    pr.reviewRequests?.nodes
-      ?.map((node) => node.requestedReviewer?.login)
-      .filter((value): value is string => Boolean(value)) ?? [];
+    pr.reviewRequests?.nodes?.flatMap((node) => {
+      const login = node?.requestedReviewer?.login;
+      return login ? [login] : [];
+    }) ?? [];
 
   const reviews: PrReview[] =
-    pr.reviews?.nodes
-      ?.map((node) => ({
-        login: node.author?.login ?? "",
+    pr.reviews?.nodes?.flatMap((node) => {
+      const login = node?.author?.login ?? "";
+      if (!node || !login) {
+        return [];
+      }
+      const review: PrReview = {
+        login,
         state: node.state ?? "",
         submittedAt: node.submittedAt ?? new Date(0).toISOString()
-      }))
-      .filter((review) => review.login.length > 0) ?? [];
+      };
+      if (node.body === null) {
+        review.body = "";
+      } else if (typeof node.body === "string") {
+        review.body = node.body;
+      }
+      return [review];
+    }) ?? [];
 
-  const hasUnresolvedComments = pr.reviewThreads?.nodes?.some((thread) => thread.isResolved === false) ?? false;
+  const hasUnresolvedComments = pr.reviewThreads?.nodes?.some((thread) => thread?.isResolved === false) ?? false;
 
   return {
     id: pr.id,
@@ -217,11 +215,11 @@ function mapGraphqlPrNode(pr: GraphqlPrNode, repo: string): MonitoredPrRaw {
     url: pr.url,
     createdAt: pr.createdAt ?? new Date(0).toISOString(),
     repository: repo,
-    baseRefName: pr.baseRefName,
-    headRefName: pr.headRefName,
-    headSha: pr.headRefOid,
+    baseRefName: pr.baseRefName ?? undefined,
+    headRefName: pr.headRefName ?? undefined,
+    headSha: pr.headRefOid ?? undefined,
     isDraft: pr.isDraft ?? false,
-    authorLogin: pr.author?.login,
+    authorLogin: pr.author?.login ?? undefined,
     requestedReviewers,
     reviews,
     hasConflicts: pr.mergeable === "CONFLICTING",
@@ -243,7 +241,7 @@ export async function collectOpenPrsFromRepos(
   const githubLogin = await getAuthenticatedLogin(run);
 
   const fetchRepoPrsPage = async (repo: string, after: string | null): Promise<{
-    nodes: GraphqlPrNode[];
+    nodes: OpenPullRequestNode[];
     hasNextPage: boolean;
     endCursor: string | null;
   }> => {
@@ -274,9 +272,9 @@ export async function collectOpenPrsFromRepos(
       throw new GhCommandError(`GraphQL retornou resposta vazia para ${repo}. Stderr: ${output.stderr || "(vazio)"}`);
     }
 
-    let payload: { data?: unknown; errors?: unknown };
+    let payload: unknown;
     try {
-      payload = JSON.parse(output.stdout) as { data?: unknown; errors?: unknown };
+      payload = JSON.parse(output.stdout);
     } catch (error) {
       const parseError = error instanceof Error ? error.message : String(error);
       throw new GhCommandError(
@@ -284,30 +282,26 @@ export async function collectOpenPrsFromRepos(
       );
     }
 
-    if (payload.errors && Array.isArray(payload.errors) && payload.errors.length > 0) {
-      const errorMessages = payload.errors.map((e: { message?: string }) => e.message).join("; ");
+    const parsed = openPullRequestsResponseSchema.safeParse(payload);
+    if (!parsed.success) {
+      throw new GhCommandError(`Resposta GraphQL inválida para ${repo}.`);
+    }
+
+    if (parsed.data.errors && parsed.data.errors.length > 0) {
+      const errorMessages = parsed.data.errors.map((entry) => entry.message).join("; ");
       throw new GhCommandError(`Erro GraphQL para ${repo}: ${errorMessages}`);
     }
 
-    const data = payload.data as {
-      repository?: {
-        pullRequests?: {
-          pageInfo?: { hasNextPage?: boolean; endCursor?: string | null };
-          nodes?: GraphqlPrNode[];
-        };
-      };
-    } | undefined;
-
-    const pullRequests = data?.repository?.pullRequests;
+    const pullRequests = parsed.data.data?.repository?.pullRequests;
     return {
-      nodes: pullRequests?.nodes ?? [],
+      nodes: (pullRequests?.nodes ?? []).filter((node): node is OpenPullRequestNode => node !== null),
       hasNextPage: Boolean(pullRequests?.pageInfo?.hasNextPage),
       endCursor: pullRequests?.pageInfo?.endCursor ?? null
     };
   };
 
   const fetchRepoPrs = async (repo: string): Promise<MonitoredPrRaw[]> => {
-    const collected: GraphqlPrNode[] = [];
+    const collected: OpenPullRequestNode[] = [];
     let after: string | null = null;
 
     for (let page = 0; page < OPEN_PRS_MAX_PAGES; page += 1) {

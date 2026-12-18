@@ -16,11 +16,11 @@ export function getPrStatus(input: PrStatusInput): MonitoredPr["statusGeral"] {
   if (readyToMerge) {
     return "approved";
   }
-  if (semReviewersSolicitados) {
-    return "no_reviewers";
-  }
   if (requestedChangesCount > 0) {
     return "changes_requested";
+  }
+  if (semReviewersSolicitados) {
+    return "no_reviewers";
   }
   if (pendingReviewersCount > 0 && !hasMajorityReviewed(requestedReviewersCount, pendingReviewersCount)) {
     return "pending_review";
