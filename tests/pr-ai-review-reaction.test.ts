@@ -84,6 +84,21 @@ describe("reactToAiReviewVerdict", () => {
       timestamp: "1797599999.000002",
       name: "white_check_mark"
     });
+
+    // Cross-channel: newest mention across both channels wins even when it is in the first scanned channel.
+    findPrMentionsInSlackChannel.mockImplementation(async ({ channel }: { channel: string }) => ({
+      channelId: channel === "C0CCCPC3ALV" ? "C0CCCPC3ALV" : "C0PRCHAN",
+      mentionsByUrl:
+        channel === "C0CCCPC3ALV"
+          ? new Map([[PR_URL, [mention("1797594617.062639", "1797594611.720589")]]])
+          : new Map([[PR_URL, [mention("1797600000.000001", "1797594611.720589")]]])
+    }));
+    await expect(reactToAiReviewVerdict({ prUrl: PR_URL, verdict: "APPROVE" })).resolves.toBe("reacted");
+    expect(addSlackReaction).toHaveBeenLastCalledWith({
+      channel: "C0PRCHAN",
+      timestamp: "1797600000.000001",
+      name: "white_check_mark"
+    });
   });
 
   it("scans all PR share channels", async () => {
