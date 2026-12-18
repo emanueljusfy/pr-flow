@@ -113,6 +113,7 @@ export async function startCareDecisionApply(
 
   const loadState = deps.loadState ?? loadCareState;
   const saveState = deps.saveState ?? saveCareState;
+  const saveKey: typeof saveState = (next) => saveState(next, { keys: [key], global: false });
   let state = await loadState();
   const seen = state.prs[key];
   if (seen) {
@@ -135,7 +136,7 @@ export async function startCareDecisionApply(
   let roundId: string;
   try {
     state = writeCareApplyingClaim(state, key, claimable, "decision", now);
-    await saveState(state);
+    await saveKey(state);
     roundId = await insertRound("decision", now);
   } catch (error) {
     release();
@@ -156,7 +157,7 @@ export async function startCareDecisionApply(
         const cleared = structuredClone(await loadState());
         if (cleared.prs[key]) {
           clearCareApplyingIds(cleared.prs[key], claimable);
-          await saveState(cleared);
+          await saveKey(cleared);
         }
         await updateRound(roundId, {
           status: "failed",
@@ -180,7 +181,7 @@ export async function startCareDecisionApply(
         log(`${key}: nenhum comando das decisões ${claimable.join(",")} ainda visível; pulo`);
         if (fresh.prs[key]) {
           clearCareApplyingIds(fresh.prs[key], claimable);
-          await saveState(fresh);
+          await saveKey(fresh);
         }
         await updateRound(roundId, {
           status: "succeeded",
@@ -238,7 +239,7 @@ export async function startCareDecisionApply(
         if (settledSeen) {
           clearCareApplyingIds(settledSeen, claimable);
         }
-        await saveState(next);
+        await saveKey(next);
         log(`${key}: ${result.summary || "sem resumo"}`);
         await patchAgentCard(publish, roundId, key, "succeeded", { summary: result.summary || undefined });
         await updateRound(roundId, {
@@ -252,7 +253,7 @@ export async function startCareDecisionApply(
         if (failed.prs[key]) {
           clearAllCareApplying(failed.prs[key]);
         }
-        await saveState(failed);
+        await saveKey(failed);
         log(`${key}: agente falhou (${outcome.error})`);
         await patchAgentCard(publish, roundId, key, "failed", { error: outcome.error });
         await updateRound(roundId, {
@@ -269,7 +270,7 @@ export async function startCareDecisionApply(
         if (failed.prs[key]) {
           clearAllCareApplying(failed.prs[key]);
         }
-        await saveState(failed);
+        await saveKey(failed);
       } catch {
         // best-effort clear
       }
