@@ -10,7 +10,8 @@ import {
   LayoutDashboard,
   PenTool,
   Settings,
-  Ticket
+  Ticket,
+  Workflow
 } from "lucide-react";
 import {
   Sidebar,
@@ -63,6 +64,11 @@ const navItems = [
     title: ptBR.kanban.navTitle,
     href: "/kanban",
     icon: Columns3
+  },
+  {
+    title: ptBR.processMap.navTitle,
+    href: "/processes",
+    icon: Workflow
   }
 ] as const;
 

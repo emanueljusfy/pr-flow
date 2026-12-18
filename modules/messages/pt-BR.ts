@@ -957,6 +957,17 @@ export const ptBR = {
       invalidBody: (message: string) => `Requisição inválida: ${message}`
     }
   },
+  processMap: {
+    navTitle: "Processos",
+    pageTitle: "Processos",
+    pageHelp:
+      "Diagrama de sequência simplificado de cada rotina do app: quem dispara, quem fala com quem e em que ordem.",
+    listLabel: "Processos do app",
+    triggersLabel: "Gatilhos",
+    openScreen: "Abrir tela",
+    diagramLabel: (title: string) => `Diagrama de sequência: ${title}`,
+    stepsCount: (count: number) => `${count} passos`
+  },
   kanban: {
     navTitle: "Kanban",
     pageTitle: "Kanban",
