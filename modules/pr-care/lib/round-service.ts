@@ -255,6 +255,11 @@ export async function executeCareRound(
     ? await deps.collect(login)
     : await collectCarePrs(login, defaultRunner, careSlugs ?? []);
   let collection: CareCollection = buildCareCollection(raws, state, login, now, careSlugs);
+  for (const pr of collection.prs) {
+    if (pr.prunedDecisionIds && pr.prunedDecisionIds.length > 0) {
+      log(`${pr.key}: removida(s) decisão(ões) de comentário resolvido ou outdated: ${pr.prunedDecisionIds.join(", ")}`);
+    }
+  }
   log(`${raws.length} PR(s) aberto(s); com pendência: ${collection.attention.join(", ") || "nenhum"}`);
 
   const results = new Map<string, CareResult>();

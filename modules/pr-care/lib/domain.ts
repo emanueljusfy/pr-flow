@@ -128,6 +128,8 @@ export type CareRawPr = {
   requestedReviewers: string[];
   reviews: Record<string, string>;
   threads: CareThread[];
+  /** URLs of review-thread comments that are resolved or outdated (for pruning stale decisions). */
+  staleThreadUrls?: string[];
   conversation: CareComment[];
   /** Oldest first. */
   history: CareHistoryEntry[];
@@ -302,6 +304,8 @@ export type CarePr = CareRawPr & {
   context: CareContext | null;
   decisions: CareDecisionItem[];
   decisionsSince: string | null;
+  /** Decision IDs pruned this round because their review thread is resolved or outdated. */
+  prunedDecisionIds?: string[];
   settled: CareSettledDecision[];
   openComments: CareOpenComment[];
   newConversation: string[];

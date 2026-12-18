@@ -22,10 +22,10 @@ const PR_FIELDS =
 const THREADS_QUERY = `
 query($o:String!,$r:String!,$n:Int!){repository(owner:$o,name:$r){pullRequest(number:$n){
 reviewThreads(first:100){nodes{id isResolved isOutdated path line
-first: comments(first:1){nodes{author{login __typename} body}}
+first: comments(first:1){nodes{author{login __typename} body url}}
 last: comments(last:1){nodes{databaseId author{login __typename} body url}}}}
 comments(last:50){nodes{databaseId updatedAt author{login __typename} body url}}
-reviews(last:30){nodes{state submittedAt author{login __typename} body url}}}}}
+reviews(last:30){nodes{databaseId state submittedAt author{login __typename} body url}}}}}
 `;
 const HISTORY_MAX = 30;
 const HISTORY_TEXT_MAX = 2000;
@@ -75,7 +75,7 @@ const threadsSchema = z.object({
               isOutdated: z.boolean(),
               path: z.string().nullish(),
               line: z.number().nullish(),
-              first: z.object({ nodes: z.array(z.object({ author: authorSchema, body: z.string() })) }),
+              first: z.object({ nodes: z.array(z.object({ author: authorSchema, body: z.string(), url: z.string().optional() })) }),
               last: z.object({
                 nodes: z.array(
                   z.object({ databaseId: z.number(), author: authorSchema, body: z.string(), url: z.string() })
@@ -98,6 +98,7 @@ const threadsSchema = z.object({
         reviews: z.object({
           nodes: z.array(
             z.object({
+              databaseId: z.number().optional(),
               state: z.string(),
               submittedAt: z.string().nullish(),
               author: authorSchema,
@@ -162,9 +163,18 @@ async function collectOne(repo: string, number: number, author: string, run: Com
   const body = pr.body ?? "";
 
   const threads: CareThread[] = [];
+  const staleThreadUrls = new Set<string>();
   for (const thread of pull.reviewThreads.nodes) {
     const first = thread.first.nodes[0];
     const last = thread.last.nodes[0];
+    if (thread.isResolved || thread.isOutdated) {
+      if (first?.url) {
+        staleThreadUrls.add(first.url);
+      }
+      if (last?.url) {
+        staleThreadUrls.add(last.url);
+      }
+    }
     if (thread.isResolved || !first || !last) {
       continue;
     }
@@ -227,6 +237,15 @@ async function collectOne(repo: string, number: number, author: string, run: Com
         at: review.submittedAt,
         url: review.url
       });
+      if (login !== author && (review.state === "COMMENTED" || review.state === "CHANGES_REQUESTED")) {
+        conversation.push({
+          id: `review:${review.databaseId ?? review.url}`,
+          author: login,
+          text: review.body.slice(0, 4000),
+          version: review.submittedAt,
+          url: review.url
+        });
+      }
     }
   }
   history.sort((a, b) => a.at.localeCompare(b.at));
@@ -258,6 +277,7 @@ async function collectOne(repo: string, number: number, author: string, run: Com
     requestedReviewers: (pr.reviewRequests ?? []).map((request) => request.login || request.slug || ""),
     reviews,
     threads,
+    staleThreadUrls: [...staleThreadUrls],
     conversation,
     history: history.slice(-HISTORY_MAX)
   };

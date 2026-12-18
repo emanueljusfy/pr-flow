@@ -7,7 +7,11 @@ import type {
   CareResult,
   CareState
 } from "@/modules/pr-care/lib/domain";
-import type { CareCollection } from "@/modules/pr-care/lib/pending";
+import {
+  collectStaleThreadTokens,
+  isDecisionThreadStale,
+  type CareCollection
+} from "@/modules/pr-care/lib/pending";
 
 function idNumber(id: string | undefined): number {
   return id && /^D\d+$/i.test(id) ? Number(id.slice(1)) : 0;
@@ -102,6 +106,18 @@ export function applyCareRound(input: {
     const seen = prState(state, pr.key);
     seen.url = pr.url;
     seen.ft = pr.ft;
+    if (pr.prunedDecisionIds && pr.prunedDecisionIds.length > 0) {
+      if (seen.decisions) {
+        const pruned = new Set(pr.prunedDecisionIds);
+        const remaining = seen.decisions.items.filter((item) => !pruned.has(item.id));
+        if (remaining.length > 0) {
+          seen.decisions = { ...seen.decisions, items: remaining };
+        } else {
+          delete seen.decisions;
+        }
+      }
+      clearCareApplyingIds(seen, pr.prunedDecisionIds);
+    }
     const result = results.get(pr.key);
     if (!result) {
       continue;
@@ -140,9 +156,11 @@ export function applyCareRound(input: {
       seen.noFtSha = pr.sha;
     }
     if (result.needsYou) {
+      const staleTokens = collectStaleThreadTokens(pr);
+      const activeNeedsYou = result.needsYou.filter((item) => !isDecisionThreadStale(item, staleTokens));
       const previous = seen.decisions;
       const lastId = Math.max(previous?.lastId ?? 0, seen.lastDecisionId ?? 0);
-      const items = assignDecisionIds(result.needsYou, previous?.items ?? [], lastId);
+      const items = assignDecisionIds(activeNeedsYou, previous?.items ?? [], lastId);
       const usedId = Math.max(lastId, ...items.map((item) => idNumber(item.id)));
       if (usedId > 0) {
         seen.lastDecisionId = usedId;

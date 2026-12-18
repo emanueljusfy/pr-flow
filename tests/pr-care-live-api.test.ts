@@ -89,4 +89,27 @@ describe("PR care live API SSE", () => {
       await reader.cancel().catch(() => undefined);
     });
   });
+
+  it("shares the snapshot and subscribers across separate module instances (cron vs route bundle)", async () => {
+    await withAiReviewTestDb(async () => {
+      const roundId = await insertCareRound("cron", new Date());
+      vi.resetModules();
+      const cronHub = await import("@/modules/pr-care/lib/live-hub");
+      vi.resetModules();
+      const routeHub = await import("@/modules/pr-care/lib/live-hub");
+      expect(cronHub).not.toBe(routeHub);
+
+      const received: string[] = [];
+      const unsubscribe = routeHub.subscribeCareLive((snapshot) => received.push(snapshot.graph?.orchestrator.phase ?? ""));
+      await cronHub.publishCareLiveGraph({
+        roundId,
+        status: "running",
+        graph: setCareLivePhase(emptyCareLiveGraph("agents"), "agents")
+      });
+      unsubscribe();
+
+      expect(received).toEqual(["agents"]);
+      expect(routeHub.getCareLiveMemory()).toMatchObject({ roundId, status: "running" });
+    });
+  });
 });

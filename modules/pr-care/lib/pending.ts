@@ -112,6 +112,43 @@ function shouldRecheckWait(
   );
 }
 
+const DISCUSSION_ANCHOR_RE = /#(discussion_r\d+)\b/i;
+
+function staleThreadToken(url: string): string {
+  const trimmed = url.trim();
+  const match = trimmed.match(DISCUSSION_ANCHOR_RE);
+  return match ? match[1].toLowerCase() : trimmed;
+}
+
+/** Normalized tokens for review threads that are resolved or outdated on this PR. */
+export function collectStaleThreadTokens(
+  raw: Pick<CareRawPr, "threads" | "staleThreadUrls">
+): Set<string> {
+  const tokens = new Set<string>();
+  for (const url of raw.staleThreadUrls ?? []) {
+    if (url.trim()) {
+      tokens.add(staleThreadToken(url));
+    }
+  }
+  for (const thread of raw.threads) {
+    if (thread.outdated && thread.url.trim()) {
+      tokens.add(staleThreadToken(thread.url));
+    }
+  }
+  return tokens;
+}
+
+/** True when a decision item points to a review thread that is now resolved or outdated. */
+export function isDecisionThreadStale(
+  item: Pick<CareDecisionItem, "link">,
+  staleTokens: ReadonlySet<string>
+): boolean {
+  if (!item.link || staleTokens.size === 0) {
+    return false;
+  }
+  return staleTokens.has(staleThreadToken(item.link));
+}
+
 /** Applies the routine state to one PR: what is new, what waits and what the round still owes. */
 export function computeCarePr(
   raw: CareRawPr,
@@ -122,7 +159,17 @@ export function computeCarePr(
 ): CarePr {
   const seen: CarePrState = state.prs[raw.key] ?? { threads: {}, conversation: {} };
   const context = careContext(raw, state.global);
-  const decisions: CareDecisionItem[] = withDecisionIds(seen.decisions?.items ?? []);
+  const allDecisions: CareDecisionItem[] = withDecisionIds(seen.decisions?.items ?? []);
+  const staleTokens = collectStaleThreadTokens(raw);
+  const decisions: CareDecisionItem[] = [];
+  const prunedDecisionIds: string[] = [];
+  for (const item of allDecisions) {
+    if (isDecisionThreadStale(item, staleTokens)) {
+      prunedDecisionIds.push(item.id);
+    } else {
+      decisions.push(item);
+    }
+  }
   const decisionsSince = seen.decisions?.since ?? null;
   const conversation = raw.conversation.filter(
     (comment) => comment.author !== author || (decisions.length > 0 && comment.version > (decisionsSince ?? ""))
@@ -134,6 +181,7 @@ export function computeCarePr(
     context,
     decisions,
     decisionsSince,
+    ...(prunedDecisionIds.length > 0 ? { prunedDecisionIds } : {}),
     settled: seen.settled ?? [],
     openComments: raw.threads.map((thread) => ({
       url: thread.url,

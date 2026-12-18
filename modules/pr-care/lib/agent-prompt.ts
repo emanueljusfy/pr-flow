@@ -68,7 +68,7 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
    Resolver a thread (\`gh api graphql -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' -F id=<id da thread>\`), só depois do push conferido no passo 6:
    - Thread cuja correção você aplicou e empurrou nesta rodada: resolver, com a resposta apontando o commit.
    - Thread de bot que não procede: resolver com a resposta da evidência.
-   - Thread desatualizada (\`desatualizada: true\`) cujo pedido o código atual já atende, conferido no diff: responder com o \`arquivo:linha\` que atende e resolver.
+   - Thread desatualizada (\`desatualizada: true\`): **nunca** colocar em \`precisa_de_voce\`. Se o código atual já atende ao pedido (conferido no diff), responder com o \`arquivo:linha\` que atende e resolver; se ficou obsoleta por mudança no código, apenas resolver ou ignorar sem abrir decisão.
    - Pergunta factual de pessoa respondida: não resolver.
    - Item que virou "precisa de você": não resolver.
 5b. **Decidir pelo PR**, se \`pendencias\` tem \`decisao\`. \`comandos\` traz \`{id, acao, texto?, comentario, conhecido}\`. Para cada um, com o item de mesmo \`id\` em \`decisoes\`:
@@ -90,7 +90,7 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
 \`\`\`json
 {"repo":"${pr.repo}","numero":${pr.number},
  "conflito":"nao_havia|resolvido|abortado","ci":"ok|corrigido|rerun|base|precisa_de_voce",
- "threads":{"<id da thread ou conversa:<id>>":"resolvida|respondida|precisa_de_voce"},
+ "threads":{"<id da thread, conversa:<id> ou review:<id>>":"resolvida|respondida|precisa_de_voce"},
  "commits":[{"url":"","descricao":""}],"empurrou":false,
  "precisa_de_voce":[{"id":"D1","titulo":"","o_que":"","link":"","proposta":"","fazer":"","tipo":"decisao|manual|espera",
    "bloqueante":true,"pedido_por":"<login>","historico":[{"rotulo":"","url":"","tom":"neutro|problema|ok"}],
@@ -116,7 +116,7 @@ Os campos abaixo aparecem na tela de decisões do Emanuel; escreva sempre que so
 - \`espera\`: depende de outro PR, de deploy, ou de outra pessoa (review, SRE, etc.) e o Emanuel **não tem o que fazer agora**. Cite o PR como \`repo#n\` em \`fazer\`/\`o_que\` quando for o caso. Não peça aceite nem "Já fiz".
 Nunca classifique ação manual ou espera como \`decisao\`.
 
-Toda thread lida entra em \`threads\`, inclusive as \`precisa_de_voce\`; o mesmo vale para os comentários da conversa, pela chave \`conversa:<id>\`: é isso que impede a rodada seguinte de tratá-los de novo. Sem o arquivo gravado, a rodada conta como não feita e o PR volta na próxima.`;
+Toda thread lida entra em \`threads\`, inclusive as \`precisa_de_voce\`; o mesmo vale para os comentários da conversa e reviews listados em \`conversa_nova\`, pela chave exata (\`conversa:<id>\` ou \`review:<id>\`): é isso que impede a rodada seguinte de tratá-los de novo. Sem o arquivo gravado, a rodada conta como não feita e o PR volta na próxima.`;
 }
 
 const PENDING_LABEL: Record<string, string> = {

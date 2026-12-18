@@ -4,16 +4,28 @@ import type { CareRoundStatus } from "@/modules/pr-care/lib/domain";
 import { getLatestCareRoundSnapshot, updateCareRoundGraph } from "@/modules/pr-care/lib/repository";
 
 type Subscriber = (snapshot: CareLiveSnapshot) => void;
+type CareLiveHub = { current: CareLiveSnapshot; subscribers: Set<Subscriber> };
 
-let current: CareLiveSnapshot = emptyCareLiveSnapshot();
-const subscribers = new Set<Subscriber>();
+/**
+ * Cron rounds run from the instrumentation bundle and the SSE/snapshot routes from the app bundle:
+ * each gets its own copy of this module, so the hub must live on globalThis to be shared.
+ */
+const globalKey = "__prFlowCareLiveHub" as const;
+type GlobalWithCareLive = typeof globalThis & { [globalKey]?: CareLiveHub };
+
+function hub(): CareLiveHub {
+  const scope = globalThis as GlobalWithCareLive;
+  scope[globalKey] ??= { current: emptyCareLiveSnapshot(), subscribers: new Set() };
+  return scope[globalKey];
+}
 
 /** In-process snapshot used by SSE; falls back to DB when memory is empty. */
 export function getCareLiveMemory(): CareLiveSnapshot {
-  return current;
+  return hub().current;
 }
 
 export async function getCareLiveSnapshot(): Promise<CareLiveSnapshot> {
+  const { current } = hub();
   if (current.graph || current.roundId) {
     return current;
   }
@@ -21,6 +33,7 @@ export async function getCareLiveSnapshot(): Promise<CareLiveSnapshot> {
 }
 
 export function subscribeCareLive(listener: Subscriber): () => void {
+  const { subscribers } = hub();
   subscribers.add(listener);
   return () => {
     subscribers.delete(listener);
@@ -28,7 +41,7 @@ export function subscribeCareLive(listener: Subscriber): () => void {
 }
 
 function notify(snapshot: CareLiveSnapshot): void {
-  for (const listener of subscribers) {
+  for (const listener of hub().subscribers) {
     try {
       listener(snapshot);
     } catch {
@@ -50,7 +63,7 @@ export async function publishCareLiveGraph(input: PublishCareLiveInput): Promise
     status: input.status,
     graph: structuredClone(input.graph)
   };
-  current = snapshot;
+  hub().current = snapshot;
   try {
     await updateCareRoundGraph(input.roundId, input.graph);
   } catch {
@@ -62,6 +75,7 @@ export async function publishCareLiveGraph(input: PublishCareLiveInput): Promise
 
 /** Clears memory after tests so suites do not leak snapshots. */
 export function resetCareLiveHubForTests(): void {
-  current = emptyCareLiveSnapshot();
-  subscribers.clear();
+  const state = hub();
+  state.current = emptyCareLiveSnapshot();
+  state.subscribers.clear();
 }

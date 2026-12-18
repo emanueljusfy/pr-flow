@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { careAgentArgs, careAgentResultSchema } from "@/modules/pr-care/lib/agent";
 import { buildCareAgentPrompt } from "@/modules/pr-care/lib/agent-prompt";
 import { careChannelPrRefs, careMergeMessage, isCareChannelDue, runCareChannel } from "@/modules/pr-care/lib/channel";
+import { collectCarePr } from "@/modules/pr-care/lib/collect";
 import { buildCareDm } from "@/modules/pr-care/lib/dm";
 import {
   CARE_AGENT_PENDING,
@@ -981,5 +982,258 @@ describe("convertLegacyCareState", () => {
     expect(Object.keys(state.prs)).toEqual(["r#1", "r#3"]);
     expect(state.prs["r#3"].decisions).toBeUndefined();
     expect(convertLegacyCareState(null, null).prs).toEqual({});
+  });
+});
+
+describe("stale review thread decision pruning", () => {
+  it("prunes decisions linked to outdated or externally resolved threads even without an agent result", () => {
+    const outdatedUrl = "https://github.com/jusfy/jusfy-lawsuit/pull/677#discussion_r4963357840";
+    const resolvedUrl = "https://github.com/jusfy/jusfy-lawsuit/pull/677#discussion_r4963626846";
+    const activeThreadUrl = "https://github.com/jusfy/jusfy-lawsuit/pull/677#discussion_r4966832275";
+    const conversationUrl = "https://github.com/jusfy/jusfy-lawsuit/pull/677#issuecomment-7810836323";
+
+    const raw = rawPr({
+      repo: "jusfy-lawsuit",
+      number: 677,
+      threads: [
+        {
+          id: "T_OUTDATED",
+          path: ".context/docs/prazos/FT-6431.md",
+          line: 13,
+          outdated: true,
+          author: "coderabbitai",
+          bot: true,
+          text: "outdated comment",
+          lastAuthor: "coderabbitai",
+          lastId: 4963357840,
+          lastText: "outdated comment",
+          url: outdatedUrl,
+          awaitsReply: true
+        },
+        {
+          id: "T_ACTIVE",
+          path: "src/apps/prazos/resumo.py",
+          line: 345,
+          outdated: false,
+          author: "coderabbitai",
+          bot: true,
+          text: "active comment",
+          lastAuthor: "coderabbitai",
+          lastId: 4966832275,
+          lastText: "active comment",
+          url: activeThreadUrl,
+          awaitsReply: true
+        }
+      ],
+      staleThreadUrls: [resolvedUrl]
+    });
+
+    const state = careState({
+      "jusfy-lawsuit#677": {
+        threads: { T_OUTDATED: 4963357840, T_ACTIVE: 4966832275 },
+        conversation: {},
+        applying: { ids: ["D5", "D6"], startedAt: NOW.toISOString(), source: "decision" },
+        decisions: {
+          items: [
+            { id: "D4", what: "Checklist em prd", link: conversationUrl, manual: true },
+            { id: "D5", what: "CodeRabbit outdated", link: outdatedUrl },
+            { id: "D6", what: "Thread resolvida fora do fluxo", link: resolvedUrl },
+            { id: "D9", what: "Thread ainda ativa", link: activeThreadUrl }
+          ],
+          since: "2026-12-17T13:00:00Z",
+          remindedOn: "2026-12-17",
+          lastId: 9
+        }
+      }
+    });
+
+    const collection = buildCareCollection([raw], state, AUTHOR, NOW);
+    const pr = collection.prs[0];
+    expect(pr.decisions.map((item) => item.id)).toEqual(["D4", "D9"]);
+    expect(pr.prunedDecisionIds).toEqual(["D5", "D6"]);
+
+    const next = applyCareRound({
+      state,
+      collection,
+      results: new Map(),
+      lanesChecked: false,
+      now: NOW
+    });
+    expect(next.prs["jusfy-lawsuit#677"].decisions?.items.map((item) => item.id)).toEqual(["D4", "D9"]);
+    expect(next.prs["jusfy-lawsuit#677"].applying).toBeUndefined();
+  });
+
+  it("removes decisions block when all items are pruned and filters stale threads from agent needsYou", () => {
+    const outdatedUrl = "https://github.com/jusfy/jusfy-lawsuit/pull/677#discussion_r4963357840";
+    const raw = rawPr({
+      repo: "jusfy-lawsuit",
+      number: 677,
+      staleThreadUrls: [outdatedUrl]
+    });
+    const state = careState({
+      "jusfy-lawsuit#677": {
+        threads: {},
+        conversation: {},
+        decisions: {
+          items: [{ id: "D5", what: "CodeRabbit outdated", link: outdatedUrl }],
+          since: "2026-12-17T13:00:00Z",
+          remindedOn: "2026-12-17",
+          lastId: 5
+        }
+      }
+    });
+
+    const collection = buildCareCollection([raw], state, AUTHOR, NOW);
+    expect(collection.prs[0].decisions).toEqual([]);
+    expect(collection.prs[0].prunedDecisionIds).toEqual(["D5"]);
+
+    const withoutAgent = applyCareRound({
+      state,
+      collection,
+      results: new Map(),
+      lanesChecked: false,
+      now: NOW
+    });
+    expect(withoutAgent.prs["jusfy-lawsuit#677"].decisions).toBeUndefined();
+
+    const withAgent = applyCareRound({
+      state,
+      collection,
+      results: new Map([
+        [
+          "jusfy-lawsuit#677",
+          {
+            key: "jusfy-lawsuit#677",
+            threads: {},
+            commits: [],
+            pushed: false,
+            needsYou: [{ what: "Re-emitted outdated item", link: outdatedUrl }],
+            waiting: "",
+            summary: "ok"
+          }
+        ]
+      ]),
+      lanesChecked: false,
+      now: NOW
+    });
+    expect(withAgent.prs["jusfy-lawsuit#677"].decisions).toBeUndefined();
+  });
+});
+
+describe("collectCarePr review body comments", () => {
+  it("treats non-empty reviewer COMMENTED reviews as new conversation items and ignores dismissed/bot/author reviews", async () => {
+    const viewPayload = {
+      number: 117,
+      title: "FT-6201 ingest",
+      url: "https://github.com/jusfy/customer-management-service/pull/117",
+      isDraft: false,
+      headRefName: "feat/FT-6201",
+      headRefOid: "06de7053fee97665c525ae4f0a5a8a9b9511bc81",
+      baseRefName: "main",
+      body: "https://jusfy.atlassian.net/browse/FT-6201",
+      mergeable: "MERGEABLE",
+      reviewDecision: "REVIEW_REQUIRED",
+      statusCheckRollup: [],
+      assignees: [{ login: AUTHOR }],
+      reviewRequests: [{ login: "leocaldeirajusfy" }],
+      latestReviews: []
+    };
+    const graphPayload = {
+      data: {
+        repository: {
+          pullRequest: {
+            reviewThreads: { nodes: [] },
+            comments: { nodes: [] },
+            reviews: {
+              nodes: [
+                {
+                  databaseId: 6410336840,
+                  state: "COMMENTED",
+                  submittedAt: "2026-12-18T12:21:29Z",
+                  author: { login: "leocaldeirajusfy", __typename: "User" },
+                  body: "Ainda não aprovo. Pedidos antes do approve: 1. Validação em stg.",
+                  url: "https://github.com/jusfy/customer-management-service/pull/117#pullrequestreview-6410336840"
+                },
+                {
+                  databaseId: 6410336841,
+                  state: "DISMISSED",
+                  submittedAt: "2026-12-17T12:00:00Z",
+                  author: { login: "leocaldeirajusfy", __typename: "User" },
+                  body: "Review antigo dispensado",
+                  url: "https://github.com/jusfy/customer-management-service/pull/117#pullrequestreview-6410336841"
+                },
+                {
+                  databaseId: 6410336842,
+                  state: "COMMENTED",
+                  submittedAt: "2026-12-18T12:25:00Z",
+                  author: { login: AUTHOR, __typename: "User" },
+                  body: "Comentário do próprio autor",
+                  url: "https://github.com/jusfy/customer-management-service/pull/117#pullrequestreview-6410336842"
+                },
+                {
+                  databaseId: 6410336843,
+                  state: "COMMENTED",
+                  submittedAt: "2026-12-18T12:26:00Z",
+                  author: { login: "coderabbitai", __typename: "Bot" },
+                  body: "Bot summary",
+                  url: "https://github.com/jusfy/customer-management-service/pull/117#pullrequestreview-6410336843"
+                }
+              ]
+            }
+          }
+        }
+      }
+    };
+
+    const raw = await collectCarePr("customer-management-service", 117, AUTHOR, async (args) => ({
+      exitCode: 0,
+      stdout: JSON.stringify(args[0] === "pr" ? viewPayload : graphPayload),
+      stderr: ""
+    }));
+
+    expect(raw.conversation).toEqual([
+      {
+        id: "review:6410336840",
+        author: "leocaldeirajusfy",
+        text: "Ainda não aprovo. Pedidos antes do approve: 1. Validação em stg.",
+        version: "2026-12-18T12:21:29Z",
+        url: "https://github.com/jusfy/customer-management-service/pull/117#pullrequestreview-6410336840"
+      }
+    ]);
+
+    const state = careState({
+      "customer-management-service#117": {
+        threads: {},
+        conversation: {},
+        laneSeen: "FT-6201|false",
+        hygieneSha: viewPayload.headRefOid
+      }
+    });
+    state.global.epicFts = ["FT-6201"];
+    const collection = buildCareCollection([raw], state, AUTHOR, NOW);
+    const pr = collection.prs[0];
+    expect(pr.newConversation).toEqual(["review:6410336840"]);
+    expect(pr.pending).toContain("comments");
+
+    const next = applyCareRound({
+      state,
+      collection,
+      results: new Map([
+        [
+          pr.key,
+          {
+            key: pr.key,
+            threads: { "review:6410336840": "precisa_de_voce" },
+            commits: [],
+            pushed: false,
+            waiting: "",
+            summary: "review lido"
+          }
+        ]
+      ]),
+      lanesChecked: false,
+      now: NOW
+    });
+    expect(next.prs["customer-management-service#117"].conversation["review:6410336840"]).toBe("2026-12-18T12:21:29Z");
   });
 });
