@@ -1250,6 +1250,7 @@ function gdcReview(
     reviews?: Record<string, string>;
     reviewSubmittedAt?: Record<string, string>;
     headCommits?: Array<{ oid: string; committedAt: string; authorLogin: string; parentCount: number }>;
+    decisions?: Array<{ id: string; what: string; manual?: boolean; wait?: boolean; blocking?: boolean }>;
   } = {}
 ) {
   return {
@@ -1260,7 +1261,8 @@ function gdcReview(
     ...("reviewSubmittedAt" in overrides
       ? { reviewSubmittedAt: overrides.reviewSubmittedAt }
       : { reviewSubmittedAt: { [LEO]: LEO_AT } }),
-    ...("headCommits" in overrides ? { headCommits: overrides.headCommits } : { headCommits: [] })
+    ...("headCommits" in overrides ? { headCommits: overrides.headCommits } : { headCommits: [] }),
+    ...("decisions" in overrides ? { decisions: overrides.decisions } : {})
   };
 }
 
@@ -1383,6 +1385,57 @@ describe("needsReviewer gdc re-request", () => {
         AUTHOR
       )
     ).toBe(false);
+  });
+
+  it("does not request reviewer when a blocking decision is open", () => {
+    expect(
+      needsReviewer(
+        gdcReview({
+          reviews: { [LEO]: "CHANGES_REQUESTED" },
+          headCommits: [authorCommit(AUTHOR_COMMIT_AT)],
+          decisions: [{ id: "D1", what: "Ajustar contrato", blocking: true }]
+        }),
+        AUTHOR
+      )
+    ).toBe(false);
+  });
+
+  it("does not request reviewer when a blocking manual item is open", () => {
+    expect(
+      needsReviewer(
+        gdcReview({
+          reviews: {},
+          reviewSubmittedAt: {},
+          headCommits: [],
+          decisions: [{ id: "D2", what: "Rodar migration em stg", manual: true, blocking: true }]
+        }),
+        AUTHOR
+      )
+    ).toBe(false);
+  });
+
+  it("still requests reviewer when open items are non-blocking or have undefined blocking", () => {
+    const commit = [authorCommit(AUTHOR_COMMIT_AT)];
+    expect(
+      needsReviewer(
+        gdcReview({
+          reviews: { [LEO]: "COMMENTED" },
+          headCommits: commit,
+          decisions: [{ id: "D1", what: "Sugestão de nome", blocking: false }]
+        }),
+        AUTHOR
+      )
+    ).toBe(true);
+    expect(
+      needsReviewer(
+        gdcReview({
+          reviews: { [LEO]: "COMMENTED" },
+          headCommits: commit,
+          decisions: [{ id: "D2", what: "Item antigo sem flag" }]
+        }),
+        AUTHOR
+      )
+    ).toBe(true);
   });
 });
 

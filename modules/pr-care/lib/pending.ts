@@ -97,9 +97,13 @@ function qualifiesForRerequest(
 }
 
 export function needsReviewer(
-  pr: Pick<CarePr, "review" | "context" | "requestedReviewers" | "reviews" | "reviewSubmittedAt" | "headCommits">,
+  pr: Pick<CarePr, "review" | "context" | "requestedReviewers" | "reviews" | "reviewSubmittedAt" | "headCommits"> &
+    Partial<Pick<CarePr, "decisions">>,
   author: string
 ): boolean {
+  if (pr.decisions?.some((item) => item.blocking === true)) {
+    return false;
+  }
   if (pr.context === "gdc") {
     const state = pr.reviews[CARE_GDC_REVIEWER];
     const reviewedAt = reviewInstant(pr.reviewSubmittedAt?.[CARE_GDC_REVIEWER]);
