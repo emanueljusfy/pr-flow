@@ -126,15 +126,29 @@ export async function loadCarePrState(key: string): Promise<CarePrState | null> 
   return rows[0] ? normalizePrState(parseJson<Partial<CarePrState>>(rows[0].state, {})) : null;
 }
 
-export async function saveCareState(state: CareState): Promise<void> {
+export type CareStateSaveScope = {
+  /** PR keys to upsert. Omit to write every key in `state.prs`. */
+  keys?: readonly string[];
+  /** When false, leave `pr_care_config.global_state` untouched. Defaults to true. */
+  global?: boolean;
+};
+
+export async function saveCareState(state: CareState, scope?: CareStateSaveScope): Promise<void> {
   await configRow();
   const db = getDb();
   const now = new Date();
-  await db
-    .update(prCareConfig)
-    .set({ globalState: JSON.stringify(state.global), updatedAt: now })
-    .where(eq(prCareConfig.id, CARE_CONFIG_ID));
-  for (const [key, value] of Object.entries(state.prs)) {
+  if (scope?.global !== false) {
+    await db
+      .update(prCareConfig)
+      .set({ globalState: JSON.stringify(state.global), updatedAt: now })
+      .where(eq(prCareConfig.id, CARE_CONFIG_ID));
+  }
+  const keys = scope?.keys ?? Object.keys(state.prs);
+  for (const key of keys) {
+    const value = state.prs[key];
+    if (!value) {
+      continue;
+    }
     const json = JSON.stringify(value);
     await db
       .insert(prCarePrs)
