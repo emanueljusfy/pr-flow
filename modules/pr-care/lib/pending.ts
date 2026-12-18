@@ -1,8 +1,10 @@
+import { careApplyingIdSet } from "@/modules/pr-care/lib/applying";
 import { careLocalDay, careLocalHour } from "@/modules/pr-care/lib/care-time";
 import {
   CARE_GDC_REVIEWER,
   CARE_REMINDER_HOUR,
   careCitedPrKeys,
+  careFeedbackPending,
   careItemKind,
   isJustrackerRepo,
   type CareChecks,
@@ -265,6 +267,10 @@ export function computeCarePr(
   }
   if (pr.commands.length > 0) {
     pending.push("decision");
+  }
+  const applyingIds = careApplyingIdSet(seen, now);
+  if (decisions.some((item) => careFeedbackPending(item) && !applyingIds.has(item.id))) {
+    pending.push("manual_feedback");
   }
   if (pr.ft && seen.laneSeen !== `${pr.ft}|${pr.draft}`) {
     pending.push("lane");

@@ -8,6 +8,11 @@ import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { ptBR } from "@/modules/messages/pt-BR";
+import type { CareDraft, CareFeedback, CareRunbook } from "@/modules/pr-care/lib/domain";
+import {
+  PrDecisionsManual,
+  type PrDecisionsManualHandlers
+} from "@/modules/pr-decisions/components/pr-decisions-manual";
 import type { PrDecisionStatus } from "@/modules/pr-decisions/lib/pr-decisions-status";
 import {
   PR_DECISION_TEXT_MAX,
@@ -38,6 +43,12 @@ export type PrDecisionsFormItem = {
   history?: PrDecisionsHistoryEntry[] | null;
   steps?: string[] | null;
   reply?: string | null;
+  /** Step-by-step of a manual item (absent on decisions and on old state). */
+  runbook?: CareRunbook | null;
+  feedback?: CareFeedback | null;
+  draft?: CareDraft | null;
+  /** Prompt to hand the manual item to another agent; only for open manual items. */
+  handoffPrompt?: string | null;
 };
 
 const CHOICES: Array<{ value: PrDecisionsChoice; label: string }> = [
@@ -103,7 +114,9 @@ export function PrDecisionsItemCard({
   chatOpen,
   onChoose,
   onText,
-  onOpenChat
+  onOpenChat,
+  manualHandlers,
+  replyUrl
 }: {
   item: PrDecisionsFormItem;
   choice: PrDecisionsChoice | undefined;
@@ -114,6 +127,9 @@ export function PrDecisionsItemCard({
   onChoose: (choice: PrDecisionsChoice) => void;
   onText: (text: string) => void;
   onOpenChat: () => void;
+  manualHandlers?: PrDecisionsManualHandlers;
+  /** Link of the reply posted from PR Flow for this item, once it went out. */
+  replyUrl?: string | null;
 }) {
   const [copied, setCopied] = useState(false);
   const headline = prDecisionHeadline(item);
@@ -121,7 +137,8 @@ export function PrDecisionsItemCard({
   const open = item.status.state === "open";
   const actionable = open && !item.wait;
   const kind = item.wait ? "wait" : item.manual ? "manual" : "decision";
-  const steps = item.steps?.filter((step) => step.trim()) ?? [];
+  // A runbook already lists the steps; the proposal keeps the text and the suggested reply.
+  const steps = item.runbook ? [] : (item.steps?.filter((step) => step.trim()) ?? []);
   const hasProposal = steps.length > 0 || Boolean(item.proposal) || Boolean(item.reply);
 
   async function copyReply() {
@@ -215,6 +232,16 @@ export function PrDecisionsItemCard({
               </a>
             ))}
           </div>
+        ) : null}
+
+        {item.manual && open && !item.wait && manualHandlers ? (
+          <PrDecisionsManual
+            key={`${item.draft?.at ?? ""}|${item.draft?.text ?? ""}`}
+            item={item}
+            locked={locked}
+            replyUrl={replyUrl ?? null}
+            handlers={manualHandlers}
+          />
         ) : null}
 
         {hasProposal ? (

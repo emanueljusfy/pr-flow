@@ -140,6 +140,7 @@ const PENDING_META: Record<CarePending, { Icon: LucideIcon; pill: string }> = {
   no_ft: { Icon: Hash, pill: "status-none" },
   lane: { Icon: Columns3, pill: "status-none" },
   hygiene: { Icon: UserRound, pill: "status-none" },
+  manual_feedback: { Icon: MessageSquare, pill: "status-pending" },
   notify_ready: { Icon: Megaphone, pill: "status-approved" }
 };
 

@@ -11,6 +11,8 @@ import {
   CARE_DECISION_STEPS_MAX,
   careBaseUrl,
   type CareDecisionHistoryEntry,
+  type CareRunbook,
+  type CareRunbookEnv,
   type CarePr,
   type CareRelatedWork,
   type CareResult
@@ -86,6 +88,40 @@ const stepsSchema = z
     return list.length > 0 ? list : undefined;
   });
 
+const RUNBOOK_ENV: Record<string, CareRunbookEnv> = {
+  local: "local",
+  dev: "dev",
+  stg: "stg",
+  prd: "prd",
+  github: "github",
+  jira: "jira",
+  outro: "other"
+};
+
+/** Runbook of a manual item: a bad or empty field is dropped; no goal means no runbook. */
+const runbookSchema = z
+  .object({
+    objetivo: optionalText,
+    ambiente: z.string().nullish().catch(undefined),
+    passos: stepsSchema,
+    saida_esperada: optionalText,
+    retorno: optionalText
+  })
+  .nullish()
+  .catch(undefined)
+  .transform((raw): CareRunbook | undefined => {
+    if (!raw?.objetivo) {
+      return undefined;
+    }
+    return {
+      goal: raw.objetivo,
+      env: RUNBOOK_ENV[(raw.ambiente ?? "").trim().toLowerCase()] ?? "other",
+      steps: raw.passos ?? [],
+      expected: raw.saida_esperada ?? "",
+      feedbackAsk: raw.retorno ?? ""
+    };
+  });
+
 /** The result file the agent writes, in the field names the prompt asks for. */
 export const careAgentResultSchema = z
   .object({
@@ -117,7 +153,15 @@ export const careAgentResultSchema = z
           pedido_por: optionalText.catch(undefined),
           historico: historySchema,
           passos: stepsSchema,
-          resposta: optionalText.catch(undefined)
+          resposta: optionalText.catch(undefined),
+          roteiro: runbookSchema,
+          rascunho: z
+            .object({
+              texto: z.string().trim().min(1),
+              situacao: z.enum(["pronto", "falta"]).catch("falta")
+            })
+            .nullish()
+            .catch(undefined)
         })
       )
       .optional(),
@@ -143,7 +187,14 @@ export const careAgentResultSchema = z
       requestedBy: item.pedido_por,
       history: item.historico,
       steps: item.passos,
-      reply: item.resposta
+      reply: item.resposta,
+      runbook: item.tipo === "manual" ? item.roteiro : undefined,
+      draft: item.rascunho
+        ? {
+            text: item.rascunho.texto,
+            status: (item.rascunho.situacao === "pronto" ? "ready" : "missing") as "ready" | "missing"
+          }
+        : undefined
     })),
     waiting: raw.esperando?.trim() ?? "",
     summary: raw.resumo?.trim() ?? ""
