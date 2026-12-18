@@ -18,6 +18,7 @@ describe("isBlockingCommentedReview", () => {
     );
     expect(isBlockingCommentedReview("\t🔴 Bloqueante")).toBe(true);
     expect(isBlockingCommentedReview("🔴 Bloqueante\ngate: 0 🔴, 0 🟡 confirmados")).toBe(true);
+    expect(isBlockingCommentedReview("**Re-review**\n\n✅ Resolvido: x\n\n🔴 Bloqueante")).toBe(true);
   });
 
   it("COM-BLOQUEIO counts as blocking even with a gate trailer", () => {

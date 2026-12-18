@@ -372,6 +372,15 @@ describe("blocking commented reviews", () => {
     expect(approvedThenEmpty.solicitouAlteracoes).toEqual([]);
     expect(approvedThenWhitespace.aprovou).toEqual(["leocaldeirajusfy"]);
     expect(approvedThenWhitespace.solicitouAlteracoes).toEqual([]);
+
+    const soleEmpty = aggregateReviewerStatus(
+      blockingMonitorPr({
+        requestedReviewers: ["ana"],
+        reviews: [{ login: "ana", state: "COMMENTED", body: "", submittedAt: "2026-12-18T13:00:00Z" }]
+      })
+    );
+    expect(soleEmpty.avaliou).toEqual(["ana"]);
+    expect(soleEmpty.pendente).toEqual([]);
   });
 
   it("missing body is not blocking", () => {
@@ -471,6 +480,23 @@ describe("blocking commented reviews", () => {
     expect(result.solicitouAlteracoes).toEqual(["felipe"]);
     expect(result.dismissed).toEqual([]);
     expect(result.pendente).toEqual([]);
+    expect(result.readyToMerge).toBe(false);
+  });
+
+  it("cleared block restores dismissal", () => {
+    const result = aggregateReviewerStatus(
+      blockingMonitorPr({
+        requestedReviewers: ["felipe"],
+        reviews: [
+          { login: "felipe", state: "DISMISSED", submittedAt: "2026-12-18T13:00:00Z" },
+          { login: "felipe", state: "COMMENTED", submittedAt: "2026-12-18T14:00:00Z", body: "🔴 Bloqueante" },
+          { login: "felipe", state: "COMMENTED", submittedAt: "2026-12-18T15:00:00Z", body: "✅ Resolvido" }
+        ]
+      })
+    );
+
+    expect(result.dismissed).toEqual(["felipe"]);
+    expect(result.pendente).toEqual(["felipe"]);
     expect(result.readyToMerge).toBe(false);
   });
 });

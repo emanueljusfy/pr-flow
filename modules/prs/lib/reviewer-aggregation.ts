@@ -40,27 +40,21 @@ function getLatestReviewPerLogin(reviews: PrReview[]): Map<string, PrReview> {
 const DECISION_REVIEW_STATES = new Set(["APPROVED", "CHANGES_REQUESTED", "DISMISSED"]);
 
 /**
- * Logins whose latest decision (approve / request changes) was dismissed, e.g. by a new push
- * with "dismiss stale approvals". COMMENTED reviews (thread replies) do not restore a decision,
- * so they are ignored here. GitHub does not put these people back in reviewRequests.
+ * Logins whose latest decision was dismissed. A blocking COMMENTED replaces that only
+ * while it is the standing review. A later non-blocking comment puts the dismissal back.
  */
-function getDismissedReviewers(reviews: PrReview[]): Set<string> {
+function getDismissedReviewers(reviews: PrReview[], latestByLogin: Map<string, PrReview>): Set<string> {
   const latestDecision = getLatestReviewPerLogin(reviews.filter((review) => DECISION_REVIEW_STATES.has(review.state)));
   const dismissed = new Set<string>();
   for (const [login, review] of latestDecision) {
     if (review.state !== "DISMISSED") {
       continue;
     }
-    const dismissedAt = Date.parse(review.submittedAt);
-    const blockedLater = reviews.some(
-      (candidate) =>
-        candidate.login === login &&
-        isBlockingComment(candidate) &&
-        Date.parse(candidate.submittedAt) > dismissedAt
-    );
-    if (!blockedLater) {
-      dismissed.add(login);
+    const standing = latestByLogin.get(login);
+    if (standing && isBlockingComment(standing)) {
+      continue;
     }
+    dismissed.add(login);
   }
   return dismissed;
 }
@@ -73,7 +67,7 @@ export function aggregateReviewerStatus(pr: MonitoredPrRaw): MonitoredPr {
   const excluded = buildExcludedReviewLogins(pr.authorLogin);
   const reviews = withoutExcludedReviews(pr.reviews, excluded);
   const latestByLogin = getLatestReviewPerLogin(reviews);
-  const dismissedSet = getDismissedReviewers(reviews);
+  const dismissedSet = getDismissedReviewers(reviews, latestByLogin);
   const pendingRequests = filterExcludedLogins(pr.requestedReviewers, excluded);
   const solicitedSet = buildSolicitedReviewerSet(pendingRequests, latestByLogin, excluded);
   for (const login of dismissedSet) {
