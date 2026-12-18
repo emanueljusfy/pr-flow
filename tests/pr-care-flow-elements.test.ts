@@ -18,8 +18,10 @@ import {
   CARE_PHASE_NODE_KINDS,
   CARE_PHASE_NODE_WIDTH,
   CARE_TICKET_GAP_Y,
+  CARE_TICKET_PAD_BOTTOM,
   CARE_TICKET_PAD_TOP,
   CARE_TICKET_PAD_X,
+  careAgentCardHeight,
   careGraphToFlowElements,
   carePhaseNodeId,
   carePrGithubUrl,
@@ -204,6 +206,59 @@ describe("careGraphToFlowElements ticket groups", () => {
     expect(tickets).toHaveLength(8);
     expect(ys.length).toBeGreaterThan(1);
     expect(ys[1]! - ys[0]!).toBe(careTicketGroupHeight(1) + CARE_TICKET_GAP_Y);
+  });
+
+  it("grows ticket group height for tall agent cards and never clamps children onto the header", () => {
+    const graph = emptyCareLiveGraph("agents");
+    graph.agents = [
+      {
+        id: "agent:jusfy-lawsuit#677",
+        prKey: "jusfy-lawsuit#677",
+        repo: "jusfy-lawsuit",
+        number: 677,
+        ft: "FT-677",
+        pending: ["comments"],
+        decisionIds: ["D1"],
+        actionIds: ["D2"],
+        hasWait: true,
+        status: "succeeded",
+        summary: "D9 já estava aplicado em d1e30a5c..."
+      }
+    ];
+    const { nodes } = careGraphToFlowElements(graph);
+    const ticket = nodes.find((node) => node.id === careTicketNodeId("FT-677"))!;
+    const child = nodes.find((node) => node.id === "agent:jusfy-lawsuit#677")!;
+    const expectedCardHeight = careAgentCardHeight(graph.agents[0]!);
+
+    expect(expectedCardHeight).toBeGreaterThan(CARE_AGENT_CARD_MIN_HEIGHT);
+    expect(ticket.style?.height).toBe(
+      CARE_TICKET_PAD_TOP + expectedCardHeight + CARE_TICKET_PAD_BOTTOM
+    );
+    expect(child.position.y).toBe(CARE_TICKET_PAD_TOP);
+    expect(child.extent).toBeUndefined();
+  });
+
+  it("offsets the second row of agents below a tall first row", () => {
+    const graph = emptyCareLiveGraph("agents");
+    graph.agents = Array.from({ length: CARE_AGENT_COLS + 1 }, (_, index) => ({
+      id: `agent:repo#${index + 1}`,
+      prKey: `repo#${index + 1}`,
+      repo: "repo",
+      number: index + 1,
+      ft: "FT-TALL",
+      pending: index === 0 ? ["comments"] : ["conflict"],
+      ...(index === 0 ? { decisionIds: ["D1"], actionIds: ["D2"], hasWait: true } : {}),
+      status: "succeeded",
+      summary: "resumo"
+    }));
+    const { nodes } = careGraphToFlowElements(graph);
+    const children = nodes.filter((node) => node.parentId === careTicketNodeId("FT-TALL"));
+    const firstRowHeight = careAgentCardHeight(graph.agents[0]!);
+
+    expect(firstRowHeight).toBeGreaterThan(CARE_AGENT_CARD_MIN_HEIGHT);
+    expect(children[CARE_AGENT_COLS]!.position.y).toBe(
+      CARE_TICKET_PAD_TOP + firstRowHeight + CARE_AGENT_CARD_GAP_Y
+    );
   });
 });
 

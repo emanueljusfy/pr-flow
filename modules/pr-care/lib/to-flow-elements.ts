@@ -5,6 +5,10 @@ import { CARE_ORG } from "@/modules/pr-care/lib/domain";
 import {
   CARE_AGENT_NON_WORK_STATUSES,
   CARE_ORCHESTRATOR_ID,
+  careAgentAwaitingApproval,
+  careAgentHasPendingAction,
+  careAgentHasPendingDecision,
+  careAgentHasPendingWait,
   careTicketNodeId,
   type CareLiveAgentNode,
   type CareLiveGraph,
@@ -149,12 +153,94 @@ export function careTicketGroupWidth(prCount: number): number {
   return CARE_TICKET_PAD_X * 2 + cols * CARE_AGENT_CARD_WIDTH + (cols - 1) * CARE_AGENT_CARD_GAP;
 }
 
+function countAgentBadges(agent: CareLiveAgentNode): number {
+  const pendingDecision = careAgentHasPendingDecision(agent);
+  const pendingAction = careAgentHasPendingAction(agent);
+  const pendingWait = careAgentHasPendingWait(agent);
+  const awaitingApproval = careAgentAwaitingApproval(agent);
+  let count = 0;
+  if (agent.status === "ready") {
+    count += 1;
+  }
+  if (pendingDecision) {
+    count += 1;
+  }
+  if (pendingAction) {
+    count += 1;
+  }
+  if (pendingWait) {
+    count += 1;
+  }
+  if (awaitingApproval) {
+    count += 1;
+  }
+  for (const item of agent.pending) {
+    if (agent.status === "ready" && item === "notify_ready") {
+      continue;
+    }
+    if (
+      (pendingDecision || pendingAction || pendingWait) &&
+      (item === "decision" || item === "remind_decision" || item === "recheck_wait")
+    ) {
+      continue;
+    }
+    count += 1;
+  }
+  return count;
+}
+
+/**
+ * Conservative height estimate for an agent card so its parent ticket group
+ * always fits badges, Decidir/Fazer buttons, summary and error without
+ * clamping or overlapping the ticket header or the next row.
+ */
+export function careAgentCardHeight(agent: CareLiveAgentNode): number {
+  const badgeCount = countAgentBadges(agent);
+  const badgeRows = badgeCount <= 3 ? badgeCount : Math.ceil(badgeCount * 0.75);
+  const hasButtons = (agent.decisionIds?.length ?? 0) > 0 || (agent.actionIds?.length ?? 0) > 0;
+  let height = 66; // vertical padding + border + title + repo/status + safety buffer
+  if (badgeRows > 0) {
+    height += 8 + badgeRows * 28;
+  }
+  if (hasButtons) {
+    height += 36;
+  }
+  if (agent.summary) {
+    height += 24;
+  }
+  if (agent.error) {
+    height += 24;
+  }
+  return Math.max(CARE_AGENT_CARD_MIN_HEIGHT, height);
+}
+
+export function careTicketRowHeights(agents: readonly CareLiveAgentNode[]): number[] {
+  const rows = careAgentGridRows(agents.length);
+  const heights = Array.from({ length: rows }, () => CARE_AGENT_CARD_MIN_HEIGHT);
+  agents.forEach((agent, index) => {
+    const row = Math.floor(index / CARE_AGENT_COLS);
+    heights[row] = Math.max(heights[row]!, careAgentCardHeight(agent));
+  });
+  return heights;
+}
+
 export function careTicketGroupHeight(prCount: number): number {
   const rows = careAgentGridRows(prCount);
   return (
     CARE_TICKET_PAD_TOP +
     rows * CARE_AGENT_CARD_MIN_HEIGHT +
     (rows - 1) * CARE_AGENT_CARD_GAP_Y +
+    CARE_TICKET_PAD_BOTTOM
+  );
+}
+
+export function careTicketGroupHeightForAgents(agents: readonly CareLiveAgentNode[]): number {
+  const rowHeights = careTicketRowHeights(agents);
+  const contentHeight = rowHeights.reduce((sum, height) => sum + height, 0);
+  return (
+    CARE_TICKET_PAD_TOP +
+    contentHeight +
+    Math.max(0, rowHeights.length - 1) * CARE_AGENT_CARD_GAP_Y +
     CARE_TICKET_PAD_BOTTOM
   );
 }
@@ -211,6 +297,7 @@ type TicketLayout = {
   y: number;
   width: number;
   height: number;
+  rowHeights: number[];
   agents: CareLiveAgentNode[];
   agentCount: number;
   readyCount: number;
@@ -274,15 +361,19 @@ export function careGraphToFlowElements(
     graph.edges.filter((edge) => edge.kind === "chain").map((edge) => edge.target)
   );
 
-  const sized = groups.map((group) => ({
-    id: group.id,
-    ft: group.ft,
-    width: careTicketGroupWidth(group.agents.length),
-    height: careTicketGroupHeight(group.agents.length),
-    agents: group.agents,
-    agentCount: countChainRoots(group.agents, chainTargets),
-    readyCount: group.agents.filter((agent) => agent.status === "ready").length
-  }));
+  const sized = groups.map((group) => {
+    const rowHeights = careTicketRowHeights(group.agents);
+    return {
+      id: group.id,
+      ft: group.ft,
+      width: careTicketGroupWidth(group.agents.length),
+      height: careTicketGroupHeightForAgents(group.agents),
+      rowHeights,
+      agents: group.agents,
+      agentCount: countChainRoots(group.agents, chainTargets),
+      readyCount: group.agents.filter((agent) => agent.status === "ready").length
+    };
+  });
 
   const packedRows = packTicketRows(sized);
   const ticketLayouts: TicketLayout[] = packedRows.flatMap((row) =>
@@ -295,6 +386,7 @@ export function careGraphToFlowElements(
         y: placed.y,
         width: placed.width,
         height: placed.height,
+        rowHeights: source.rowHeights,
         agents: source.agents,
         agentCount: source.agentCount,
         readyCount: source.readyCount
@@ -375,6 +467,13 @@ export function careGraphToFlowElements(
       selectable: false
     });
 
+    const rowOffsets: number[] = [];
+    let offsetY = CARE_TICKET_PAD_TOP;
+    for (const rowHeight of ticket.rowHeights) {
+      rowOffsets.push(offsetY);
+      offsetY += rowHeight + CARE_AGENT_CARD_GAP_Y;
+    }
+
     ticket.agents.forEach((agent, index) => {
       const col = index % CARE_AGENT_COLS;
       const row = Math.floor(index / CARE_AGENT_COLS);
@@ -382,10 +481,9 @@ export function careGraphToFlowElements(
         id: agent.id,
         type: "careAgent",
         parentId: ticket.id,
-        extent: "parent",
         position: {
           x: CARE_TICKET_PAD_X + col * (CARE_AGENT_CARD_WIDTH + CARE_AGENT_CARD_GAP),
-          y: CARE_TICKET_PAD_TOP + row * (CARE_AGENT_CARD_MIN_HEIGHT + CARE_AGENT_CARD_GAP_Y)
+          y: rowOffsets[row]!
         },
         data: { ...agent, label: agent.prKey },
         // React Flow sets pointer-events:none when the node is not selectable/draggable.
