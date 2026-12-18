@@ -6,7 +6,7 @@ export type CareAgentPaths = {
   /** Scratch folder for worktrees and result files. */
   workDir: string;
   resultFile: string;
-  /** This app, for the calls the agent makes back (opening a Jira card). */
+  /** This app, for the calls the agent makes back (opening or commenting on a Jira card). */
   baseUrl: string;
 };
 
@@ -24,7 +24,7 @@ const HARD_RULES = `## Regras duras
 - PR em **draft**: resolver conflito e aplicar decisão do Emanuel (\`comandos\`) normalmente. O resto (CI, comentário de review sem decisão) não mexe.
 - Commit: Conventional Commits em pt-BR, sem \`Co-Authored-By\` nem trailer de IA, código sem comentários explicativos. Rodar só os testes ligados aos arquivos tocados; a suíte completa é o CI do PR.
 - Nada no checkout principal: use o worktree indicado e remova no fim.
-- Jira é só leitura, com uma exceção: abrir card pelo PR Flow no passo 5b, nunca pelo MCP nem pela API do Jira. Slack: não mande nada. Nada em produção, SSM ou Unleash. No \`.context\`, só o que a correção exigir no próprio card do PR; não rodar \`cp-review --record\`.
+- Jira é só leitura, com duas exceções: abrir card ou comentar no card do PR pelo PR Flow no passo 5b, nunca pelo MCP nem pela API do Jira. Slack: não mande nada. Nada em produção, SSM ou Unleash. No \`.context\`, só o que a correção exigir no próprio card do PR; não rodar \`cp-review --record\`.
 - **Nenhum PR vai para merge com comentário em aberto**: todo comentário de review termina resolvido por você (quando está no seu escopo) ou listado em \`precisa_de_voce\`/\`threads\`.
 - **Não reabrir o que já foi decidido.** Antes de pôr um item em \`precisa_de_voce\`, ler \`decididas\`, \`historico\` (em ordem de data: reviews, decisões do Emanuel e respostas da rotina) e \`relacionados\`. Um 🔴 antigo em \`conversa\` só vale se nada posterior no \`historico\` o resolveu ou liberou. Assunto decidido só volta com comentário do revisor posterior à decisão, e aí \`o_que\` cita os dois.
 - Tratar só o que está em \`pendencias\`. Sem \`comentarios\`, \`decisao\` nem \`mudancas_pedidas\`, não reclassificar comentário antigo: \`precisa_de_voce\` é o que já estava em \`decisoes\` mais o que a pendência desta rodada criou. Com \`reavaliar_espera\` (\`recheck_wait\`) na lista, releia cada item \`espera\` em \`decisoes\`: se a dependência já caiu (PR citado mergeado/fechado, review feita, deploy ok), tire o item; se ainda falta, mantenha ou atualize \`o_que\`/\`fazer\`. Não invente decisão nem ação só por causa dessa pendência.
@@ -81,6 +81,9 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
    - Decisão aceita (\`aceito\` ou \`outra\`) que pede **card novo no Jira** (ex.: "abrir card filho só para X e citar no PR"): abrir pelo PR Flow, que cria o card ao lado do card do PR (mesmo pai, time e responsável) e avisa o Emanuel no Slack:
      \`curl -s -X POST ${paths.baseUrl}/api/prs/care/cards -H 'content-type: application/json' -d '{"repo":"${pr.repo}","pr":${pr.number},"ft":"${pr.ft ?? "<FT do PR>"}","decisionId":"D<n>","summary":"<título no padrão do card do PR>","description":"<por quê, o que fazer e pronto quando, em parágrafos separados por linha em branco; cite o PR e o comentário do revisor com link>"}'\`
      A resposta traz \`{"key":"FT-…","url":"…"}\` (chamar de novo para a mesma decisão devolve o mesmo card). Citar o card com link na resposta ao revisor, tirar o item de \`precisa_de_voce\` e pôr no \`resumo\` \`D<n> aceito → card FT-…\`. Só para decisão que o Emanuel aceitou e só um card por decisão; PR sem FT ou erro na chamada: o item continua em \`precisa_de_voce\`, com o erro no \`o_que\`.
+   - Decisão aceita (\`aceito\` ou \`outra\`) que pede **registrar no card do PR** (decisão, risco ou aceite, ex.: "registrar no FT o aceite do risco de X"): comentar pelo PR Flow, só no card do próprio PR (\`ft\`):
+     \`curl -s -X POST ${paths.baseUrl}/api/prs/care/jira-comment -H 'content-type: application/json' -d '{"repo":"${pr.repo}","pr":${pr.number},"ft":"${pr.ft ?? "<FT do PR>"}","decisionId":"D<n>","body":"<o que foi decidido, o risco ou aceite e por quê, em parágrafos separados por linha em branco; cite o PR e o comentário do revisor com link>"}'\`
+     A resposta traz \`{"key":"FT-…","commentId":"…","url":"…"}\`. Chamar uma vez só por decisão. Citar o link do comentário na resposta ao revisor, tirar o item de \`precisa_de_voce\` e pôr no \`resumo\` \`D<n> aceito → comentário em FT-…\`. PR sem FT ou erro na chamada: o item continua em \`precisa_de_voce\`, com o erro no \`o_que\`.
    - Item que não dá para aplicar como escrito (conflito, teste quebra por outro motivo, muda mais do que a proposta dizia): não forçar. O item continua em \`precisa_de_voce\`, com o que travou no \`o_que\`.
    Depois do push: responder em cada thread decidida ("<o que foi feito> conforme decisão do Emanuel: <commit>. ${CARE_SIGNATURE}."), resolver a thread quando a decisão foi aplicada ou quando é de bot (a de pessoa recusada fica para quem abriu) e tirar o item de \`precisa_de_voce\`. O comentário com o comando entra em \`threads\` como \`conversa:<id>\`. O \`resumo\` diz o que foi decidido e aplicado (\`D1 aceito → commit\`).
 6. **Push:** \`git push origin HEAD:${pr.branch}\`. Um push só, com todos os commits. Conferir depois com \`gh pr view\` que o \`headRefOid\` é o novo.
@@ -111,8 +114,8 @@ Os campos abaixo aparecem na tela de decisões do Emanuel; escreva sempre que so
 - \`resposta\`: o texto pronto para o Emanuel colar na thread depois de resolver, falando com o revisor, sem assinatura da rotina. Em \`espera\`, omita.
 
 \`tipo\` — use **um** por item:
-- \`decisao\`: a rotina consegue aplicar se o Emanuel aceitar (código/teste neste PR, resposta na thread, abrir card via API). Ele escolhe aceitar, recusar ou outra.
-- \`manual\`: só o Emanuel consegue fazer; a rotina não executa nem com aceite: fechar ou mergear PR, mexer em outro PR ou repo, comentar ou mover card no Jira, validar ou agir em stg/prd, pedir permissão a outra equipe. Nunca pedir aceite; ele marca "Já fiz".
+- \`decisao\`: a rotina consegue aplicar se o Emanuel aceitar (código/teste neste PR, resposta na thread, abrir card via API, comentar no card do PR via API). Ele escolhe aceitar, recusar ou outra.
+- \`manual\`: só o Emanuel consegue fazer; a rotina não executa nem com aceite: fechar ou mergear PR, mexer em outro PR ou repo, mover card ou editar descrição no Jira, validar ou agir em stg/prd, pedir permissão a outra equipe. Nunca pedir aceite; ele marca "Já fiz".
 - \`espera\`: depende de outro PR, de deploy, ou de outra pessoa (review, SRE, etc.) e o Emanuel **não tem o que fazer agora**. Cite o PR como \`repo#n\` em \`fazer\`/\`o_que\` quando for o caso. Não peça aceite nem "Já fiz".
 Nunca classifique ação manual ou espera como \`decisao\`.
 
