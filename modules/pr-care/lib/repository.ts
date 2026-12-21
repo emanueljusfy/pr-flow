@@ -29,6 +29,7 @@ function toConfigDto(row: PrCareConfigRow): PrCareConfigDto {
   return {
     enabled: row.enabled,
     intervalMinutes: row.intervalMinutes,
+    agentConcurrency: row.agentConcurrency,
     agentId: row.agentId,
     model: row.model,
     nextRunAt: row.nextRunAt.toISOString(),
@@ -67,6 +68,7 @@ export async function getCareConfig(): Promise<PrCareConfigDto> {
 export type CareConfigPatch = Partial<{
   enabled: boolean;
   intervalMinutes: number;
+  agentConcurrency: number;
   agentId: string;
   model: string;
   nextRunAt: Date;

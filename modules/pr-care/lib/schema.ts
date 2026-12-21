@@ -4,6 +4,7 @@ export const prCareConfig = sqliteTable("pr_care_config", {
   id: text("id").primaryKey().default("default"),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
   intervalMinutes: integer("interval_minutes").notNull().default(5),
+  agentConcurrency: integer("agent_concurrency").notNull().default(5),
   agentId: text("agent_id").notNull().default("kiro"),
   model: text("model").notNull().default("claude-sonnet-5-5"),
   /** JSON `CareGlobalState`: epic lists, daily lane check and channel bookkeeping. */

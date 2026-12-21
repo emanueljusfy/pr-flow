@@ -65,6 +65,8 @@ export type CareLiveAgentNode = {
   actionIds?: string[];
   /** True when at least one wait item is open. */
   hasWait?: boolean;
+  /** Short live phrase of what the agent is doing while status === "running". */
+  activity?: string;
   summary?: string;
   error?: string;
 };
@@ -348,7 +350,7 @@ export function setCareAgentStatus(
   graph: CareLiveGraph,
   prKey: string,
   status: CareAgentNodeStatus,
-  detail?: { summary?: string; error?: string; pending?: CarePending[] }
+  detail?: { summary?: string; error?: string; pending?: CarePending[]; activity?: string }
 ): CareLiveGraph {
   const id = careAgentNodeId(prKey);
   return {
@@ -360,10 +362,29 @@ export function setCareAgentStatus(
       return {
         ...agent,
         status,
+        activity: status === "running" ? (detail?.activity ?? agent.activity) : undefined,
         summary: detail?.summary ?? agent.summary,
         error: detail?.error ?? (status === "failed" ? agent.error : undefined),
         ...(detail?.pending !== undefined ? { pending: detail.pending } : {})
       };
+    })
+  };
+}
+
+/** Updates the live activity phrase of a running agent without touching other fields. */
+export function setCareAgentActivity(
+  graph: CareLiveGraph,
+  prKey: string,
+  activity: string
+): CareLiveGraph {
+  const id = careAgentNodeId(prKey);
+  return {
+    ...graph,
+    agents: graph.agents.map((agent) => {
+      if ((agent.id !== id && agent.prKey !== prKey) || agent.status !== "running") {
+        return agent;
+      }
+      return { ...agent, activity };
     })
   };
 }

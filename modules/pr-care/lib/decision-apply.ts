@@ -14,9 +14,11 @@ import { collectCarePr } from "@/modules/pr-care/lib/collect";
 import { careFeedbackPending, type CareResult, type CareRoundTrigger } from "@/modules/pr-care/lib/domain";
 import {
   emptyCareLiveGraph,
+  setCareAgentActivity,
   setCareAgentStatus,
   type CareLiveGraph
 } from "@/modules/pr-care/lib/live-graph";
+import { ptBR } from "@/modules/messages/pt-BR";
 import { getCareLiveMemory, publishCareLiveGraph } from "@/modules/pr-care/lib/live-hub";
 import { computeCarePr } from "@/modules/pr-care/lib/pending";
 import { applyCareRound, splitReopenedItems } from "@/modules/pr-care/lib/record";
@@ -74,7 +76,7 @@ async function patchAgentCard(
   roundId: string,
   key: string,
   status: "running" | "succeeded" | "failed",
-  detail?: { summary?: string; error?: string }
+  detail?: { summary?: string; error?: string; activity?: string }
 ): Promise<void> {
   const memory = getCareLiveMemory();
   const base: CareLiveGraph = memory.graph ? structuredClone(memory.graph) : emptyCareLiveGraph("agents");
@@ -158,7 +160,9 @@ export async function startCareDecisionApply(
       void updateRound(roundId, { log: lines.join("\n") }).catch(() => undefined);
     };
     try {
-      await patchAgentCard(publish, roundId, key, "running");
+      await patchAgentCard(publish, roundId, key, "running", {
+        activity: ptBR.prCare.flow.activityStarting
+      });
       const login = await (deps.getLogin ?? getGithubLogin)();
       if (!login) {
         log("sem login GitHub; desisto do apply");
@@ -235,7 +239,15 @@ export async function startCareDecisionApply(
         agentId: config.agentId,
         model: config.model,
         card: null,
-        related
+        related,
+        onActivity: (phrase) => {
+          const memory = getCareLiveMemory();
+          if (!memory.graph) {
+            return;
+          }
+          const updated = setCareAgentActivity(structuredClone(memory.graph), key, phrase);
+          void publish({ roundId, status: "running", graph: updated, persist: false });
+        }
       });
 
       const after = await loadState();

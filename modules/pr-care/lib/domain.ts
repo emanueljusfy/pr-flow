@@ -33,7 +33,48 @@ export const CARE_AGENT_TIMEOUT_MS = 50 * 60_000;
 /** Clear stale `applying` claims after the agent wall clock plus a grace window. */
 export const CARE_APPLYING_STALE_MS = CARE_AGENT_TIMEOUT_MS + 5 * 60_000;
 export const CARE_AGENT_CONCURRENCY = 5;
+export const CARE_AGENT_CONCURRENCY_PRESETS = [1, 2, 3, 4, 5, 8, 10] as const;
 export const CARE_INTERVAL_PRESETS = [5, 10, 15, 30, 60] as const;
+
+export type CareModelOption = { id: string; label: string };
+
+export const CARE_AGENT_MODELS: Record<string, readonly CareModelOption[]> = {
+  claude: [
+    { id: "claude-opus-5-5", label: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5-5", label: "Claude Sonnet 5.5" },
+    { id: "claude-haiku-5-5", label: "Claude Haiku 5.5" },
+    { id: "opus", label: "Opus (mais recente)" },
+    { id: "sonnet", label: "Sonnet (mais recente)" },
+    { id: "haiku", label: "Haiku (mais recente)" }
+  ],
+  kiro: [
+    { id: "auto", label: "Auto" },
+    { id: "claude-opus-5.5", label: "Claude Opus 5.5" },
+    { id: "claude-sonnet-5.5", label: "Claude Sonnet 5.5" },
+    { id: "claude-haiku-5.5", label: "Claude Haiku 5.5" }
+  ]
+};
+
+export function careModelsForAgent(agentId: string): readonly CareModelOption[] {
+  return CARE_AGENT_MODELS[agentId] ?? [];
+}
+
+export function defaultCareModelForAgent(agentId: string, currentModel?: string): string {
+  const options = careModelsForAgent(agentId);
+  if (currentModel && options.some((option) => option.id === currentModel)) {
+    return currentModel;
+  }
+  if (currentModel) {
+    const normalized =
+      agentId === "kiro"
+        ? currentModel.replace(/(\d)-(\d)$/, "$1.$2")
+        : currentModel.replace(/(\d)\.(\d)$/, "$1-$2");
+    if (options.some((option) => option.id === normalized)) {
+      return normalized;
+    }
+  }
+  return options[0]?.id ?? currentModel ?? "claude-sonnet-5-5";
+}
 /** Rounds history drawer page size. */
 export const CARE_ROUNDS_PAGE_SIZE = 10;
 export const CARE_SLACK_MESSAGE_MAX = 4000;
@@ -430,6 +471,7 @@ export type CareRoundStatus = "running" | "succeeded" | "failed";
 export type PrCareConfigDto = {
   enabled: boolean;
   intervalMinutes: number;
+  agentConcurrency: number;
   agentId: string;
   model: string;
   nextRunAt: string;

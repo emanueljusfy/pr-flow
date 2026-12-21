@@ -5,7 +5,6 @@ import { ChevronLeft, ChevronRight, History, Loader2, Play } from "lucide-react"
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Surface } from "@/components/ui/surface";
@@ -16,8 +15,11 @@ import {
   PrCareFlowLegendSheet
 } from "@/modules/pr-care/components/pr-care-flow-legend";
 import {
+  CARE_AGENT_CONCURRENCY_PRESETS,
   CARE_INTERVAL_PRESETS,
   CARE_ROUNDS_PAGE_SIZE,
+  careModelsForAgent,
+  defaultCareModelForAgent,
   type PrCareConfigDto,
   type PrCareRoundDto
 } from "@/modules/pr-care/lib/domain";
@@ -54,7 +56,6 @@ export function PrCarePanel() {
   const [roundsTotal, setRoundsTotal] = useState(0);
   const [roundsPage, setRoundsPage] = useState(1);
   const [hasRunning, setHasRunning] = useState(false);
-  const [modelText, setModelText] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const [roundsOpen, setRoundsOpen] = useState(false);
   const [legendOpen, setLegendOpen] = useState(false);
@@ -92,7 +93,9 @@ export function PrCarePanel() {
     };
   }, [refresh, busy]);
 
-  async function save(patch: Partial<Pick<PrCareConfigDto, "enabled" | "intervalMinutes" | "agentId" | "model">>) {
+  async function save(
+    patch: Partial<Pick<PrCareConfigDto, "enabled" | "intervalMinutes" | "agentConcurrency" | "agentId" | "model">>
+  ) {
     try {
       const response = await fetch("/api/prs/care/config", {
         method: "PUT",
@@ -141,6 +144,16 @@ export function PrCarePanel() {
 
   const config = payload?.config ?? null;
   const agents = payload?.agents ?? [];
+  const modelOptions = (() => {
+    if (!config) {
+      return [];
+    }
+    const presets = careModelsForAgent(config.agentId);
+    if (presets.some((option) => option.id === config.model)) {
+      return presets;
+    }
+    return [{ id: config.model, label: config.model }, ...presets];
+  })();
   const pageSize = CARE_ROUNDS_PAGE_SIZE;
   const totalPages = Math.max(1, Math.ceil(roundsTotal / pageSize));
   const pageFrom = roundsTotal === 0 ? 0 : (roundsPage - 1) * pageSize + 1;
@@ -193,6 +206,31 @@ export function PrCarePanel() {
               </div>
 
               <div className="flex min-w-[8rem] items-center gap-2">
+                <span className="shrink-0 text-xs text-[var(--app-text-muted)]" id="pr-care-concurrency-label">
+                  {copy.concurrencyLabel}
+                </span>
+                <Select
+                  value={String(config.agentConcurrency)}
+                  onValueChange={(value) => {
+                    if (value) {
+                      void save({ agentConcurrency: Number(value) });
+                    }
+                  }}
+                >
+                  <SelectTrigger className="w-[8.5rem]" aria-labelledby="pr-care-concurrency-label">
+                    <SelectValue>{copy.concurrencyOption(config.agentConcurrency)}</SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {CARE_AGENT_CONCURRENCY_PRESETS.map((count) => (
+                      <SelectItem key={count} value={String(count)}>
+                        {copy.concurrencyOption(count)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex min-w-[8rem] items-center gap-2">
                 <span className="shrink-0 text-xs text-[var(--app-text-muted)]" id="pr-care-agent-label">
                   {copy.agentLabel}
                 </span>
@@ -200,7 +238,8 @@ export function PrCarePanel() {
                   value={config.agentId}
                   onValueChange={(value) => {
                     if (value) {
-                      void save({ agentId: value });
+                      const nextModel = defaultCareModelForAgent(value, config.model);
+                      void save({ agentId: value, model: nextModel });
                     }
                   }}
                 >
@@ -218,21 +257,32 @@ export function PrCarePanel() {
                 </Select>
               </div>
 
-              <label className="flex min-w-[10rem] flex-1 items-center gap-2 text-xs text-[var(--app-text-muted)]">
-                <span className="shrink-0">{copy.modelLabel}</span>
-                <Input
-                  className="h-8"
-                  value={modelText ?? config.model}
-                  onChange={(event) => setModelText(event.target.value)}
-                  onBlur={() => {
-                    const next = (modelText ?? config.model).trim();
-                    setModelText(null);
-                    if (next && next !== config.model) {
-                      void save({ model: next });
+              <div className="flex min-w-[11rem] items-center gap-2">
+                <span className="shrink-0 text-xs text-[var(--app-text-muted)]" id="pr-care-model-label">
+                  {copy.modelLabel}
+                </span>
+                <Select
+                  value={config.model}
+                  onValueChange={(value) => {
+                    if (value && value !== config.model) {
+                      void save({ model: value });
                     }
                   }}
-                />
-              </label>
+                >
+                  <SelectTrigger className="w-[12.5rem]" aria-labelledby="pr-care-model-label">
+                    <SelectValue>
+                      {modelOptions.find((option) => option.id === config.model)?.label ?? config.model}
+                    </SelectValue>
+                  </SelectTrigger>
+                  <SelectContent>
+                    {modelOptions.map((option) => (
+                      <SelectItem key={option.id} value={option.id}>
+                        {option.label}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
             </>
           ) : null}
 

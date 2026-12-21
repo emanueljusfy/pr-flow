@@ -417,6 +417,19 @@ export function CareAgentNode({ data }: NodeProps & { data: CareAgentFlowNodeDat
         </span>
       </div>
 
+      {data.status === "running" ? (
+        <div
+          className="mt-2 ml-1.5 flex items-center gap-1.5 rounded border border-[var(--app-border)] bg-[var(--app-bg)] px-2 py-1 font-mono text-[10px] leading-snug text-[var(--app-text-muted)]"
+          title={data.activity || copy.activityStarting}
+          data-testid={`care-agent-activity-${data.prKey}`}
+        >
+          <span className="shrink-0 select-none text-[var(--brand-bright)]" aria-hidden>
+            $
+          </span>
+          <span className="truncate">{data.activity || copy.activityStarting}</span>
+        </div>
+      ) : null}
+
       {showSituation ? (
         <div className="mt-2 flex flex-wrap gap-1 pl-1.5">
           {data.status === "ready" ? (

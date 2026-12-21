@@ -199,6 +199,9 @@ export function careAgentCardHeight(agent: CareLiveAgentNode): number {
   const badgeRows = badgeCount <= 3 ? badgeCount : Math.ceil(badgeCount * 0.75);
   const hasButtons = (agent.decisionIds?.length ?? 0) > 0 || (agent.actionIds?.length ?? 0) > 0;
   let height = 66; // vertical padding + border + title + repo/status + safety buffer
+  if (agent.status === "running") {
+    height += 34; // command-line activity box shown below "rodando"
+  }
   if (badgeRows > 0) {
     height += 8 + badgeRows * 28;
   }

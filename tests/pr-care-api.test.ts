@@ -25,14 +25,29 @@ describe("PR care API", () => {
     await withAiReviewTestDb(async () => {
       const { GET, PUT } = await import("@/app/api/prs/care/config/route");
       const initial = await (await GET()).json();
-      expect(initial.config).toMatchObject({ enabled: false, intervalMinutes: 5, agentId: "kiro", model: "claude-sonnet-5-5", legacyImported: false });
+      expect(initial.config).toMatchObject({
+        enabled: false,
+        intervalMinutes: 5,
+        agentConcurrency: 5,
+        agentId: "kiro",
+        model: "claude-sonnet-5-5",
+        legacyImported: false
+      });
       expect(initial.agents.map((agent: { id: string }) => agent.id)).toEqual(["claude", "kiro"]);
 
       const before = Date.now();
-      const response = await PUT(put({ enabled: true, intervalMinutes: 15, agentId: "claude", model: "claude-opus-5-5" }));
+      const response = await PUT(
+        put({ enabled: true, intervalMinutes: 15, agentConcurrency: 3, agentId: "claude", model: "claude-opus-5-5" })
+      );
       expect(response.status).toBe(200);
       const config = await getCareConfig();
-      expect(config).toMatchObject({ enabled: true, intervalMinutes: 15, agentId: "claude", model: "claude-opus-5-5" });
+      expect(config).toMatchObject({
+        enabled: true,
+        intervalMinutes: 15,
+        agentConcurrency: 3,
+        agentId: "claude",
+        model: "claude-opus-5-5"
+      });
       expect(new Date(config.nextRunAt).getTime()).toBeGreaterThanOrEqual(before);
     });
   });
@@ -42,6 +57,7 @@ describe("PR care API", () => {
       const { PUT } = await import("@/app/api/prs/care/config/route");
       const cases: Array<[string, unknown, RegExp]> = [
         ["interval", { intervalMinutes: 7 }, /intervalo/],
+        ["concurrency", { agentConcurrency: 7 }, /subagentes/],
         ["agent", { agentId: "cursor-agent" }, /Agente não suportado/],
         ["model", { model: "x; rm -rf" }, /Modelo/],
         ["extra", { nextRunAt: "2020" }, /inválido/],

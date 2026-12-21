@@ -4,6 +4,10 @@ import path from "node:path";
 import { z } from "zod";
 import { getAgentAdapter, resolveAdapterBinary, type BinaryProbe } from "@/modules/pr-ai-review/lib/agent-registry";
 import { defaultCommandRunner, type CommandRunner } from "@/modules/pr-ai-review/lib/command-runner";
+import {
+  CARE_AGENT_ACTIVITY_INTERVAL_MS,
+  createCareAgentActivityTracker
+} from "@/modules/pr-care/lib/agent-activity";
 import { buildCareAgentPrompt, type CareAgentPaths } from "@/modules/pr-care/lib/agent-prompt";
 import {
   CARE_AGENT_TIMEOUT_MS,
@@ -28,7 +32,17 @@ const CLAUDE_TOOLS = [
 export function careAgentArgs(agentId: string, model: string, prompt: string): string[] | null {
   if (agentId === "claude") {
     return [
-      "-p", prompt, "--model", model, "--permission-mode", "auto", "--allowedTools", ...CLAUDE_TOOLS, "--output-format", "json"
+      "-p",
+      prompt,
+      "--model",
+      model,
+      "--permission-mode",
+      "auto",
+      "--allowedTools",
+      ...CLAUDE_TOOLS,
+      "--output-format",
+      "stream-json",
+      "--verbose"
     ];
   }
   if (agentId === "kiro") {
@@ -210,11 +224,23 @@ export function careReposRoot(): string {
 
 export type CareAgentOutcome = { ok: true; result: CareResult } | { ok: false; error: string };
 
-export type CareAgentDeps = { run?: CommandRunner; probe?: BinaryProbe; timeoutMs?: number };
+export type CareAgentDeps = {
+  run?: CommandRunner;
+  probe?: BinaryProbe;
+  timeoutMs?: number;
+  activityIntervalMs?: number;
+};
 
 /** Runs one headless agent on one PR and reads the result file it must leave. Never throws. */
 export async function runCareAgent(
-  input: { pr: CarePr; agentId: string; model: string; card: string | null; related?: CareRelatedWork },
+  input: {
+    pr: CarePr;
+    agentId: string;
+    model: string;
+    card: string | null;
+    related?: CareRelatedWork;
+    onActivity?: (phrase: string) => void;
+  },
   deps: CareAgentDeps = {}
 ): Promise<CareAgentOutcome> {
   const { pr } = input;
@@ -236,12 +262,17 @@ export async function runCareAgent(
     return { ok: false, error: `agente ${input.agentId} não é suportado pela rotina` };
   }
 
+  const tracker = input.onActivity
+    ? createCareAgentActivityTracker(input.onActivity, deps.activityIntervalMs ?? CARE_AGENT_ACTIVITY_INTERVAL_MS)
+    : null;
+
   try {
     await fs.mkdir(path.dirname(paths.resultFile), { recursive: true });
     await fs.rm(paths.resultFile, { force: true });
     const output = await (deps.run ?? defaultCommandRunner)(binary, args, {
       cwd: paths.reposRoot,
-      timeoutMs: deps.timeoutMs ?? CARE_AGENT_TIMEOUT_MS
+      timeoutMs: deps.timeoutMs ?? CARE_AGENT_TIMEOUT_MS,
+      ...(tracker ? { onChunk: (chunk) => tracker.push(chunk) } : {})
     });
 
     let raw: string;
@@ -258,5 +289,7 @@ export async function runCareAgent(
     return { ok: true, result: { key: pr.key, ...parsed.data } };
   } catch (error) {
     return { ok: false, error: error instanceof Error ? error.message.slice(0, 300) : String(error) };
+  } finally {
+    tracker?.stop();
   }
 }

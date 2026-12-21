@@ -10,13 +10,17 @@ const configPayload = {
   config: {
     enabled: true,
     intervalMinutes: 5,
+    agentConcurrency: 5,
     agentId: "kiro",
-    model: "claude-opus-5-5",
+    model: "claude-opus-5.5",
     nextRunAt: "2026-12-16T10:45:00.000Z",
     legacyImported: true,
     updatedAt: "2026-12-16T10:00:00.000Z"
   },
-  agents: [{ id: "kiro", label: "Kiro", binary: "kiro-cli", installed: true }]
+  agents: [
+    { id: "claude", label: "Claude Code", binary: "claude", installed: true },
+    { id: "kiro", label: "Kiro", binary: "kiro-cli", installed: true }
+  ]
 };
 
 function roundDto(index: number) {

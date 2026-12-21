@@ -599,3 +599,73 @@ describe("CarePhaseNode tokens and active ring", () => {
     expect(container.querySelector(".care-phase-busy-ring")).not.toBeNull();
   });
 });
+
+describe("CareAgentNode running activity box", () => {
+  it("shows a command-line box with the live activity while running and hides it when idle", () => {
+    render(
+      <CareAgentNode
+        id="agent:jusfy-lawsuit#685"
+        data={{
+          id: "agent:jusfy-lawsuit#685",
+          prKey: "jusfy-lawsuit#685",
+          label: "jusfy-lawsuit#685",
+          repo: "jusfy-lawsuit",
+          number: 685,
+          ft: "FT-6115",
+          pending: ["comments"],
+          status: "running",
+          activity: "Rodando testes"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    const box = screen.getByTestId("care-agent-activity-jusfy-lawsuit#685");
+    expect(box).toHaveTextContent("$");
+    expect(box).toHaveTextContent("Rodando testes");
+    expect(box).toHaveAttribute("title", "Rodando testes");
+
+    cleanup();
+    render(
+      <CareAgentNode
+        id="agent:jusfy-lawsuit#685"
+        data={{
+          id: "agent:jusfy-lawsuit#685",
+          prKey: "jusfy-lawsuit#685",
+          label: "jusfy-lawsuit#685",
+          repo: "jusfy-lawsuit",
+          number: 685,
+          ft: "FT-6115",
+          pending: ["comments"],
+          status: "running"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.getByTestId("care-agent-activity-jusfy-lawsuit#685")).toHaveTextContent(
+      copy.activityStarting
+    );
+
+    cleanup();
+    render(
+      <CareAgentNode
+        id="agent:jusfy-lawsuit#685"
+        data={{
+          id: "agent:jusfy-lawsuit#685",
+          prKey: "jusfy-lawsuit#685",
+          label: "jusfy-lawsuit#685",
+          repo: "jusfy-lawsuit",
+          number: 685,
+          ft: "FT-6115",
+          pending: ["comments"],
+          status: "succeeded",
+          activity: "Rodando testes"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    expect(screen.queryByTestId("care-agent-activity-jusfy-lawsuit#685")).toBeNull();
+  });
+});

@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { careAgentArgs } from "@/modules/pr-care/lib/agent";
-import { CARE_INTERVAL_PRESETS, CARE_ROUNDS_PAGE_SIZE } from "@/modules/pr-care/lib/domain";
+import { CARE_AGENT_CONCURRENCY_PRESETS, CARE_INTERVAL_PRESETS, CARE_ROUNDS_PAGE_SIZE } from "@/modules/pr-care/lib/domain";
 import type { CareConfigPatch } from "@/modules/pr-care/lib/repository";
 
 const copy = ptBR.prCare.validation;
@@ -17,6 +17,7 @@ const configPutSchema = z
   .object({
     enabled: z.boolean(),
     intervalMinutes: z.number().int(),
+    agentConcurrency: z.number().int(),
     agentId: z.string().trim().min(1),
     model: z.string().trim()
   })
@@ -33,6 +34,12 @@ export function validateCareConfigInput(body: unknown): CareConfigValidation {
   const input = parsed.data;
   if (input.intervalMinutes !== undefined && !(CARE_INTERVAL_PRESETS as readonly number[]).includes(input.intervalMinutes)) {
     return { ok: false, error: copy.interval(CARE_INTERVAL_PRESETS.join(", ")) };
+  }
+  if (
+    input.agentConcurrency !== undefined &&
+    !(CARE_AGENT_CONCURRENCY_PRESETS as readonly number[]).includes(input.agentConcurrency)
+  ) {
+    return { ok: false, error: copy.concurrency(CARE_AGENT_CONCURRENCY_PRESETS.join(", ")) };
   }
   if (input.agentId !== undefined && careAgentArgs(input.agentId, "m", "p") === null) {
     return { ok: false, error: copy.agent };

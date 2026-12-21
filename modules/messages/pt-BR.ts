@@ -599,6 +599,8 @@ export const ptBR = {
     enabledLabel: "Ligada",
     intervalLabel: "Entre rodadas",
     intervalOption: (minutes: number) => (minutes >= 60 ? `${minutes / 60} h` : `${minutes} min`),
+    concurrencyLabel: "Subagentes",
+    concurrencyOption: (count: number) => (count === 1 ? "1 subagente" : `${count} subagentes`),
     agentLabel: "Agente por PR",
     agentNotInstalled: "não instalado",
     modelLabel: "Modelo",
@@ -679,6 +681,7 @@ export const ptBR = {
       invalidBody: "Corpo da requisição inválido.",
       roundsQuery: "Parâmetros de paginação inválidos.",
       interval: (presets: string) => `O intervalo deve ser um de: ${presets} minutos.`,
+      concurrency: (presets: string) => `O nº de subagentes deve ser um de: ${presets}.`,
       agent: "Agente não suportado pela rotina (use claude ou kiro).",
       model: "Modelo inválido."
     },
@@ -735,6 +738,7 @@ export const ptBR = {
       readyBadge: "pronta p/ merge",
       awaitingApprovalBadge: "corrigida · falta aprove",
       pendingDecisionBadge: "decisão pendente",
+      activityStarting: "Iniciando agente...",
       pendingActionBadge: "ação sua",
       pendingWaitBadge: "em espera",
       pending: (kind: string) =>

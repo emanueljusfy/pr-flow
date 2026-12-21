@@ -54,6 +54,8 @@ export type PublishCareLiveInput = {
   roundId: string;
   status: CareRoundStatus;
   graph: CareLiveGraph;
+  /** Set to false for ephemeral live ticks (e.g. 10s agent activity) to skip SQLite writes. */
+  persist?: boolean;
 };
 
 /** Updates memory, persists graph on the round row, and fans out to SSE subscribers. Never throws. */
@@ -64,10 +66,12 @@ export async function publishCareLiveGraph(input: PublishCareLiveInput): Promise
     graph: structuredClone(input.graph)
   };
   hub().current = snapshot;
-  try {
-    await updateCareRoundGraph(input.roundId, input.graph);
-  } catch {
-    // Persistence failure must not abort the round; memory + SSE still move.
+  if (input.persist !== false) {
+    try {
+      await updateCareRoundGraph(input.roundId, input.graph);
+    } catch {
+      // Persistence failure must not abort the round; memory + SSE still move.
+    }
   }
   notify(snapshot);
   return snapshot;

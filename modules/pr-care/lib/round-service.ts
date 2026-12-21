@@ -37,10 +37,12 @@ import {
   emptyCareLiveGraph,
   markCareConflictResolved,
   refreshCareAgentGraph,
+  setCareAgentActivity,
   setCareAgentStatus,
   type CareLiveGraph,
   type CareOrchestratorPhase
 } from "@/modules/pr-care/lib/live-graph";
+import { ptBR } from "@/modules/messages/pt-BR";
 import { advanceCarePhaseTiming, seedCareRoundPhaseTiming } from "@/modules/pr-care/lib/phase-duration";
 import { getCareLiveMemory, publishCareLiveGraph } from "@/modules/pr-care/lib/live-hub";
 import { classifyCareFts, moveCareJiraCard, readCareJiraCards } from "@/modules/pr-care/lib/jira";
@@ -354,7 +356,8 @@ export async function executeCareRound(
   const runAgent = deps.runAgent ?? runCareAgent;
   const readCard = deps.readCard ?? defaultReadCard;
   const openedCards = targets.length > 0 ? await (deps.listAllCards ?? listCareCards)().catch(() => []) : [];
-  await runPool(chains, CARE_AGENT_CONCURRENCY, async (chain) => {
+  const concurrency = Math.max(1, config.agentConcurrency || CARE_AGENT_CONCURRENCY);
+  await runPool(chains, concurrency, async (chain) => {
     for (const pr of chain) {
       const release = tryAcquireCareAgentLock(pr.key);
       if (!release) {
@@ -381,7 +384,9 @@ export async function executeCareRound(
         }
         agentRan.add(pr.key);
         log(`agente em ${pr.key} (${agentPr.pending.join(", ")})`);
-        graph = setCareAgentStatus(graph, pr.key, "running");
+        graph = setCareAgentStatus(graph, pr.key, "running", {
+          activity: ptBR.prCare.flow.activityStarting
+        });
         await pushLive("agents");
         let card: string | null = null;
         if (jira && pr.ft) {
@@ -392,7 +397,13 @@ export async function executeCareRound(
           agentId: config.agentId,
           model: config.model,
           card,
-          related: careRelatedWork(pr, stripped, openedCards)
+          related: careRelatedWork(pr, stripped, openedCards),
+          onActivity: (phrase) => {
+            graph = setCareAgentActivity(graph, pr.key, phrase);
+            if (deps.roundId) {
+              void publish({ roundId: deps.roundId, status: "running", graph, persist: false }).catch(() => undefined);
+            }
+          }
         });
         if (outcome.ok) {
           const { result, reopened } = splitReopenedItems(pr, outcome.result);
