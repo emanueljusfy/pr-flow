@@ -95,8 +95,7 @@ export type CarePending =
   | "recheck_wait"
   | "changes_requested"
   | "hygiene"
-  | "notify_ready"
-  | "manual_feedback";
+  | "notify_ready";
 
 /** Pending kinds that need the per-PR agent. */
 export const CARE_AGENT_PENDING: readonly CarePending[] = [
@@ -105,8 +104,7 @@ export const CARE_AGENT_PENDING: readonly CarePending[] = [
   "comments",
   "decision",
   "changes_requested",
-  "recheck_wait",
-  "manual_feedback"
+  "recheck_wait"
 ];
 
 /** Max chars for a wait line in the DM when falling back to `what`. */
@@ -194,7 +192,7 @@ export type CareRawPr = {
 };
 
 /** How the owner relates to an open item from the routine. */
-export type CareNeedKind = "decision" | "manual" | "wait";
+export type CareNeedKind = "decision" | "wait";
 
 export type CareDecisionItem = {
   id: string;
@@ -203,12 +201,16 @@ export type CareDecisionItem = {
   proposal?: string;
   /** One sentence on what gets done: published on the PR when the owner decides. */
   task?: string;
-  /** Only the owner can do it (close a PR, change another repo or PR, act on stg). */
-  manual?: boolean;
   /** Waiting on another PR or person; the owner has nothing to do now. */
   wait?: boolean;
   /** Short headline for the item; older state falls back to `task`/`what`. */
   title?: string;
+  /** Short summary of the reviewer's comment (not the full verbatim comment). */
+  commentSummary?: string;
+  /** Brief explanation of the technical/domain concept behind the comment. */
+  concept?: string;
+  /** How that concept applies specifically to this PR/project. */
+  projectApplication?: string;
   /** Blocks the merge (true) or not (false); unknown when omitted. */
   blocking?: boolean;
   /** GitHub login of who asked for it (reviewer, bot). */
@@ -219,55 +221,7 @@ export type CareDecisionItem = {
   steps?: string[];
   /** Suggested reply to post in the thread once the item is handled. */
   reply?: string;
-  /** Step-by-step for a manual item: where to run what, and what has to come back. */
-  runbook?: CareRunbook;
-  /** What came back from the owner or another agent for a manual item (newest wins). */
-  feedback?: CareFeedback;
-  /** Reply drafted from `feedback`; `feedbackAt` says which feedback it answers. */
-  draft?: CareDraft;
 };
-
-export const CARE_RUNBOOK_ENVS = ["local", "dev", "stg", "prd", "github", "jira", "other"] as const;
-export type CareRunbookEnv = (typeof CARE_RUNBOOK_ENVS)[number];
-
-export type CareRunbook = {
-  goal: string;
-  env: CareRunbookEnv;
-  steps: string[];
-  expected: string;
-  /** What has to come back to PR Flow (output, print, note). */
-  feedbackAsk: string;
-};
-
-export type CareFeedback = {
-  text: string;
-  source: "owner" | "agent";
-  /** ISO timestamp when it was stored. */
-  at: string;
-};
-
-export type CareDraft = {
-  text: string;
-  /** `ready`: a reply to post. `missing`: the feedback did not close the item; `text` says what is missing. */
-  status: "ready" | "missing";
-  at: string;
-  /** `at` of the feedback this draft answers. */
-  feedbackAt: string;
-};
-
-/** Longest feedback text accepted (command output fits here). */
-export const CARE_FEEDBACK_MAX = 20000;
-
-/** A manual item has feedback that no draft answers yet. */
-export function careFeedbackPending(item: Pick<CareDecisionItem, "manual" | "wait" | "feedback" | "draft">): boolean {
-  if (!item.manual || item.wait || !item.feedback) {
-    return false;
-  }
-  if (!item.draft) {
-    return true;
-  }
-  return Date.parse(item.draft.feedbackAt) < Date.parse(item.feedback.at);
-}
 
 /** How a history entry reads: plain, it raised a problem, or it cleared one. */
 export type CareDecisionHistoryTone = "neutral" | "problem" | "ok";
@@ -283,12 +237,9 @@ export const CARE_DECISION_HISTORY_MAX = 10;
 export const CARE_DECISION_STEPS_MAX = 8;
 
 /** Classify an item; missing flags (old state) mean decision. */
-export function careItemKind(item: Pick<CareDecisionItem, "manual" | "wait">): CareNeedKind {
+export function careItemKind(item: Pick<CareDecisionItem, "wait">): CareNeedKind {
   if (item.wait) {
     return "wait";
-  }
-  if (item.manual) {
-    return "manual";
   }
   return "decision";
 }
@@ -347,7 +298,7 @@ export type CareDecisions = {
 export type CareApplying = {
   ids: string[];
   startedAt: string;
-  source: "decision" | "round" | "feedback";
+  source: "decision" | "round";
 };
 
 /** What the routine remembers about one PR between rounds. */
@@ -432,13 +383,7 @@ export type CareResult = {
   commits: CareCommit[];
   pushed: boolean;
   /** Full list still with the owner; absent keeps the stored list. */
-  needsYou?: Array<
-    Omit<CareDecisionItem, "id" | "feedback" | "draft"> & {
-      id?: string;
-      /** Reply the agent wrote for a manual item that had feedback; the record adds `feedbackAt`. */
-      draft?: Pick<CareDraft, "text" | "status">;
-    }
-  >;
+  needsYou?: Array<Omit<CareDecisionItem, "id"> & { id?: string }>;
   waiting: string;
   summary: string;
 };
@@ -465,7 +410,7 @@ export type CareRelatedWork = {
   stacked: Array<{ url: string; title: string; ft: string | null }>;
 };
 
-export type CareRoundTrigger = "cron" | "manual" | "decision" | "feedback";
+export type CareRoundTrigger = "cron" | "manual" | "decision";
 export type CareRoundStatus = "running" | "succeeded" | "failed";
 
 export type PrCareConfigDto = {

@@ -451,12 +451,10 @@ describe("merge channel", () => {
 });
 
 describe("careItemKind", () => {
-  it("treats missing flags and decisao as decision, manual and wait as their kinds", () => {
+  it("treats missing flags as decision and wait as wait", () => {
     expect(careItemKind({})).toBe("decision");
-    expect(careItemKind({ manual: false, wait: false })).toBe("decision");
-    expect(careItemKind({ manual: true })).toBe("manual");
+    expect(careItemKind({ wait: false })).toBe("decision");
     expect(careItemKind({ wait: true })).toBe("wait");
-    expect(careItemKind({ wait: true, manual: true })).toBe("wait");
   });
 });
 
@@ -562,25 +560,6 @@ describe("buildCareDm", () => {
     expect(dm.thread).toEqual([]);
   });
 
-  it("DM only manual", () => {
-    const after = withDecision({
-      decisions: {
-        items: [{ id: "D1", what: "stg", task: "validar em stg a renovação da visibilidade", manual: true }],
-        since: "2026-12-15T12:30:25Z",
-        remindedOn: "2026-12-15",
-        lastId: 1
-      }
-    });
-    const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
-    const dm = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() });
-    expect(dm.main.buttons).toEqual([
-      { text: "Fazer jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }
-    ]);
-    expect(dm.main.text).toContain("validar em stg a renovação da visibilidade");
-    expect(dm.main.text).not.toContain("Decidir");
-    expect(dm.thread).toEqual([]);
-  });
-
   it("DM only wait", () => {
     const after = withDecision({
       decisions: {
@@ -625,12 +604,11 @@ describe("buildCareDm", () => {
     expect(dm.thread).toEqual([]);
   });
 
-  it("DM mixed kinds", () => {
+  it("DM mixed decision and wait kinds", () => {
     const after = withDecision({
       decisions: {
         items: [
           { id: "D1", what: "contrato", proposal: "Sugiro (a)" },
-          { id: "D2", what: "stg", task: "validar em stg", manual: true },
           { id: "D3", what: "falta o Leo", wait: true }
         ],
         since: "2026-12-15T12:30:25Z",
@@ -641,71 +619,12 @@ describe("buildCareDm", () => {
     const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
     const dm = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() });
     expect(dm.main.buttons).toEqual([
-      { text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" },
-      { text: "Fazer jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D2" }
+      { text: "Decidir jusfy-lawsuit-front#256 (1)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1" }
     ]);
     expect(dm.main.text).toContain("1 decisão(ões) nova(s)");
-    expect(dm.main.text).toContain("validar em stg");
     expect(dm.main.text).toContain("falta o Leo");
-    expect(dm.main.text).toMatch(/1 decisão, 1 ação/);
-    expect(dm.main.text).toContain("use o botão Decidir/Fazer");
-    expect(dm.thread).toEqual([]);
-  });
-
-  it("DM unchanged with manuals", () => {
-    const state = withDecision({
-      decisions: {
-        items: [
-          { id: "D1", what: "stg", task: "validar em stg a renovação da visibilidade", manual: true },
-          { id: "D2", what: "sre", task: "pedir ao SRE a permissão sqs:GetQueueAttributes nas DLQs", manual: true }
-        ],
-        since: "2026-12-15T12:30:25Z",
-        remindedOn: "2026-12-15",
-        lastId: 2
-      }
-    });
-    const prs = buildCareCollection([rawPr()], state, AUTHOR, NOW).prs;
-    const dm = buildCareDm({ ...base, prs, before: state, after: state, results: new Map() });
-    expect(dm.changed).toBe(false);
-    expect(dm.main.text).toContain("_sem mudança desde a última rodada_");
-    expect(dm.main.text).toContain("**Ação sua**");
-    expect(dm.main.text).toContain("validar em stg a renovação da visibilidade");
-    expect(dm.main.text).toContain("pedir ao SRE a permissão sqs:GetQueueAttributes nas DLQs");
-    expect(dm.main.buttons).toEqual([
-      { text: "Fazer jusfy-lawsuit-front#256 (2)", url: "http://localhost:3847/prs/decisoes?repo=jusfy-lawsuit-front&pr=256&ids=D1,D2" }
-    ]);
-    expect(dm.thread).toEqual([]);
-  });
-
-  it("DM decision copy counts", () => {
-    const after = withDecision({
-      decisions: {
-        items: [
-          { id: "D1", what: "a", proposal: "x" },
-          { id: "D2", what: "b", task: "fazer b", manual: true }
-        ],
-        since: "2026-12-10T12:00:00Z",
-        remindedOn: "2026-12-14",
-        lastId: 2
-      }
-    });
-    const before = withDecision({
-      decisions: {
-        items: [
-          { id: "D1", what: "a", proposal: "x" },
-          { id: "D2", what: "b", task: "fazer b", manual: true }
-        ],
-        since: "2026-12-10T12:00:00Z",
-        remindedOn: "2026-12-14",
-        lastId: 2
-      }
-    });
-    const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
-    const dm = buildCareDm({ ...base, prs, before, after, results: new Map() });
-    expect(dm.main.text).toContain("Esperando sua decisão");
-    expect(dm.main.text).toContain("Ação sua");
-    expect(dm.main.text).not.toContain("decisão(ões) nova(s)");
-    expect(dm.main.text).toMatch(/1 decisão, 1 ação/);
+    expect(dm.main.text).toContain("1 decisão");
+    expect(dm.main.text).toContain("use o botão Decidir");
     expect(dm.thread).toEqual([]);
   });
 
@@ -776,17 +695,6 @@ describe("buildCareDm", () => {
     expect(dm.thread).toEqual([]);
   });
 
-  it("puts Decidir/Fazer on the main message for manual items, without a thread dump", () => {
-    const after = withDecision({
-      decisions: { items: [{ ...decision, manual: true }], since: null, remindedOn: "2026-12-14", lastId: 1 }
-    });
-    const prs = buildCareCollection([rawPr()], after, AUTHOR, NOW).prs;
-    const dm = buildCareDm({ ...base, prs, before: careState(), after, results: new Map() });
-    expect(dm.main.buttons[0]?.text).toContain("Fazer");
-    expect(dm.main.text).toContain("ação(ões) pra você");
-    expect(dm.thread).toEqual([]);
-  });
-
   it("repeats waiting decisions on the daily reminder and reports unknown commands", () => {
     const state = withDecision({ decisions: { items: [decision], since: "2026-12-10T12:00:00Z", remindedOn: "2026-12-14", lastId: 1 } });
     const raw = rawPr({ conversation: [comment(3, AUTHOR, "recuso D9", "2026-12-15T13:26:24Z")] });
@@ -840,19 +748,39 @@ describe("agent contract", () => {
       repo: "x", numero: 1, conflito: "resolvido", ci: "inventado", threads: { T1: "resolvida" },
       commits: [{ url: "https://c", descricao: "merge" }, { url: "" }], empurrou: true,
       precisa_de_voce: [
-        { id: "d2", o_que: "a", link: "", proposta: null, fazer: "fechar o PR", tipo: "manual" },
+        {
+          id: "d2",
+          o_que: "a",
+          resumo_comentario: "Revisor pediu TTL explícito.",
+          conceito: "TTL limita crescimento de cache.",
+          aplicacao: "Evita estourar memória no Redis do serviço.",
+          link: "",
+          proposta: null,
+          fazer: "adicionar TTL",
+          tipo: "decisao",
+          bloqueante: true
+        },
         { id: "d3", o_que: "falta review", fazer: "esperar o Leo", tipo: "espera" },
         { id: "ruim", o_que: "b" }
       ],
       resumo: " ok "
     });
-    expect(parsed).toEqual({
+    expect(parsed).toMatchObject({
       conflict: "resolved", ci: undefined, threads: { T1: "resolvida" },
       commits: [{ url: "https://c", description: "merge" }], pushed: true,
       needsYou: [
-        { id: "D2", what: "a", link: undefined, proposal: undefined, task: "fechar o PR", manual: true, wait: undefined },
-        { id: "D3", what: "falta review", link: undefined, proposal: undefined, task: "esperar o Leo", manual: undefined, wait: true },
-        { id: undefined, what: "b", link: undefined, proposal: undefined, task: undefined, manual: undefined, wait: undefined }
+        {
+          id: "D2",
+          what: "a",
+          commentSummary: "Revisor pediu TTL explícito.",
+          concept: "TTL limita crescimento de cache.",
+          projectApplication: "Evita estourar memória no Redis do serviço.",
+          task: "adicionar TTL",
+          blocking: true,
+          wait: undefined
+        },
+        { id: "D3", what: "falta review", task: "esperar o Leo", wait: true },
+        { id: undefined, what: "b", wait: undefined }
       ],
       waiting: "", summary: "ok"
     });
@@ -860,17 +788,19 @@ describe("agent contract", () => {
     expect(careAgentResultSchema.safeParse({ precisa_de_voce: [{ o_que: "" }] }).success).toBe(false);
   });
 
-  it("documents decisao manual espera", () => {
+  it("documents decisao and espera plus summary/concept/application fields", () => {
     const pr = computeCarePr(rawPr(), withDecision(), AUTHOR, NOW);
     const prompt = buildCareAgentPrompt({
       pr,
       card: null,
       paths: { reposRoot: "/r", workDir: "/w", resultFile: "/w/r.json", baseUrl: "http://app" }
     });
-    expect(prompt).toContain("tipo\":\"decisao|manual|espera\"");
+    expect(prompt).toContain('tipo":"decisao|espera"');
     expect(prompt).toContain("`espera`");
-    expect(prompt).toContain("`manual`");
     expect(prompt).toContain("`decisao`");
+    expect(prompt).toContain("`resumo_comentario`");
+    expect(prompt).toContain("`conceito`");
+    expect(prompt).toContain("`aplicacao`");
     expect(prompt).toContain("reavaliar_espera");
     expect(prompt).toContain("`fazer` é obrigatório em todo item");
   });
@@ -933,7 +863,6 @@ describe("agent contract", () => {
     expect(prompt).toContain(`curl -s -X POST http://app/api/prs/care/jira-comment`);
     expect(prompt).toContain("D<n> aceito → comentário em FT-…");
     expect(prompt).toContain("abrir card ou comentar no card do PR pelo PR Flow no passo 5b");
-    expect(prompt).toContain("mover card ou editar descrição no Jira");
   });
 
   it("shows the agent what was already said, decided and started elsewhere", () => {
@@ -1054,7 +983,7 @@ describe("stale review thread decision pruning", () => {
         applying: { ids: ["D5", "D6"], startedAt: NOW.toISOString(), source: "decision" },
         decisions: {
           items: [
-            { id: "D4", what: "Checklist em prd", link: conversationUrl, manual: true },
+            { id: "D4", what: "Checklist em prd", link: conversationUrl },
             { id: "D5", what: "CodeRabbit outdated", link: outdatedUrl },
             { id: "D6", what: "Thread resolvida fora do fluxo", link: resolvedUrl },
             { id: "D9", what: "Thread ainda ativa", link: activeThreadUrl }

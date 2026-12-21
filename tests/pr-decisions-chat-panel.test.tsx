@@ -30,7 +30,6 @@ const item = (
   proposal: "proposta",
   link: null,
   task: null,
-  manual: false,
   wait: false,
   status,
   ...extra
@@ -50,7 +49,7 @@ describe("PrDecisionsChatPanel", () => {
   it("Conversar visibility", () => {
     renderForm([
       item("D1", { state: "open" }),
-      item("D2", { state: "open" }, { manual: true, task: "fazer X" }),
+      item("D2", { state: "open" }, { task: "fazer X" }),
       item("D3", { state: "open" }, { wait: true }),
       item("D4", { state: "decided", action: "accept", commentUrl }),
       item("D5", { state: "closed" })
@@ -195,9 +194,7 @@ describe("PrDecisionsChatPanel", () => {
 
     renderForm([
       item("D1", { state: "open" }, { task: "renomear" }),
-      item("D2", { state: "open" }, { manual: true, task: "fechar #258" }),
-      item("D3", { state: "open" }, { task: "outra decisão" }),
-      item("D4", { state: "open" }, { manual: true, task: "outra manual" })
+      item("D3", { state: "open" }, { task: "outra decisão" })
     ]);
     fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D1" }));
     fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "?" } });
@@ -214,50 +211,22 @@ describe("PrDecisionsChatPanel", () => {
     fireEvent.click(screen.getByRole("button", { name: "Aplicar Recusar" }));
     expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/\*\*Não vou fazer:\*\* outra decisão/);
 
-    fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D2" }));
-    fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "e o D2?" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Aplicar Já fiz" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Aplicar Já fiz" }));
-    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/\*\*Já fiz:\*\*/);
-
-    fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D4" }));
-    fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "recusar manual" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Aplicar Recusar" })).toBeInTheDocument());
-    fireEvent.click(screen.getByRole("button", { name: "Aplicar Recusar" }));
-    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/\*\*Não vou fazer:\*\* outra manual/);
-
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === "/api/prs/decisions")).toBe(false);
   });
 
   it("ignores incompatible suggestion", async () => {
-    vi.mocked(fetch)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ reply: "Já fiz?", suggestion: { action: "done" } })
-      } as Response)
-      .mockResolvedValueOnce({
-        ok: true,
-        json: async () => ({ reply: "Aceite?", suggestion: { action: "accept" } })
-      } as Response);
+    vi.mocked(fetch).mockResolvedValueOnce({
+      ok: true,
+      json: async () => ({ reply: "Já fiz?", suggestion: { action: "done" } })
+    } as Response);
 
-    renderForm([
-      item("D1", { state: "open" }),
-      item("D2", { state: "open" }, { manual: true, task: "X" })
-    ]);
+    renderForm([item("D1", { state: "open" })]);
     fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D1" }));
     fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "?" } });
     fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
 
     await waitFor(() => expect(screen.getByText("Já fiz?")).toBeInTheDocument());
     expect(screen.queryByRole("button", { name: "Aplicar Já fiz" })).not.toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: "Conversar sobre o item D2" }));
-    fireEvent.change(screen.getByLabelText("Mensagem do chat"), { target: { value: "aceitar?" } });
-    fireEvent.click(screen.getByRole("button", { name: "Enviar" }));
-    await waitFor(() => expect(screen.getByText("Aceite?")).toBeInTheDocument());
-    expect(screen.queryByRole("button", { name: "Aplicar Aceitar" })).not.toBeInTheDocument();
   });
 
   it("reply without suggestion", async () => {

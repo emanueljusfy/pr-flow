@@ -219,7 +219,6 @@ describe("careGraphToFlowElements ticket groups", () => {
         ft: "FT-677",
         pending: ["comments"],
         decisionIds: ["D1"],
-        actionIds: ["D2"],
         hasWait: true,
         status: "succeeded",
         summary: "D9 já estava aplicado em d1e30a5c..."

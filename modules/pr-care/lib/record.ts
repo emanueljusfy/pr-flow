@@ -40,43 +40,6 @@ export function assignDecisionIds(
 
 const SETTLED_MAX = 20;
 
-/**
- * Keeps what PR Flow owns on an item when the agent rewrites the list: the feedback the owner or
- * another agent sent, and the runbook. The draft comes from the agent, tied to the feedback it saw
- * when the run started (`snapshot`), so a feedback sent mid-run stays pending for the next run.
- */
-function mergeOwnerFields(
-  item: CareDecisionItem,
-  agentDraft: Pick<NonNullable<CareDecisionItem["draft"]>, "text" | "status"> | undefined,
-  previous: readonly CareDecisionItem[],
-  snapshot: readonly CareDecisionItem[],
-  now: Date
-): CareDecisionItem {
-  const before = previous.find((entry) => entry.id === item.id);
-  const answered = snapshot.find((entry) => entry.id === item.id)?.feedback?.at;
-  const runbook = item.runbook ?? before?.runbook;
-  const feedback = before?.feedback;
-  let draft = before?.draft;
-  if (answered) {
-    if (agentDraft) {
-      draft = { ...agentDraft, at: now.toISOString(), feedbackAt: answered };
-    } else if (draft?.feedbackAt !== answered) {
-      draft = {
-        text: "O retorno chegou, mas a rotina não fechou a resposta. Conferir o retorno e o que falta em o que.",
-        status: "missing",
-        at: now.toISOString(),
-        feedbackAt: answered
-      };
-    }
-  }
-  return {
-    ...item,
-    ...(runbook ? { runbook } : {}),
-    ...(feedback ? { feedback } : {}),
-    ...(draft ? { draft } : {})
-  };
-}
-
 /** Takes an item off the owner's list after it was answered from PR Flow, and records it as settled. */
 export function settleCareManualItem(state: CareState, key: string, settled: CareSettledDecision): CareState {
   const next: CareState = structuredClone(state);
@@ -225,20 +188,7 @@ export function applyCareRound(input: {
       );
       const previous = seen.decisions;
       const lastId = Math.max(previous?.lastId ?? 0, seen.lastDecisionId ?? 0);
-      const withIds = assignDecisionIds(
-        activeNeedsYou.map((item) => ({ ...item, draft: undefined })),
-        previous?.items ?? [],
-        lastId
-      );
-      const items = withIds.map((item, index) =>
-        mergeOwnerFields(
-          item,
-          activeNeedsYou[index]?.draft,
-          previous?.items ?? [],
-          pr.decisions,
-          now
-        )
-      );
+      const items = assignDecisionIds(activeNeedsYou, previous?.items ?? [], lastId);
       const usedId = Math.max(lastId, ...items.map((item) => idNumber(item.id)));
       if (usedId > 0) {
         seen.lastDecisionId = usedId;

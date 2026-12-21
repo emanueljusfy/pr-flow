@@ -15,8 +15,10 @@ const APPROVAL = "https://github.com/jusfy/jusfy-lawsuit/pull/677#pullrequestrev
 const detailed = {
   id: "D4",
   what: "O Leo quer confirmação das envs do consumir-prazos em prd.",
+  commentSummary: "Leo pediu confirmação das envs em prd antes do merge.",
+  concept: "Envs de produção precisam estar provisionadas antes do deploy.",
+  projectApplication: "O consumir-prazos valida essas envs na subida.",
   task: "conferir as envs do consumir-prazos em prd",
-  manual: true,
   title: "Conferir as envs do consumir-prazos em prd",
   blocking: true,
   requestedBy: "leocaldeirajusfy",
@@ -35,8 +37,11 @@ describe("decision item details from the agent", () => {
         {
           id: "d4",
           o_que: detailed.what,
+          resumo_comentario: detailed.commentSummary,
+          conceito: detailed.concept,
+          aplicacao: detailed.projectApplication,
           fazer: detailed.task,
-          tipo: "manual",
+          tipo: "decisao",
           titulo: ` ${detailed.title} `,
           bloqueante: true,
           pedido_por: "leocaldeirajusfy",
@@ -118,8 +123,11 @@ describe("decision item details from the agent", () => {
     const [item] = toAgentPr(pr).decisoes as Array<Record<string, unknown>>;
     expect(item).toMatchObject({
       id: "D4",
-      tipo: "manual",
+      tipo: "decisao",
       titulo: detailed.title,
+      resumo_comentario: detailed.commentSummary,
+      conceito: detailed.concept,
+      aplicacao: detailed.projectApplication,
       bloqueante: true,
       pedido_por: "leocaldeirajusfy",
       historico: [

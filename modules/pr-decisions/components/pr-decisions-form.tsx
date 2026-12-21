@@ -1,7 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useMemo, useState } from "react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Surface } from "@/components/ui/surface";
@@ -18,7 +17,6 @@ import {
 } from "@/modules/pr-decisions/components/pr-decisions-item-card";
 import { buildPrDecisionComment } from "@/modules/pr-decisions/lib/pr-decisions-comment";
 import { withoutPrDecisionMarkers } from "@/modules/pr-decisions/lib/pr-decisions-commands";
-import { careFeedbackPending } from "@/modules/pr-care/lib/domain";
 import type { PrDecision } from "@/modules/pr-decisions/lib/pr-decisions-validation";
 
 export type { PrDecisionsFormItem } from "@/modules/pr-decisions/components/pr-decisions-item-card";
@@ -49,32 +47,9 @@ export function PrDecisionsForm({
   const [error, setError] = useState<string | null>(null);
   const [chatItemId, setChatItemId] = useState<string | null>(null);
   const [chatById, setChatById] = useState<Record<string, PrDecisionsChatMessage[]>>({});
-  const [replyUrls, setReplyUrls] = useState<Record<string, string>>({});
-  const router = useRouter();
-
-  const analyzing = useMemo(
-    () =>
-      items.some(
-        (item) =>
-          item.status.state === "open" &&
-          careFeedbackPending({ manual: item.manual, wait: item.wait, feedback: item.feedback ?? undefined, draft: item.draft ?? undefined })
-      ),
-    [items]
-  );
-
-  // While a manual item waits for the routine to draft its reply, reload the page data every few seconds.
-  useEffect(() => {
-    if (!analyzing) {
-      return;
-    }
-    const timer = setInterval(() => router.refresh(), 5000);
-    return () => clearInterval(timer);
-  }, [analyzing, router]);
 
   const openItems = useMemo(() => items.filter((item) => item.status.state === "open"), [items]);
   const actionableItems = useMemo(() => openItems.filter((item) => !item.wait), [openItems]);
-  const acceptable = useMemo(() => actionableItems.filter((item) => !item.manual), [actionableItems]);
-  const manuals = useMemo(() => actionableItems.filter((item) => item.manual), [actionableItems]);
 
   const chatItem = useMemo(
     () => (chatItemId ? actionableItems.find((item) => item.id === chatItemId) ?? null : null),
@@ -86,7 +61,7 @@ export function PrDecisionsForm({
     const missing: string[] = [];
     for (const item of actionableItems) {
       const choice = choices[item.id] ?? "none";
-      if (choice === "accept" || choice === "reject" || choice === "done") {
+      if (choice === "accept" || choice === "reject") {
         list.push({ id: item.id, action: choice });
       } else if (choice === "other") {
         const text = (texts[item.id] ?? "").replace(/[\r\n]+/g, " ").trim();
@@ -104,58 +79,7 @@ export function PrDecisionsForm({
   const canSubmit = !posted && !submitting && decisions.length > 0 && missingText.length === 0;
   const decidedCount = actionableItems.filter((item) => choices[item.id]).length;
   const progress = actionableItems.length > 0 ? Math.round((decidedCount / actionableItems.length) * 100) : 0;
-  const markAllLabel =
-    acceptable.length > 0 && manuals.length > 0
-      ? copy.markAllMixed
-      : manuals.length > 0
-        ? copy.markAllDone
-        : copy.acceptAll;
-
-  async function sendFeedback(id: string, text: string): Promise<boolean> {
-    const response = await fetch("/api/prs/care/actions/feedback", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo, pr, id, text, source: "owner" })
-    });
-    const payload = (await response.json().catch(() => ({}))) as { error?: string };
-    if (!response.ok) {
-      toast.error(payload.error ?? ptBR.prDecisions.manual.errors.feedback);
-      return false;
-    }
-    toast.success(ptBR.prDecisions.manual.feedbackSent);
-    router.refresh();
-    return true;
-  }
-
-  async function postReply(id: string, text: string): Promise<boolean> {
-    const response = await fetch("/api/prs/care/actions/reply", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ repo, pr, id, text })
-    });
-    const payload = (await response.json().catch(() => ({}))) as {
-      error?: string;
-      replyUrl?: string | null;
-      rereview?: string[];
-      rereviewError?: string;
-    };
-    if (!response.ok) {
-      toast.error(payload.error ?? ptBR.prDecisions.manual.errors.reply);
-      return false;
-    }
-    if (payload.replyUrl) {
-      setReplyUrls((current) => ({ ...current, [id]: payload.replyUrl as string }));
-    }
-    toast.success(ptBR.prDecisions.manual.replyPosted);
-    if (payload.rereview && payload.rereview.length > 0) {
-      toast.success(ptBR.prDecisions.manual.replyRequested(payload.rereview.join(", ")));
-    }
-    if (payload.rereviewError) {
-      toast.error(ptBR.prDecisions.manual.replyRereviewFailed);
-    }
-    router.refresh();
-    return true;
-  }
+  const markAllLabel = copy.acceptAll;
 
   function choose(id: string, choice: PrDecisionsChoice) {
     setChoices((current) => ({ ...current, [id]: choice }));
@@ -164,8 +88,7 @@ export function PrDecisionsForm({
   function markAll() {
     setChoices((current) => ({
       ...current,
-      ...Object.fromEntries(acceptable.map((item) => [item.id, "accept" as const])),
-      ...Object.fromEntries(manuals.map((item) => [item.id, "done" as const]))
+      ...Object.fromEntries(actionableItems.map((item) => [item.id, "accept" as const]))
     }));
   }
 
@@ -219,8 +142,6 @@ export function PrDecisionsForm({
                 onChoose={(choice) => choose(item.id, choice)}
                 onText={(text) => setTexts((current) => ({ ...current, [item.id]: text }))}
                 onOpenChat={() => setChatItemId(item.id)}
-                manualHandlers={{ onSendFeedback: sendFeedback, onPostReply: postReply }}
-                replyUrl={replyUrls[item.id] ?? null}
               />
             </li>
           ))}
@@ -244,7 +165,7 @@ export function PrDecisionsForm({
                 what: chatItem.what,
                 proposal: chatItem.proposal,
                 task: chatItem.task,
-                manual: chatItem.manual,
+                manual: false,
                 link: chatItem.link
               }}
               messages={chatById[chatItem.id] ?? []}

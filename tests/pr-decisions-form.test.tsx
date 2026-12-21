@@ -30,7 +30,6 @@ const item = (
   proposal: null,
   link: null,
   task: null,
-  manual: false,
   wait: false,
   status,
   ...extra
@@ -61,45 +60,6 @@ describe("PrDecisionsForm", () => {
     expect(screen.getByRole("button", { name: "Comentar no PR" })).toBeEnabled();
   });
 
-  it("offers done instead of accept on a manual item", () => {
-    renderForm([item("D2", { state: "open" }, { task: "fechar o #258", manual: true })]);
-
-    expect(screen.getByText(/Só você consegue fazer isso/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Aceitar" })).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Aceitar tudo" })).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Já fiz" }));
-    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(/^\*\*Já fiz:\*\* fechar o #258$/);
-  });
-
-  it("marks every manual item as done when only manual items are open", () => {
-    renderForm([
-      item("D1", { state: "open" }, { task: "conferir as envs", manual: true }),
-      item("D2", { state: "open" }, { task: "rodar o EXPLAIN", manual: true })
-    ]);
-
-    expect(screen.getByText("0 de 2 decididos")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Marcar tudo como “Já fiz”" }));
-    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(
-      /^\*\*Já fiz:\*\* conferir as envs\s+\*\*Já fiz:\*\* rodar o EXPLAIN$/
-    );
-    expect(screen.getByText("2 de 2 decididos")).toBeInTheDocument();
-    expect(screen.getByRole("progressbar", { name: "Progresso" })).toHaveAttribute("aria-valuenow", "100");
-  });
-
-  it("accepts decisions and marks manual items done together on a mixed PR", () => {
-    renderForm([
-      item("D1", { state: "open" }, { task: "abrir um card" }),
-      item("D2", { state: "open" }, { task: "fechar o #258", manual: true }),
-      item("D3", { state: "open" }, { what: "esperando o Leo", wait: true })
-    ]);
-
-    fireEvent.click(screen.getByRole("button", { name: "Aceitar e marcar tudo como feito" }));
-    expect(screen.getByLabelText("Comentário que vai sair")).toHaveTextContent(
-      /^\*\*Vou fazer:\*\* abrir um card\s+\*\*Já fiz:\*\* fechar o #258$/
-    );
-    expect(screen.getByText("2 de 2 decididos")).toBeInTheDocument();
-  });
-
   it("tells apart an item still waiting from one left out on purpose", () => {
     renderForm([item("D1", { state: "open" }, { task: "abrir um card" })]);
 
@@ -113,15 +73,17 @@ describe("PrDecisionsForm", () => {
     expect(screen.getByText("Vai no comentário como recusado")).toBeInTheDocument();
   });
 
-  it("shows the details the routine wrote for an item", async () => {
+  it("shows the details the routine wrote for an item including summary, concept, and project application", async () => {
     const writeText = vi.fn().mockResolvedValue(undefined);
     Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
     const review = "https://github.com/jusfy/jusfy-lawsuit/pull/677#pullrequestreview-1";
     renderForm([
       item("D4", { state: "open" }, {
-        what: "O Leo quer confirmação das envs em prd.",
+        what: "Texto bruto antigo",
+        commentSummary: "O Leo quer confirmação das envs em prd antes do merge.",
+        concept: "Variáveis de ambiente em produção precisam existir antes do deploy para evitar crash no startup.",
+        projectApplication: "O serviço consumir-prazos lê essas envs na inicialização do worker.",
         task: "conferir as envs",
-        manual: true,
         title: "Conferir as envs do consumir-prazos em prd",
         blocking: true,
         requestedBy: "leocaldeirajusfy",
@@ -132,7 +94,13 @@ describe("PrDecisionsForm", () => {
     ]);
 
     expect(screen.getByRole("heading", { name: "Conferir as envs do consumir-prazos em prd" })).toBeInTheDocument();
-    expect(screen.getByText("O Leo quer confirmação das envs em prd.")).toBeInTheDocument();
+    expect(screen.getByText("Resumo do comentário")).toBeInTheDocument();
+    expect(screen.getByText("O Leo quer confirmação das envs em prd antes do merge.")).toBeInTheDocument();
+    expect(screen.queryByText("Texto bruto antigo")).not.toBeInTheDocument();
+    expect(screen.getByText("Conceito")).toBeInTheDocument();
+    expect(screen.getByText(/evitar crash no startup/)).toBeInTheDocument();
+    expect(screen.getByText("Como se aplica ao projeto")).toBeInTheDocument();
+    expect(screen.getByText(/consumir-prazos lê essas envs/)).toBeInTheDocument();
     expect(screen.getByText("Bloqueante")).toBeInTheDocument();
     expect(screen.getByText("Pedido por leocaldeirajusfy")).toBeInTheDocument();
     expect(screen.getByRole("link", { name: "Review 13:38" })).toHaveAttribute("href", review);
@@ -174,11 +142,5 @@ describe("PrDecisionsForm", () => {
     expect(screen.queryByRole("button", { name: "Recusar" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Já fiz" })).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Aceitar tudo" })).toBeDisabled();
-  });
-
-  it("manual item copy", () => {
-    renderForm([item("D2", { state: "open" }, { task: "pedir permissão ao SRE", manual: true })]);
-    expect(screen.getByText(/Só você consegue fazer isso/)).toBeInTheDocument();
-    expect(screen.queryByText(/decisão/i)).not.toBeInTheDocument();
   });
 });

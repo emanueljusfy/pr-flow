@@ -369,28 +369,52 @@ describe("CareAgentNode links", () => {
     expect(screen.queryByText(copy.decide)).toBeNull();
   });
 
-  it("shows Fazer when actionIds present", () => {
-    render(
+  it("styles Decidir button red when at least one decision is blocking", () => {
+    const { rerender } = render(
       <CareAgentNode
-        id="agent:repo#act"
+        id="agent:repo#blk"
         data={{
-          id: "agent:repo#act",
-          prKey: "repo#act",
+          id: "agent:repo#blk",
+          prKey: "repo#blk",
           repo: "repo",
           number: 20,
           ft: "FT-1",
           pending: ["decision"],
-          actionIds: ["D2"],
+          decisionIds: ["D1"],
+          hasBlockingDecision: true,
           status: "watching",
-          label: "repo#act"
+          label: "repo#blk"
         }}
         type="careAgent"
         {...nodeChrome}
       />
     );
-    expect(screen.getByTestId("care-agent-badge-action-repo#act")).toHaveTextContent(copy.pendingActionBadge);
-    expect(screen.getByRole("button", { name: copy.actionAria("repo#act") })).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: copy.decideAria("repo#act") })).toBeNull();
+    const blockingButton = screen.getByTestId("care-agent-decide-repo#blk");
+    expect(blockingButton).toHaveAttribute("data-blocking", "true");
+    expect(blockingButton.className).toContain("226,85,96");
+
+    rerender(
+      <CareAgentNode
+        id="agent:repo#blk"
+        data={{
+          id: "agent:repo#blk",
+          prKey: "repo#blk",
+          repo: "repo",
+          number: 20,
+          ft: "FT-1",
+          pending: ["decision"],
+          decisionIds: ["D1"],
+          hasBlockingDecision: false,
+          status: "watching",
+          label: "repo#blk"
+        }}
+        type="careAgent"
+        {...nodeChrome}
+      />
+    );
+    const normalButton = screen.getByTestId("care-agent-decide-repo#blk");
+    expect(normalButton).not.toHaveAttribute("data-blocking");
+    expect(normalButton.className).not.toContain("226,85,96");
   });
 
   it("shows wait badge without Decidir or Fazer", () => {
