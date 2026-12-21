@@ -85,18 +85,13 @@ function waitingDetail(pr: CarePr, result: CareResult | undefined): string {
   return parts.join("; ") || "a confirmar";
 }
 
-function itemTaskLine(item: CareDecisionItem): string {
-  return (item.task ?? item.what).replace(/\s+/g, " ").trim();
-}
-
-/** Owner decisions/actions open in pr-flow via the main Decidir/Fazer buttons — no long thread dump. */
+/** Owner decisions open in pr-flow via the main Decidir buttons — no long thread dump. */
 
 function pushPrButtons(
   buttons: CareDmButton[],
   baseUrl: string,
   pr: Pick<CarePr, "repo" | "number">,
-  decisions: readonly CareDecisionItem[],
-  manuals: readonly CareDecisionItem[]
+  decisions: readonly CareDecisionItem[]
 ): void {
   if (decisions.length > 0) {
     buttons.push({
@@ -104,16 +99,10 @@ function pushPrButtons(
       url: decideUrl(baseUrl, pr, decisions.map((item) => item.id))
     });
   }
-  if (manuals.length > 0) {
-    buttons.push({
-      text: `Fazer ${pr.repo}#${pr.number} (${manuals.length})`.slice(0, 75),
-      url: decideUrl(baseUrl, pr, manuals.map((item) => item.id))
-    });
-  }
 }
 
 /**
- * The owner DM of a round: a table with every open PR and Decidir/Fazer buttons.
+ * The owner DM of a round: a table with every open PR and Decidir buttons.
  * Decision detail lives in `/prs/decisoes` — the DM only links there. Nothing changed → idle line.
  */
 export function buildCareDm(input: CareDmInput): CareDm {
@@ -122,11 +111,9 @@ export function buildCareDm(input: CareDmInput): CareDm {
   const rows: Row[] = [];
   const thread: CareDmMessage[] = [];
   const buttons: CareDmButton[] = [];
-  const openManualLines: string[] = [];
   const openWaitLines: string[] = [];
   let changed = false;
   let openDecisions = 0;
-  let openActions = 0;
 
   for (const pr of prs) {
     const result = results.get(pr.key);
@@ -139,13 +126,10 @@ export function buildCareDm(input: CareDmInput): CareDm {
     const decisionsState = after.prs[pr.key]?.decisions;
     const items = decisionsState?.items ?? [];
     const decisionItems = items.filter((item) => careItemKind(item) === "decision");
-    const manualItems = items.filter((item) => careItemKind(item) === "manual");
     const waitItems = items.filter((item) => careItemKind(item) === "wait");
     const freshDecisions = decisionItems.filter((item) => !previousIds.has(item.id));
-    const freshManuals = manualItems.filter((item) => !previousIds.has(item.id));
     const freshWaits = waitItems.filter((item) => !previousIds.has(item.id));
     const waitingDecisions = decisionItems.filter((item) => previousIds.has(item.id));
-    const waitingManuals = manualItems.filter((item) => previousIds.has(item.id));
     const waitingWaits = waitItems.filter((item) => previousIds.has(item.id));
     const reminder = pr.pending.includes("remind_decision");
     const stillReady = pr.ready && items.length === 0 && !fixed(result);
@@ -159,12 +143,6 @@ export function buildCareDm(input: CareDmInput): CareDm {
     if (freshDecisions.length > 0) {
       ownerNotes.push(`${freshDecisions.length} decisão(ões) nova(s)`);
       openDecisions += freshDecisions.length;
-    }
-    if (freshManuals.length > 0) {
-      ownerNotes.push(
-        `${freshManuals.length} ação(ões) pra você: ${freshManuals.map(itemTaskLine).join("; ")}`
-      );
-      openActions += freshManuals.length;
     }
     if (pr.pending.includes("no_ft")) {
       ownerNotes.push("sem FT no título, na branch ou no corpo");
@@ -183,11 +161,6 @@ export function buildCareDm(input: CareDmInput): CareDm {
       const since = decisionsState?.since ? careShortDay(new Date(decisionsState.since)) : "?";
       row(2, "⏳ Esperando sua decisão", `desde ${since} (responda no próprio PR ou no botão Decidir)`);
       openDecisions += waitingDecisions.length;
-      changed ||= reminder;
-    }
-    if (waitingManuals.length > 0) {
-      row(2, "🙋 Ação sua", waitingManuals.map(itemTaskLine).join("; "));
-      openActions += waitingManuals.length;
       changed ||= reminder;
     }
     if (freshWaits.length > 0 || waitingWaits.length > 0) {
@@ -215,10 +188,7 @@ export function buildCareDm(input: CareDmInput): CareDm {
       thread.push({ text: `Comando ${command.id} não reconhecido em ${prLink(pr)} ([comentário](${command.commentUrl})).`, buttons: [] });
       changed = true;
     }
-    pushPrButtons(buttons, baseUrl, pr, decisionItems, manualItems);
-    for (const item of manualItems) {
-      openManualLines.push(`- ${prLink(pr)}: ${itemTaskLine(item)}`);
-    }
+    pushPrButtons(buttons, baseUrl, pr, decisionItems);
     for (const item of waitItems) {
       openWaitLines.push(`- ${prLink(pr)}: ${careWaitDetail(item)}`);
     }
@@ -249,9 +219,6 @@ export function buildCareDm(input: CareDmInput): CareDm {
   const title = `**Seus PRs** · ${careStamp(now)}`;
   if (!changed) {
     const idleBlocks = [`${title} · _sem mudança desde a última rodada_`];
-    if (openManualLines.length > 0) {
-      idleBlocks.push(["**Ação sua**", ...openManualLines].join("\n"));
-    }
     if (openWaitLines.length > 0) {
       idleBlocks.push(["**Esperando**", ...openWaitLines].join("\n"));
     }
@@ -264,21 +231,9 @@ export function buildCareDm(input: CareDmInput): CareDm {
       ["| Situação | PR | Time | FT | Detalhe |", "|---|---|---|---|---|", ...rows.sort((a, b) => a.rank - b.rank).map((r) => r.line)].join("\n")
     );
   }
-  const openBits: string[] = [];
   if (openDecisions > 0) {
-    openBits.push(`${openDecisions} ${openDecisions === 1 ? "decisão" : "decisões"}`);
-  }
-  if (openActions > 0) {
-    openBits.push(`${openActions} ${openActions === 1 ? "ação" : "ações"}`);
-  }
-  if (openBits.length > 0) {
-    const buttonHint =
-      openDecisions > 0 && openActions > 0
-        ? "Decidir/Fazer"
-        : openActions > 0
-          ? "Fazer"
-          : "Decidir";
-    blocks.push(`🙋 **${openBits.join(", ")}** — use o botão ${buttonHint}`);
+    const label = `${openDecisions} ${openDecisions === 1 ? "decisão" : "decisões"}`;
+    blocks.push(`🙋 **${label}** — use o botão Decidir`);
   }
   if (laneLines.length > 0) {
     blocks.push(["**Jira**", ...laneLines].join("\n"));

@@ -6,7 +6,6 @@ import {
   CARE_AGENT_NON_WORK_STATUSES,
   CARE_ORCHESTRATOR_ID,
   careAgentAwaitingApproval,
-  careAgentHasPendingAction,
   careAgentHasPendingDecision,
   careAgentHasPendingWait,
   careTicketNodeId,
@@ -155,7 +154,6 @@ export function careTicketGroupWidth(prCount: number): number {
 
 function countAgentBadges(agent: CareLiveAgentNode): number {
   const pendingDecision = careAgentHasPendingDecision(agent);
-  const pendingAction = careAgentHasPendingAction(agent);
   const pendingWait = careAgentHasPendingWait(agent);
   const awaitingApproval = careAgentAwaitingApproval(agent);
   let count = 0;
@@ -163,9 +161,6 @@ function countAgentBadges(agent: CareLiveAgentNode): number {
     count += 1;
   }
   if (pendingDecision) {
-    count += 1;
-  }
-  if (pendingAction) {
     count += 1;
   }
   if (pendingWait) {
@@ -179,7 +174,7 @@ function countAgentBadges(agent: CareLiveAgentNode): number {
       continue;
     }
     if (
-      (pendingDecision || pendingAction || pendingWait) &&
+      (pendingDecision || pendingWait) &&
       (item === "decision" || item === "remind_decision" || item === "recheck_wait")
     ) {
       continue;
@@ -191,13 +186,13 @@ function countAgentBadges(agent: CareLiveAgentNode): number {
 
 /**
  * Conservative height estimate for an agent card so its parent ticket group
- * always fits badges, Decidir/Fazer buttons, summary and error without
+ * always fits badges, Decidir button, summary and error without
  * clamping or overlapping the ticket header or the next row.
  */
 export function careAgentCardHeight(agent: CareLiveAgentNode): number {
   const badgeCount = countAgentBadges(agent);
   const badgeRows = badgeCount <= 3 ? badgeCount : Math.ceil(badgeCount * 0.75);
-  const hasButtons = (agent.decisionIds?.length ?? 0) > 0 || (agent.actionIds?.length ?? 0) > 0;
+  const hasButtons = (agent.decisionIds?.length ?? 0) > 0;
   let height = 66; // vertical padding + border + title + repo/status + safety buffer
   if (agent.status === "running") {
     height += 34; // command-line activity box shown below "rodando"

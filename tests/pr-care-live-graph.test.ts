@@ -5,7 +5,6 @@ import {
   CARE_ORCHESTRATOR_PHASES,
   buildCareAgentGraph,
   careAgentAwaitingApproval,
-  careAgentHasPendingAction,
   careAgentHasPendingDecision,
   careAgentHasPendingWait,
   careAgentNodeId,
@@ -82,26 +81,35 @@ describe("care live graph agent nodes", () => {
     expect(graph.agents.find((node) => node.prKey === b.key)).toMatchObject({ status: "failed", error: "timeout" });
   });
 
-  it("publishes decision and action ids by kind", () => {
+  it("publishes decision ids, blocking flag, and wait flag by kind", () => {
     const mixed = asCarePr({
       repo: "jusfy-lawsuit-front",
       number: 256,
       pending: ["decision"],
       decisions: [
-        { id: "D1", what: "Muda contrato" },
-        { id: "D2", what: "Ajusta host", manual: true },
+        { id: "D1", what: "Muda contrato", blocking: true },
+        { id: "D2", what: "Sugestão opcional", blocking: false },
         { id: "D3", what: "Falta o Leo", wait: true }
       ]
     });
+    const nonBlocking = asCarePr({
+      repo: "jusfy-lawsuit",
+      number: 10,
+      pending: ["decision"],
+      decisions: [{ id: "D1", what: "Sugestão", blocking: false }]
+    });
     const without = asCarePr({ repo: "other", number: 1, pending: ["ci"], decisions: [] });
-    const graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [[mixed], [without]]);
+    const graph = buildCareAgentGraph(emptyCareLiveGraph("agents"), [[mixed], [nonBlocking], [without]]);
     const node = graph.agents.find((agent) => agent.prKey === mixed.key);
+    const nonBlockingNode = graph.agents.find((agent) => agent.prKey === nonBlocking.key);
 
-    expect(node?.decisionIds).toEqual(["D1"]);
-    expect(node?.actionIds).toEqual(["D2"]);
+    expect(node?.decisionIds).toEqual(["D1", "D2"]);
+    expect(node?.hasBlockingDecision).toBe(true);
     expect(node?.hasWait).toBe(true);
+    expect(nonBlockingNode?.decisionIds).toEqual(["D1"]);
+    expect(nonBlockingNode?.hasBlockingDecision).toBeUndefined();
     expect(graph.agents.find((agent) => agent.prKey === without.key)?.decisionIds).toBeUndefined();
-    expect(graph.agents.find((agent) => agent.prKey === without.key)?.actionIds).toBeUndefined();
+    expect(graph.agents.find((agent) => agent.prKey === without.key)?.hasBlockingDecision).toBeUndefined();
     expect(graph.agents.find((agent) => agent.prKey === without.key)?.hasWait).toBeUndefined();
   });
 
@@ -133,8 +141,6 @@ describe("care agent situation helpers", () => {
     expect(careAgentHasPendingDecision({ decisionIds: ["D1"] })).toBe(true);
     expect(careAgentHasPendingDecision({ decisionIds: [] })).toBe(false);
     expect(careAgentHasPendingDecision({})).toBe(false);
-    expect(careAgentHasPendingAction({ actionIds: ["D2"] })).toBe(true);
-    expect(careAgentHasPendingAction({})).toBe(false);
     expect(careAgentHasPendingWait({ hasWait: true })).toBe(true);
     expect(careAgentHasPendingWait({})).toBe(false);
   });

@@ -1,27 +1,17 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ptBR } from "@/modules/messages/pt-BR";
-import { runbook } from "./pr-care-manual-fixtures";
 
-const refresh = vi.fn();
-const writeText = vi.fn<(text: string) => Promise<void>>(async () => {});
 const loadPrDecisionStatuses = vi.fn();
 
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
 vi.mock("@/modules/pr-decisions/lib/pr-decisions-service", () => ({
   loadPrDecisionStatuses: (...args: unknown[]) => loadPrDecisionStatuses(...args)
 }));
 vi.mock("@/modules/pr-decisions/lib/pr-decisions-header", () => ({
-  loadPrDecisionsHeader: vi.fn(async () => ({ title: "Rodar ANALYZE", review: null, sha: null }))
+  loadPrDecisionsHeader: vi.fn(async () => ({ title: "Migrar cache de sessões", review: null, sha: null }))
 }));
 
-const copy = ptBR.prDecisions.manual;
-
 beforeEach(() => {
-  refresh.mockReset();
-  writeText.mockClear();
-  Object.defineProperty(navigator, "clipboard", { value: { writeText }, configurable: true });
   loadPrDecisionStatuses.mockReset();
   loadPrDecisionStatuses.mockResolvedValue({
     lookup: {
@@ -29,22 +19,17 @@ beforeEach(() => {
       items: [
         {
           id: "D1",
-          o_que: "Rodar ANALYZE antes de subir a PR",
-          fazer: "Rodar ANALYZE no banco de stg",
-          manual: true,
+          o_que: "Texto longo original",
+          commentSummary: "Revisor pediu para usar TTL explícito no Redis.",
+          concept: "TTL evita crescimento ilimitado de chaves em cache distribuído.",
+          projectApplication: "As chaves de sessão do PR ficam no Redis compartilhado do cluster.",
+          fazer: "adicionar TTL de 1 hora nas chaves de sessão",
           wait: false,
+          blocking: true,
           link: "https://github.com/jusfy/jusfy-lawsuit-front/pull/256#discussion_r100",
           requestedBy: "leocaldeirajusfy",
           steps: null,
-          reply: null,
-          runbook,
-          feedback: { text: "ANALYZE concluído: 12 tabelas", source: "owner", at: "2026-12-15T13:00:00.000Z" },
-          draft: {
-            text: "Rodei o ANALYZE no stg: 12 tabelas.",
-            status: "ready",
-            at: "2026-12-15T13:05:00.000Z",
-            feedbackAt: "2026-12-15T13:00:00.000Z"
-          }
+          reply: null
         }
       ]
     },
@@ -54,22 +39,21 @@ beforeEach(() => {
 });
 
 describe("/prs/decisoes page", () => {
-  it("passes the runbook and the draft of a manual item to the card", async () => {
+  it("passes commentSummary, concept, and projectApplication to the decision card", async () => {
     const { default: Page } = await import("@/app/(shell)/prs/decisoes/page");
     const element = await Page({
       searchParams: Promise.resolve({ repo: "jusfy-lawsuit-front", pr: "256", ids: "D1" })
     });
+
     render(element);
 
-    expect(screen.getByText("atualizar as estatísticas do banco")).toBeInTheDocument();
-    expect(screen.getByText(ptBR.prCare.manual.handoff.envLabel.stg)).toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: copy.draftAria("D1") })).toHaveValue("Rodei o ANALYZE no stg: 12 tabelas.");
-
-    fireEvent.click(screen.getByRole("button", { name: copy.copyPromptAriaLabel("D1") }));
-    await waitFor(() => expect(writeText).toHaveBeenCalledTimes(1));
-    const prompt = String(writeText.mock.calls[0]?.[0]);
-    expect(prompt).toContain("jusfy/jusfy-lawsuit-front#256 https://github.com/jusfy/jusfy-lawsuit-front/pull/256");
-    expect(prompt).toContain('"id":"D1"');
-    expect(prompt).toContain("Pedido por: leocaldeirajusfy");
+    expect(screen.getByText("Resumo do comentário")).toBeInTheDocument();
+    expect(screen.getByText("Revisor pediu para usar TTL explícito no Redis.")).toBeInTheDocument();
+    expect(screen.getByText("Conceito")).toBeInTheDocument();
+    expect(screen.getByText("TTL evita crescimento ilimitado de chaves em cache distribuído.")).toBeInTheDocument();
+    expect(screen.getByText("Como se aplica ao projeto")).toBeInTheDocument();
+    expect(
+      screen.getByText("As chaves de sessão do PR ficam no Redis compartilhado do cluster.")
+    ).toBeInTheDocument();
   });
 });

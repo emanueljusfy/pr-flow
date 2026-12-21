@@ -109,13 +109,6 @@ const BADGE_ITEMS: LegendItem[] = [
     iconClassName: "text-[var(--app-text-muted)]"
   },
   {
-    key: "badge-pending-action",
-    Icon: Wrench,
-    label: flow.pendingActionBadge,
-    description: legend.badges.pendingAction,
-    iconClassName: "text-[var(--app-text-muted)]"
-  },
-  {
     key: "badge-pending-wait",
     Icon: Clock3,
     label: flow.pendingWaitBadge,

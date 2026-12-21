@@ -8,11 +8,6 @@ import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { ptBR } from "@/modules/messages/pt-BR";
-import type { CareDraft, CareFeedback, CareRunbook } from "@/modules/pr-care/lib/domain";
-import {
-  PrDecisionsManual,
-  type PrDecisionsManualHandlers
-} from "@/modules/pr-decisions/components/pr-decisions-manual";
 import type { PrDecisionStatus } from "@/modules/pr-decisions/lib/pr-decisions-status";
 import {
   PR_DECISION_TEXT_MAX,
@@ -29,10 +24,11 @@ export type PrDecisionsHistoryEntry = { label: string; url: string; tone: "neutr
 export type PrDecisionsFormItem = {
   id: string;
   what: string | null;
+  commentSummary?: string | null;
+  concept?: string | null;
+  projectApplication?: string | null;
   proposal: string | null;
   task: string | null;
-  /** Only the owner can do it: offers "done" in place of "accept". */
-  manual: boolean;
   /** Waiting on someone/PR else: read-only, no actions. */
   wait: boolean;
   link: string | null;
@@ -43,24 +39,12 @@ export type PrDecisionsFormItem = {
   history?: PrDecisionsHistoryEntry[] | null;
   steps?: string[] | null;
   reply?: string | null;
-  /** Step-by-step of a manual item (absent on decisions and on old state). */
-  runbook?: CareRunbook | null;
-  feedback?: CareFeedback | null;
-  draft?: CareDraft | null;
-  /** Prompt to hand the manual item to another agent; only for open manual items. */
-  handoffPrompt?: string | null;
 };
 
 const CHOICES: Array<{ value: PrDecisionsChoice; label: string }> = [
   { value: "accept", label: copy.accept },
   { value: "reject", label: copy.reject },
   { value: "other", label: copy.other },
-  { value: "none", label: copy.none }
-];
-
-const MANUAL_CHOICES: typeof CHOICES = [
-  { value: "done", label: copy.done },
-  { value: "reject", label: copy.reject },
   { value: "none", label: copy.none }
 ];
 
@@ -99,9 +83,9 @@ function Chip({ className, children }: { className?: string; children: React.Rea
   );
 }
 
-function statusText(item: PrDecisionsFormItem, choice: PrDecisionsChoice | undefined): string {
+function statusText(choice: PrDecisionsChoice | undefined): string {
   if (!choice) {
-    return item.manual ? copy.choiceStatus.pendingManual : copy.choiceStatus.pending;
+    return copy.choiceStatus.pending;
   }
   return copy.choiceStatus[choice];
 }
@@ -114,9 +98,7 @@ export function PrDecisionsItemCard({
   chatOpen,
   onChoose,
   onText,
-  onOpenChat,
-  manualHandlers,
-  replyUrl
+  onOpenChat
 }: {
   item: PrDecisionsFormItem;
   choice: PrDecisionsChoice | undefined;
@@ -127,18 +109,16 @@ export function PrDecisionsItemCard({
   onChoose: (choice: PrDecisionsChoice) => void;
   onText: (text: string) => void;
   onOpenChat: () => void;
-  manualHandlers?: PrDecisionsManualHandlers;
-  /** Link of the reply posted from PR Flow for this item, once it went out. */
-  replyUrl?: string | null;
 }) {
   const [copied, setCopied] = useState(false);
   const headline = prDecisionHeadline(item);
-  const context = item.what && item.what.trim() !== headline ? item.what : null;
+  const rawSummary = item.commentSummary?.trim() || (item.what && item.what.trim() !== headline ? item.what.trim() : null);
+  const concept = item.concept?.trim() || null;
+  const projectApplication = item.projectApplication?.trim() || null;
   const open = item.status.state === "open";
   const actionable = open && !item.wait;
-  const kind = item.wait ? "wait" : item.manual ? "manual" : "decision";
-  // A runbook already lists the steps; the proposal keeps the text and the suggested reply.
-  const steps = item.runbook ? [] : (item.steps?.filter((step) => step.trim()) ?? []);
+  const kind = item.wait ? "wait" : "decision";
+  const steps = item.steps?.filter((step) => step.trim()) ?? [];
   const hasProposal = steps.length > 0 || Boolean(item.proposal) || Boolean(item.reply);
 
   async function copyReply() {
@@ -159,19 +139,19 @@ export function PrDecisionsItemCard({
       aria-labelledby={`pr-decision-${item.id}-title`}
       className={cn(
         "flex flex-col overflow-hidden p-0",
-        actionable && item.blocking && !choice && "border-[rgba(226,85,96,0.35)]"
+        actionable && item.blocking && !choice && "border-[rgba(226,85,96,0.45)]"
       )}
     >
-      <div className="flex flex-col gap-3.5 p-4 sm:p-5">
+      <div className="flex flex-col gap-4 p-4 sm:p-5">
         <div className="flex items-start gap-3">
-          <span className="shrink-0 rounded-md bg-[var(--app-surface-inset)] px-2 py-0.5 font-mono text-xs text-[var(--app-text-soft)]">
+          <span className="shrink-0 rounded-md bg-[var(--app-surface-inset)] px-2 py-0.5 font-mono text-xs font-medium text-[var(--app-text-soft)]">
             {item.id}
           </span>
           <div className="flex min-w-0 flex-1 flex-col gap-1.5">
             <h2 id={`pr-decision-${item.id}-title`} className="text-base font-semibold leading-snug text-[var(--app-text)]">
               {headline ?? <span className="font-normal text-[var(--app-text-muted)]">{copy.itemMissing}</span>}
             </h2>
-            <div className="flex flex-wrap gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {typeof item.blocking === "boolean" ? (
                 <span className={cn("status-pill", item.blocking ? "status-changes" : "status-pending")}>
                   {item.blocking ? copy.blocking : copy.notBlocking}
@@ -210,10 +190,34 @@ export function PrDecisionsItemCard({
           </div>
         </div>
 
-        {context ? <p className="text-sm text-[var(--app-text-soft)]">{context}</p> : null}
+        {rawSummary ? (
+          <div className="flex flex-col gap-1.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface-inset)]/60 px-4 py-3">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+              {copy.commentSummary}
+            </span>
+            <p className="text-sm leading-relaxed text-[var(--app-text)]">{rawSummary}</p>
+          </div>
+        ) : null}
 
-        {item.manual && actionable ? (
-          <p className="text-xs text-[var(--app-text-muted)]">{copy.manualHint}</p>
+        {concept || projectApplication ? (
+          <div className={cn("grid gap-3", concept && projectApplication ? "sm:grid-cols-2" : "grid-cols-1")}>
+            {concept ? (
+              <Surface variant="inset" className="flex flex-col gap-1.5 px-4 py-3">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+                  {copy.concept}
+                </span>
+                <p className="text-sm leading-relaxed text-[var(--app-text-soft)]">{concept}</p>
+              </Surface>
+            ) : null}
+            {projectApplication ? (
+              <Surface variant="inset" className="flex flex-col gap-1.5 px-4 py-3">
+                <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+                  {copy.projectApplication}
+                </span>
+                <p className="text-sm leading-relaxed text-[var(--app-text-soft)]">{projectApplication}</p>
+              </Surface>
+            ) : null}
+          </div>
         ) : null}
 
         {item.history && item.history.length > 0 ? (
@@ -234,32 +238,22 @@ export function PrDecisionsItemCard({
           </div>
         ) : null}
 
-        {item.manual && open && !item.wait && manualHandlers ? (
-          <PrDecisionsManual
-            key={`${item.draft?.at ?? ""}|${item.draft?.text ?? ""}`}
-            item={item}
-            locked={locked}
-            replyUrl={replyUrl ?? null}
-            handlers={manualHandlers}
-          />
-        ) : null}
-
         {hasProposal ? (
           <Surface variant="inset" className="flex flex-col gap-2.5 px-4 py-3.5">
-            <span className="text-xs font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
+            <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--app-text-muted)]">
               {copy.proposal}
             </span>
             {steps.length > 0 ? (
-              <ol className="flex list-decimal flex-col gap-1 pl-5 text-sm text-[var(--app-text-soft)]">
+              <ol className="flex list-decimal flex-col gap-1.5 pl-5 text-sm leading-relaxed text-[var(--app-text-soft)]">
                 {steps.map((step, index) => (
                   <li key={index}>{step}</li>
                 ))}
               </ol>
             ) : item.proposal ? (
-              <p className="text-sm text-[var(--app-text-soft)]">{item.proposal}</p>
+              <p className="text-sm leading-relaxed text-[var(--app-text-soft)]">{item.proposal}</p>
             ) : null}
             {item.reply ? (
-              <div className="flex flex-col gap-1.5">
+              <div className="mt-1 flex flex-col gap-1.5 border-t border-[var(--app-border)] pt-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs text-[var(--app-text-muted)]">{copy.suggestedReply}</span>
                   <Button
@@ -272,7 +266,7 @@ export function PrDecisionsItemCard({
                     {copied ? copy.copiedReply : copy.copyReply}
                   </Button>
                 </div>
-                <p className="rounded-md bg-[var(--app-surface)] px-3 py-2 text-sm text-[var(--app-text)]">
+                <p className="rounded-md bg-[var(--app-surface)] px-3 py-2 text-sm leading-relaxed text-[var(--app-text)]">
                   {item.reply}
                 </p>
               </div>
@@ -310,14 +304,14 @@ export function PrDecisionsItemCard({
                       : "text-[var(--app-text-muted)]"
                 )}
               >
-                {statusText(item, choice)}
+                {statusText(choice)}
               </span>
               <div
                 role="group"
                 aria-label={copy.actionsAriaLabel(item.id)}
                 className="inline-flex flex-wrap gap-0.5 rounded-lg border border-[var(--app-border)] bg-[var(--app-surface)] p-0.5"
               >
-                {(item.manual ? MANUAL_CHOICES : CHOICES).map((option) => (
+                {CHOICES.map((option) => (
                   <Button
                     key={option.value}
                     size="sm"

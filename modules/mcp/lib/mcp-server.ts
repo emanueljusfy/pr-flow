@@ -1,7 +1,6 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { registerArtifactTools } from "@/modules/mcp/lib/tools/artifact-tools";
 import { registerKanbanTools } from "@/modules/mcp/lib/tools/kanban-tools";
-import { registerPrCareTools } from "@/modules/mcp/lib/tools/pr-care-tools";
 import { registerPrTools } from "@/modules/mcp/lib/tools/pr-tools";
 import { registerPrivateMessageTools } from "@/modules/mcp/lib/tools/private-message-tools";
 import { registerSlackThreadTools } from "@/modules/mcp/lib/tools/slack-thread-tools";
@@ -37,7 +36,6 @@ export function createPrFlowMcpServer(): McpServer {
   );
 
   registerPrTools(server);
-  registerPrCareTools(server);
   registerPrivateMessageTools(server);
   registerSlackThreadTools(server);
   registerWhiteboardTools(server);

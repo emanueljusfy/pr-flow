@@ -5,7 +5,6 @@ import { buttonVariants } from "@/components/ui/button";
 import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { ptBR } from "@/modules/messages/pt-BR";
-import { buildManualHandoffPrompt } from "@/modules/pr-care/lib/manual-handoff";
 import { PrDecisionsForm, type PrDecisionsFormItem } from "@/modules/pr-decisions/components/pr-decisions-form";
 import { loadPrDecisionsHeader, type PrDecisionsReview } from "@/modules/pr-decisions/lib/pr-decisions-header";
 import { loadPrDecisionStatuses } from "@/modules/pr-decisions/lib/pr-decisions-service";
@@ -68,9 +67,11 @@ export default async function PrDecisionsRoutePage({ searchParams }: { searchPar
     return {
       id,
       what: item?.o_que ?? null,
+      commentSummary: item?.commentSummary ?? null,
+      concept: item?.concept ?? null,
+      projectApplication: item?.projectApplication ?? null,
       proposal: item?.proposta ?? null,
       task: item?.fazer ?? null,
-      manual: item?.manual ?? false,
       wait: item?.wait ?? false,
       link: item?.link ?? null,
       status: statuses[id] ?? { state: "open" },
@@ -79,26 +80,7 @@ export default async function PrDecisionsRoutePage({ searchParams }: { searchPar
       requestedBy: item?.requestedBy ?? null,
       history: item?.history ?? null,
       steps: item?.steps ?? null,
-      reply: item?.reply ?? null,
-      runbook: item?.runbook ?? null,
-      feedback: item?.feedback ?? null,
-      draft: item?.draft ?? null,
-      handoffPrompt:
-        item?.manual && !item.wait
-          ? buildManualHandoffPrompt({
-              repo,
-              pr,
-              prUrl,
-              item: {
-                id,
-                what: item.o_que ?? "",
-                task: item.fazer ?? undefined,
-                link: item.link ?? undefined,
-                requestedBy: item.requestedBy ?? undefined,
-                runbook: item.runbook ?? undefined
-              }
-            })
-          : null
+      reply: item?.reply ?? null
     };
   });
   const pending = items.filter((item) => item.status.state === "open" && !item.wait).length;

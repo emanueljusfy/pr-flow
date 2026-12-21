@@ -2,7 +2,6 @@ import {
   CARE_GDC_REVIEWER,
   CARE_JUSTRACKER_REVIEWERS,
   CARE_SIGNATURE,
-  careFeedbackPending,
   type CarePr,
   type CareRelatedWork
 } from "@/modules/pr-care/lib/domain";
@@ -80,7 +79,6 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
    - Item que virou "precisa de você": não resolver.
 5b. **Decidir pelo PR**, se \`pendencias\` tem \`decisao\`. \`comandos\` traz \`{id, acao, texto?, comentario, conhecido}\`. Para cada um, com o item de mesmo \`id\` em \`decisoes\`:
    - Antes de aplicar, ver \`relacionados\`: se um card ou PR listado já faz a mesma coisa, não duplicar. O item continua em \`precisa_de_voce\`, com o link do outro PR e a pergunta de qual fica.
-   - \`feito\`: o Emanuel já fez a ação manual. Conferir o que der só com leitura e tirar o item de \`precisa_de_voce\`; se a conferência mostrar que não foi feito, manter o item e dizer o que viu.
    - \`aceito\`: aplicar a \`proposta\` do item como item mecânico (código, teste, commit). Proposta com opções ("(a)… (b)…") sem "Sugiro" é ambígua: não aplicar; o item continua em \`precisa_de_voce\` pedindo \`D<n>: (a)\` ou \`(b)\`. Com "Sugiro (x)", vale a sugerida.
    - \`outra\`: aplicar o \`texto\` do Emanuel no lugar da proposta, com o mesmo cuidado.
    - \`recuso\`: não mexer no código. Responder na thread do item que fica como está, citando a decisão do Emanuel.
@@ -93,11 +91,6 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
      A resposta traz \`{"key":"FT-…","commentId":"…","url":"…"}\`. Chamar uma vez só por decisão. Citar o link do comentário na resposta ao revisor, tirar o item de \`precisa_de_voce\` e pôr no \`resumo\` \`D<n> aceito → comentário em FT-…\`. PR sem FT ou erro na chamada: o item continua em \`precisa_de_voce\`, com o erro no \`o_que\`.
    - Item que não dá para aplicar como escrito (conflito, teste quebra por outro motivo, muda mais do que a proposta dizia): não forçar. O item continua em \`precisa_de_voce\`, com o que travou no \`o_que\`.
    Depois do push: responder em cada thread decidida ("<o que foi feito> conforme decisão do Emanuel: <commit>. ${CARE_SIGNATURE}."), resolver a thread quando a decisão foi aplicada ou quando é de bot (a de pessoa recusada fica para quem abriu) e tirar o item de \`precisa_de_voce\`. O comentário com o comando entra em \`threads\` como \`conversa:<id>\`. O \`resumo\` diz o que foi decidido e aplicado (\`D1 aceito → commit\`).
-5c. **Retorno de ação manual**, se \`pendencias\` tem \`retorno_manual\`. Cada item de \`decisoes\` com \`retorno\` é uma ação que o Emanuel (ou outro agente, a pedido dele) já executou e trouxe o resultado: \`retorno\` é a saída, o print ou a observação. Ler o \`retorno\` e o \`roteiro\` do item e:
-   - Escrever \`rascunho\` no item, com \`situacao: "pronto"\` quando o retorno responde o que o revisor pediu: o \`texto\` é a resposta para colar na thread (ou no comentário do PR), falando com o revisor, com o número ou o trecho do retorno que fecha o assunto, sem assinatura da rotina.
-   - Com \`situacao: "falta"\`, o \`texto\` diz o que o retorno ainda não mostrou; o item continua em \`precisa_de_voce\` com o \`o_que\` dizendo o que falta.
-   - Se o retorno mostra problema que pede código, ou o resultado muda o que o revisor pediu: abrir um item \`decisao\` novo (sem \`id\`) com a proposta, e o item manual vira \`falta\`.
-   Não comentar no PR, não resolver thread, não mexer em código por causa de \`retorno\` sem decisão. O item manual continua em \`precisa_de_voce\` até o Emanuel postar o rascunho pelo PR Flow.
 6. **Push:** \`git push origin HEAD:${pr.branch}\`. Um push só, com todos os commits. Conferir depois com \`gh pr view\` que o \`headRefOid\` é o novo.
 7. **Limpar:** \`git -C ${repoDir} worktree remove --force ${worktree}\` e apagar a branch local \`cuidar-${pr.number}\`.
 8. **Gravar** \`${paths.resultFile}\` (crie a pasta se faltar) com este JSON, e responder só com uma linha de resumo:
@@ -107,20 +100,21 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
  "conflito":"nao_havia|resolvido|abortado","ci":"ok|corrigido|rerun|base|precisa_de_voce",
  "threads":{"<id da thread, conversa:<id> ou review:<id>>":"resolvida|respondida|precisa_de_voce"},
  "commits":[{"url":"","descricao":""}],"empurrou":false,
- "precisa_de_voce":[{"id":"D1","titulo":"","o_que":"","link":"","proposta":"","fazer":"","tipo":"decisao|manual|espera",
+ "precisa_de_voce":[{"id":"D1","titulo":"","o_que":"","resumo_comentario":"","conceito":"","aplicacao":"","link":"","proposta":"","fazer":"","tipo":"decisao|espera",
    "bloqueante":true,"pedido_por":"<login>","historico":[{"rotulo":"","url":"","tom":"neutro|problema|ok"}],
-   "passos":[""],"resposta":"",
-   "roteiro":{"objetivo":"","ambiente":"local|dev|stg|prd|github|jira|outro","passos":[""],"saida_esperada":"","retorno":""},
-   "rascunho":{"texto":"","situacao":"pronto|falta"}}],
+   "passos":[""],"resposta":""}],
  "esperando":"","resumo":"<uma linha>"}
 \`\`\`
 
-Item que já estava em \`decisoes\` mantém o \`id\`; item novo vai sem \`id\`. \`precisa_de_voce\` é a lista **completa** do que segue com o Emanuel neste PR depois da rodada: os itens de \`decisoes\` que continuam abertos mais os novos. Lista vazia (\`[]\`) significa que não sobrou item. Item que o revisor deu como resolvido, que o Emanuel decidiu ou fez, ou cuja dependência de espera já caiu, sai da lista. Em cada item, \`o_que\` e \`proposta\` vêm completos (a proposta de mudança e a de resposta já escritas) e \`link\` aponta a thread ou o comentário.
+Item que já estava em \`decisoes\` mantém o \`id\`; item novo vai sem \`id\`. \`precisa_de_voce\` é a lista **completa** do que segue com o Emanuel neste PR depois da rodada: os itens de \`decisoes\` que continuam abertos mais os novos. Lista vazia (\`[]\`) significa que não sobrou item. Item que o revisor deu como resolvido, que o Emanuel decidiu, ou cuja dependência de espera já caiu, sai da lista. Em cada item, \`o_que\` e \`proposta\` vêm completos (a proposta de mudança e a de resposta já escritas) e \`link\` aponta a thread ou o comentário.
 
-\`fazer\` é obrigatório em todo item: uma frase curta, começando por verbo no infinitivo. Em \`decisao\` diz o que vai ser feito se ele aceitar (ex.: "abrir um card só para os eventos Segment do Confronto e citar aqui") — é o texto que sai publicado no PR, então quem lê é o revisor: sem \`D<n>\`, sem opções, sem a resposta pronta e sem a assinatura da rotina. Em \`manual\` é a ação que só ele consegue fazer. Em \`espera\` resume em uma linha o que ou quem falta (ex.: "esperar jusfy-lawsuit#622 subir em prd e review do Leo") — é o que aparece na DM; \`o_que\` pode trazer o contexto longo.
+\`fazer\` é obrigatório em todo item: uma frase curta, começando por verbo no infinitivo. Em \`decisao\` diz o que vai ser feito se ele aceitar (ex.: "abrir um card só para os eventos Segment do Confronto e citar aqui") — é o texto que sai publicado no PR, então quem lê é o revisor: sem \`D<n>\`, sem opções, sem a resposta pronta e sem a assinatura da rotina. Em \`espera\` resume em uma linha o que ou quem falta (ex.: "esperar jusfy-lawsuit#622 subir em prd e review do Leo") — é o que aparece na DM; \`o_que\` pode trazer o contexto longo.
 
 Os campos abaixo aparecem na tela de decisões do Emanuel; escreva sempre que souber, e mantenha os que o item já tinha em \`decisoes\` quando nada mudou:
 - \`titulo\`: manchete curta do item (até ~80 caracteres), sem \`D<n>\`. Ex.: "Conferir as envs do consumir-prazos em prd".
+- \`resumo_comentario\`: resumo curto e direto (1–3 frases) do que o revisor pediu ou apontou — **nunca** cole o comentário na íntegra.
+- \`conceito\`: explicação breve (1–2 frases) do conceito técnico ou de domínio envolvido no comentário, em linguagem simples e escaneável.
+- \`aplicacao\`: explicação breve (1–2 frases) de como esse conceito se aplica especificamente a este PR/projeto.
 - \`bloqueante\`: \`true\` se o revisor trava o merge por causa disso (pediu mudança, condicionou a aprovação), \`false\` se é sugestão ou follow-up. Na dúvida, omita.
 - \`pedido_por\`: login do GitHub de quem pediu (o autor da thread ou do review).
 - \`historico\`: os comentários e reviews que levaram ao item, do mais antigo ao mais novo, até 10. \`rotulo\` curto ("Review 13:38", "Aprovação 15:38", "Stg 17/12"), \`url\` do comentário ou review, \`tom\` \`problema\` quando ali apareceu o problema, \`ok\` quando ali algo foi aprovado ou conferido, senão \`neutro\`. Com \`historico\` preenchido, \`o_que\` conta o contexto sem colar as URLs: elas já aparecem como links.
@@ -128,13 +122,9 @@ Os campos abaixo aparecem na tela de decisões do Emanuel; escreva sempre que so
 - \`resposta\`: o texto pronto para o Emanuel colar na thread depois de resolver, falando com o revisor, sem assinatura da rotina. Em \`espera\`, omita.
 
 \`tipo\` — use **um** por item:
-- \`decisao\`: a rotina consegue aplicar se o Emanuel aceitar (código/teste neste PR, resposta na thread, abrir card via API, comentar no card do PR via API). Ele escolhe aceitar, recusar ou outra.
-- \`manual\`: só o Emanuel consegue fazer; a rotina não executa nem com aceite: fechar ou mergear PR, mexer em outro PR ou repo, mover card ou editar descrição no Jira, validar ou agir em stg/prd, pedir permissão a outra equipe. Nunca pedir aceite; ele marca "Já fiz".
-- \`espera\`: depende de outro PR, de deploy, ou de outra pessoa (review, SRE, etc.) e o Emanuel **não tem o que fazer agora**. Cite o PR como \`repo#n\` em \`fazer\`/\`o_que\` quando for o caso. Não peça aceite nem "Já fiz".
-Nunca classifique ação manual ou espera como \`decisao\`.
-
-\`roteiro\` é obrigatório em todo item \`manual\` e fica fora dos outros tipos. É o passo a passo para o Emanuel (ou outro agente) executar sem precisar descobrir nada: \`objetivo\` numa frase; \`ambiente\` onde roda (\`local\`, \`dev\`, \`stg\`, \`prd\`, \`github\`, \`jira\` ou \`outro\`); \`passos\` com os comandos literais, na ordem, prontos para copiar (até 8), e dizendo onde rodar cada um; \`saida_esperada\` o que indica que deu certo; \`retorno\` o que precisa voltar para a rotina (saída do comando, print, observação). Em \`prd\` os passos são só de leitura: se a ação exige escrever em produção, o passo a passo para no que pode ser lido e o \`retorno\` pede o resultado da leitura.
-\`rascunho\` só aparece em item que tem \`retorno\` (ver passo 5c).
+- \`decisao\`: precisa de decisão do Emanuel (aceitar, recusar ou outra).
+- \`espera\`: depende de outro PR, de deploy, ou de outra pessoa (review, SRE, etc.) e o Emanuel **não tem o que fazer agora**. Cite o PR como \`repo#n\` em \`fazer\`/\`o_que\` quando for o caso. Não peça aceite.
+Nunca classifique espera como \`decisao\`.
 
 Toda thread lida entra em \`threads\`, inclusive as \`precisa_de_voce\`; o mesmo vale para os comentários da conversa e reviews listados em \`conversa_nova\`, pela chave exata (\`conversa:<id>\` ou \`review:<id>\`): é isso que impede a rodada seguinte de tratá-los de novo. Sem o arquivo gravado, a rodada conta como não feita e o PR volta na próxima.`;
 }
@@ -149,7 +139,6 @@ const PENDING_LABEL: Record<string, string> = {
   lane: "raia",
   remind_decision: "lembrar_decisao",
   recheck_wait: "reavaliar_espera",
-  manual_feedback: "retorno_manual",
   changes_requested: "mudancas_pedidas",
   hygiene: "higiene",
   notify_ready: "avisar_pronto"
@@ -210,10 +199,13 @@ export function toAgentPr(pr: CarePr, related: CareRelatedWork = { cards: [], st
     decisoes: pr.decisions.map((item) => ({
       id: item.id,
       o_que: item.what,
+      resumo_comentario: item.commentSummary,
+      conceito: item.concept,
+      aplicacao: item.projectApplication,
       link: item.link,
       proposta: item.proposal,
       fazer: item.task,
-      tipo: item.wait ? "espera" : item.manual ? "manual" : "decisao",
+      tipo: item.wait ? "espera" : "decisao",
       titulo: item.title,
       bloqueante: item.blocking,
       pedido_por: item.requestedBy,
@@ -223,17 +215,7 @@ export function toAgentPr(pr: CarePr, related: CareRelatedWork = { cards: [], st
         tom: entry.tone === "problem" ? "problema" : entry.tone === "ok" ? "ok" : "neutro"
       })),
       passos: item.steps,
-      resposta: item.reply,
-      roteiro: item.runbook
-        ? {
-            objetivo: item.runbook.goal,
-            ambiente: item.runbook.env === "other" ? "outro" : item.runbook.env,
-            passos: item.runbook.steps,
-            saida_esperada: item.runbook.expected,
-            retorno: item.runbook.feedbackAsk
-          }
-        : undefined,
-      retorno: item.feedback && careFeedbackPending(item) ? item.feedback.text : undefined
+      resposta: item.reply
     })),
     decididas: pr.settled.map((item) => ({
       id: item.id,

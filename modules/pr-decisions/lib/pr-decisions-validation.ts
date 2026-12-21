@@ -1,6 +1,5 @@
 import { z } from "zod";
 import { ptBR } from "@/modules/messages/pt-BR";
-import { CARE_RUNBOOK_ENVS } from "@/modules/pr-care/lib/domain";
 
 const copy = ptBR.prDecisions.validation;
 
@@ -117,6 +116,9 @@ export const cuidarPrsDecisionItemSchema = z.object({
   link: z.string().optional(),
   /** Details the PR care routine writes; the old skill's file never has them. */
   title: z.string().optional().catch(undefined),
+  commentSummary: z.string().optional().catch(undefined),
+  concept: z.string().optional().catch(undefined),
+  projectApplication: z.string().optional().catch(undefined),
   blocking: z.boolean().optional().catch(undefined),
   requestedBy: z.string().optional().catch(undefined),
   history: z
@@ -124,30 +126,7 @@ export const cuidarPrsDecisionItemSchema = z.object({
     .optional()
     .catch(undefined),
   steps: z.array(z.string()).optional().catch(undefined),
-  reply: z.string().optional().catch(undefined),
-  runbook: z
-    .object({
-      goal: z.string(),
-      env: z.enum(CARE_RUNBOOK_ENVS),
-      steps: z.array(z.string()),
-      expected: z.string(),
-      feedbackAsk: z.string()
-    })
-    .optional()
-    .catch(undefined),
-  feedback: z
-    .object({ text: z.string(), source: z.enum(["owner", "agent"]), at: z.string() })
-    .optional()
-    .catch(undefined),
-  draft: z
-    .object({
-      text: z.string(),
-      status: z.enum(["ready", "missing"]),
-      at: z.string(),
-      feedbackAt: z.string()
-    })
-    .optional()
-    .catch(undefined)
+  reply: z.string().optional().catch(undefined)
 });
 
 export type CuidarPrsDecisionItem = z.infer<typeof cuidarPrsDecisionItemSchema>;

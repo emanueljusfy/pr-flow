@@ -24,6 +24,9 @@ export const ptBR = {
     commentsUnchecked:
       "Não deu para ler os comentários do PR; pode ter item já comentado que não aparece aqui.",
     proposal: "Proposta",
+    commentSummary: "Resumo do comentário",
+    concept: "Conceito",
+    projectApplication: "Como se aplica ao projeto",
     thread: "Ver thread",
     actionsAriaLabel: (id: string) => `Item ${id}`,
     accept: "Aceitar",
