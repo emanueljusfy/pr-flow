@@ -81,6 +81,7 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
    - Antes de aplicar, ver \`relacionados\`: se um card ou PR listado já faz a mesma coisa, não duplicar. O item continua em \`precisa_de_voce\`, com o link do outro PR e a pergunta de qual fica.
    - \`aceito\`: aplicar a \`proposta\` do item como item mecânico (código, teste, commit). Proposta com opções ("(a)… (b)…") sem "Sugiro" é ambígua: não aplicar; o item continua em \`precisa_de_voce\` pedindo \`D<n>: (a)\` ou \`(b)\`. Com "Sugiro (x)", vale a sugerida.
    - \`outra\`: aplicar o \`texto\` do Emanuel no lugar da proposta, com o mesmo cuidado.
+   - Item com \`acesso_externo\`: nunca tentar esse passo nem dizer que foi conferido. Com \`aceito\`, fazer só o que não depende dele e manter o item em \`precisa_de_voce\` com o que falta. Com \`outra\` trazendo o resultado da conferência, usar esse resultado na resposta ao revisor e tirar o item.
    - \`recuso\`: não mexer no código. Responder na thread do item que fica como está, citando a decisão do Emanuel.
    - \`conhecido: false\`: não fazer nada.
    - Decisão aceita (\`aceito\` ou \`outra\`) que pede **card novo no Jira** (ex.: "abrir card filho só para X e citar no PR"): abrir pelo PR Flow, que cria o card ao lado do card do PR (mesmo pai, time e responsável) e avisa o Emanuel no Slack:
@@ -102,7 +103,7 @@ function steps(paths: CareAgentPaths, pr: CarePr): string {
  "commits":[{"url":"","descricao":""}],"empurrou":false,
  "precisa_de_voce":[{"id":"D1","titulo":"","o_que":"","resumo_comentario":"","conceito":"","aplicacao":"","link":"","proposta":"","fazer":"","tipo":"decisao|espera",
    "bloqueante":true,"pedido_por":"<login>","historico":[{"rotulo":"","url":"","tom":"neutro|problema|ok"}],
-   "passos":[""],"resposta":""}],
+   "passos":[""],"resposta":"","acesso_externo":""}],
  "esperando":"","resumo":"<uma linha>"}
 \`\`\`
 
@@ -120,6 +121,7 @@ Os campos abaixo aparecem na tela de decisões do Emanuel; escreva sempre que so
 - \`historico\`: os comentários e reviews que levaram ao item, do mais antigo ao mais novo, até 10. \`rotulo\` curto ("Review 13:38", "Aprovação 15:38", "Stg 17/12"), \`url\` do comentário ou review, \`tom\` \`problema\` quando ali apareceu o problema, \`ok\` quando ali algo foi aprovado ou conferido, senão \`neutro\`. Com \`historico\` preenchido, \`o_que\` conta o contexto sem colar as URLs: elas já aparecem como links.
 - \`passos\`: a proposta em passos curtos, um por entrada, na ordem em que o Emanuel faz (até 8). A \`proposta\` continua vindo completa.
 - \`resposta\`: o texto pronto para o Emanuel colar na thread depois de resolver, falando com o revisor, sem assinatura da rotina. Em \`espera\`, omita.
+- \`acesso_externo\`: só quando resolver o item exige algo que você não pode fazer: olhar ou agir em prd ou stg, SSM, Unleash, banco, logs ou outro sistema sem acesso. Diga em 1–3 frases o que conferir ou fazer, em que ambiente e o que confirma o resultado (ex.: "Conferir em prd, só leitura, se ainda há job nas filas Bull do Jusfinder; zero jobs ativos e em espera confirma que drenou"). A tela monta com isso um prompt para o Emanuel passar a uma IA autorizada. Não ponha segredo. Nos outros itens, omita.
 
 \`tipo\` — use **um** por item:
 - \`decisao\`: precisa de decisão do Emanuel (aceitar, recusar ou outra).
@@ -215,7 +217,8 @@ export function toAgentPr(pr: CarePr, related: CareRelatedWork = { cards: [], st
         tom: entry.tone === "problem" ? "problema" : entry.tone === "ok" ? "ok" : "neutro"
       })),
       passos: item.steps,
-      resposta: item.reply
+      resposta: item.reply,
+      acesso_externo: item.externalAccess
     })),
     decididas: pr.settled.map((item) => ({
       id: item.id,

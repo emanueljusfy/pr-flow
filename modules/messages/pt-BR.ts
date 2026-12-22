@@ -96,6 +96,39 @@ export const ptBR = {
     copiedReply: "Copiado",
     copyReplyAriaLabel: (id: string) => `Copiar a resposta sugerida de ${id}`,
     copyFailed: "Não deu para copiar; selecione o texto e copie à mão.",
+    handoff: {
+      title: "Precisa de acesso que a rotina não tem",
+      hint: "Passe o prompt para uma IA autorizada e cole o resultado em “Outra”.",
+      copy: "Copiar prompt para IA",
+      copied: "Prompt copiado",
+      copyAriaLabel: (id: string) => `Copiar o prompt de ${id} para outra IA`,
+      prompt: {
+        intro:
+          "Você vai resolver uma pendência de um PR que a rotina do PR Flow não consegue resolver sozinha. Use só os acessos que você já tem autorização para usar.",
+        pr: "PR",
+        item: "Item",
+        requestedBy: "Pedido por",
+        comment: "Comentário",
+        access: "O que falta conferir ou fazer com acesso",
+        request: "O que o revisor pediu",
+        context: "Contexto",
+        application: "Como se aplica ao projeto",
+        proposal: "Proposta da rotina",
+        steps: "Passos",
+        draft: "Rascunho de resposta ao revisor (confira antes de confiar)",
+        rules: "Regras",
+        ruleLines: [
+          "Em produção, só leitura: não altere dado, fila, configuração, env ou flag, e não faça deploy.",
+          "Se o passo exige escrever em produção, pare e diga o que precisaria ser feito e quem pode autorizar.",
+          "Não comente no PR, não faça push, não mergeie e não mexa no Jira.",
+          "Não exponha segredo nem dado de cliente no resultado.",
+          "Se faltar acesso ou algo não der para confirmar, diga isso; não suponha."
+        ],
+        sendBack: "O que devolver",
+        sendBackText: (max: number) =>
+          `1. O que você conferiu, onde (ambiente e horário) e a evidência.\n2. Um texto de uma linha só, com até ${max} caracteres, dizendo o que responder ao revisor. Ele vai ser colado em “Outra” no PR Flow e sai publicado no PR.`
+      }
+    },
     choiceStatus: {
       pending: "Aguardando sua decisão",
       pendingManual: "Aguardando você",

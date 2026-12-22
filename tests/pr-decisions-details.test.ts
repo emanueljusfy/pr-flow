@@ -27,7 +27,8 @@ const detailed = {
     { label: "Aprovação 15:38", url: APPROVAL, tone: "ok" as const }
   ],
   steps: ["Conferir as envs nos pods", "Responder ao Leo"],
-  reply: "Envs conferidas em prd."
+  reply: "Envs conferidas em prd.",
+  externalAccess: "Conferir em prd, só leitura, se as envs existem."
 };
 
 describe("decision item details from the agent", () => {
@@ -50,7 +51,8 @@ describe("decision item details from the agent", () => {
             { rotulo: "Aprovação 15:38", url: APPROVAL, tom: "ok" }
           ],
           passos: ["Conferir as envs nos pods", " ", "Responder ao Leo"],
-          resposta: "Envs conferidas em prd."
+          resposta: "Envs conferidas em prd.",
+          acesso_externo: detailed.externalAccess
         }
       ]
     });
@@ -104,7 +106,7 @@ describe("decision item details from the agent", () => {
       card: null,
       paths: { reposRoot: "/r", workDir: "/w", resultFile: "/w/r.json", baseUrl: "http://app" }
     });
-    for (const field of ["titulo", "bloqueante", "pedido_por", "historico", "passos", "resposta"]) {
+    for (const field of ["titulo", "bloqueante", "pedido_por", "historico", "passos", "resposta", "acesso_externo"]) {
       expect(prompt).toContain(`"${field}":`);
       expect(prompt).toContain(`- \`${field}\`:`);
     }
@@ -135,7 +137,8 @@ describe("decision item details from the agent", () => {
         { rotulo: "Aprovação 15:38", url: APPROVAL, tom: "ok" }
       ],
       passos: detailed.steps,
-      resposta: detailed.reply
+      resposta: detailed.reply,
+      acesso_externo: detailed.externalAccess
     });
     const reparsed = careAgentResultSchema.parse({ precisa_de_voce: [{ ...item, o_que: detailed.what }] });
     expect(reparsed.needsYou?.[0]).toMatchObject({ history: detailed.history, steps: detailed.steps });
@@ -166,7 +169,8 @@ describe("decision lookup for the page", () => {
           requestedBy: "leocaldeirajusfy",
           history: detailed.history,
           steps: detailed.steps,
-          reply: detailed.reply
+          reply: detailed.reply,
+          externalAccess: detailed.externalAccess
         })
       ]);
     });

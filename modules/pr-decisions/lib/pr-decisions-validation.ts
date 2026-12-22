@@ -126,7 +126,8 @@ export const cuidarPrsDecisionItemSchema = z.object({
     .optional()
     .catch(undefined),
   steps: z.array(z.string()).optional().catch(undefined),
-  reply: z.string().optional().catch(undefined)
+  reply: z.string().optional().catch(undefined),
+  externalAccess: z.string().optional().catch(undefined)
 });
 
 export type CuidarPrsDecisionItem = z.infer<typeof cuidarPrsDecisionItemSchema>;

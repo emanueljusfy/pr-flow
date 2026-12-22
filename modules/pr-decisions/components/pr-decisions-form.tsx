@@ -135,6 +135,8 @@ export function PrDecisionsForm({
             <li key={item.id}>
               <PrDecisionsItemCard
                 item={item}
+                prLabel={prLabel}
+                prUrl={prUrl}
                 choice={choices[item.id]}
                 text={texts[item.id] ?? ""}
                 locked={Boolean(posted)}

@@ -221,6 +221,8 @@ export type CareDecisionItem = {
   steps?: string[];
   /** Suggested reply to post in the thread once the item is handled. */
   reply?: string;
+  /** What the item needs that the routine cannot reach (prd, stg, another system): offered as a prompt for another agent. */
+  externalAccess?: string;
 };
 
 /** How a history entry reads: plain, it raised a problem, or it cleared one. */

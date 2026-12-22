@@ -80,7 +80,8 @@ export default async function PrDecisionsRoutePage({ searchParams }: { searchPar
       requestedBy: item?.requestedBy ?? null,
       history: item?.history ?? null,
       steps: item?.steps ?? null,
-      reply: item?.reply ?? null
+      reply: item?.reply ?? null,
+      externalAccess: item?.externalAccess ?? null
     };
   });
   const pending = items.filter((item) => item.status.state === "open" && !item.wait).length;

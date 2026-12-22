@@ -1,13 +1,14 @@
 "use client";
 
 import { useState } from "react";
-import { ExternalLink, MessageSquare } from "lucide-react";
+import { Copy, ExternalLink, MessageSquare } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { ptBR } from "@/modules/messages/pt-BR";
+import { buildPrDecisionHandoffPrompt } from "@/modules/pr-decisions/lib/pr-decisions-handoff";
 import type { PrDecisionStatus } from "@/modules/pr-decisions/lib/pr-decisions-status";
 import {
   PR_DECISION_TEXT_MAX,
@@ -39,6 +40,8 @@ export type PrDecisionsFormItem = {
   history?: PrDecisionsHistoryEntry[] | null;
   steps?: string[] | null;
   reply?: string | null;
+  /** What needs access the routine lacks. */
+  externalAccess?: string | null;
 };
 
 const CHOICES: Array<{ value: PrDecisionsChoice; label: string }> = [
@@ -92,6 +95,8 @@ function statusText(choice: PrDecisionsChoice | undefined): string {
 
 export function PrDecisionsItemCard({
   item,
+  prLabel,
+  prUrl,
   choice,
   text,
   locked,
@@ -101,6 +106,8 @@ export function PrDecisionsItemCard({
   onOpenChat
 }: {
   item: PrDecisionsFormItem;
+  prLabel: string;
+  prUrl: string;
   choice: PrDecisionsChoice | undefined;
   text: string;
   /** The comment went out: nothing else can change. */
@@ -111,6 +118,7 @@ export function PrDecisionsItemCard({
   onOpenChat: () => void;
 }) {
   const [copied, setCopied] = useState(false);
+  const [handoffCopied, setHandoffCopied] = useState(false);
   const headline = prDecisionHeadline(item);
   const rawSummary = item.commentSummary?.trim() || (item.what && item.what.trim() !== headline ? item.what.trim() : null);
   const concept = item.concept?.trim() || null;
@@ -119,6 +127,7 @@ export function PrDecisionsItemCard({
   const actionable = open && !item.wait;
   const kind = item.wait ? "wait" : "decision";
   const steps = item.steps?.filter((step) => step.trim()) ?? [];
+  const externalAccess = item.externalAccess?.trim() || null;
   const hasProposal = steps.length > 0 || Boolean(item.proposal) || Boolean(item.reply);
 
   async function copyReply() {
@@ -132,6 +141,28 @@ export function PrDecisionsItemCard({
       toast.error(copy.copyFailed);
     }
   }
+
+  async function copyHandoff() {
+    try {
+      await navigator.clipboard.writeText(buildPrDecisionHandoffPrompt({ prLabel, prUrl, item }));
+      setHandoffCopied(true);
+    } catch {
+      toast.error(copy.copyFailed);
+    }
+  }
+
+  const handoffButton = (
+    <Button
+      type="button"
+      size="sm"
+      variant={externalAccess ? "outline" : "ghost"}
+      aria-label={copy.handoff.copyAriaLabel(item.id)}
+      onClick={copyHandoff}
+    >
+      <Copy aria-hidden />
+      {handoffCopied ? copy.handoff.copied : copy.handoff.copy}
+    </Button>
+  );
 
   return (
     <Surface
@@ -173,6 +204,7 @@ export function PrDecisionsItemCard({
                 <ExternalLink aria-hidden />
               </a>
             ) : null}
+            {actionable && !externalAccess ? handoffButton : null}
             {actionable ? (
               <Button
                 type="button"
@@ -236,6 +268,17 @@ export function PrDecisionsItemCard({
               </a>
             ))}
           </div>
+        ) : null}
+
+        {actionable && externalAccess ? (
+          <Surface variant="inset" className="flex flex-col gap-2 px-4 py-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-sm font-medium text-[var(--app-text)]">{copy.handoff.title}</span>
+              {handoffButton}
+            </div>
+            <p className="text-sm leading-relaxed text-[var(--app-text-soft)]">{externalAccess}</p>
+            <p className="text-xs text-[var(--app-text-muted)]">{copy.handoff.hint}</p>
+          </Surface>
         ) : null}
 
         {hasProposal ? (

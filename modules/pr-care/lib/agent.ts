@@ -134,7 +134,8 @@ export const careAgentResultSchema = z
           pedido_por: optionalText.catch(undefined),
           historico: historySchema,
           passos: stepsSchema,
-          resposta: optionalText.catch(undefined)
+          resposta: optionalText.catch(undefined),
+          acesso_externo: optionalText.catch(undefined)
         })
       )
       .optional(),
@@ -162,7 +163,8 @@ export const careAgentResultSchema = z
       requestedBy: item.pedido_por,
       history: item.historico,
       steps: item.passos,
-      reply: item.resposta
+      reply: item.resposta,
+      externalAccess: item.acesso_externo
     })),
     waiting: raw.esperando?.trim() ?? "",
     summary: raw.resumo?.trim() ?? ""
