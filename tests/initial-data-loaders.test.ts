@@ -90,6 +90,28 @@ describe("loadDashboardInitialData", () => {
     expect(getJiraIssuesFromCache).not.toHaveBeenCalled();
   });
 
+  it("seeds the last known PR counts from stale snapshots", async () => {
+    getMonitorFromCache.mockResolvedValue({ status: "stale", message: "sync failed", data: [{ id: "1" }, { id: "2" }] });
+    getReviewerQueueFromCache.mockResolvedValue({
+      status: "stale",
+      message: "sync failed",
+      data: [{ myReviewStatus: "pending" }, { myReviewStatus: "pending" }, { myReviewStatus: "reviewed" }]
+    });
+
+    const data = await load();
+
+    expect(data.hubStats).toMatchObject({ openPrs: 2, pendingReviews: 2 });
+  });
+
+  it("seeds unavailable PR counts, not zero, when the sync failed without cached data", async () => {
+    getMonitorFromCache.mockResolvedValue({ status: "error", message: "boom" });
+    getReviewerQueueFromCache.mockResolvedValue({ status: "unauthenticated", message: "no token" });
+
+    const data = await load();
+
+    expect(data.hubStats).toMatchObject({ openPrs: null, pendingReviews: null });
+  });
+
   it("keeps the pieces that worked when one source fails", async () => {
     getMonitorFromCache.mockRejectedValue(new PrCacheNotReadyError());
     getJiraSprintsFromCache.mockRejectedValue(new Error("Jira not configured"));
