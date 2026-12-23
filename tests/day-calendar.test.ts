@@ -50,6 +50,129 @@ describe("day-calendar parse", () => {
   });
 });
 
+describe("day-calendar all-day events", () => {
+  // DATE values are floating: they name a calendar day, not an instant, and DTEND is exclusive.
+  const ALL_DAY_ICS = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:single@pr-flow.test",
+    "DTSTART;VALUE=DATE:20260710",
+    "DTEND;VALUE=DATE:20260711",
+    "SUMMARY:Single day",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:no-end@pr-flow.test",
+    "DTSTART;VALUE=DATE:20260710",
+    "SUMMARY:No end",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:multi@pr-flow.test",
+    "DTSTART;VALUE=DATE:20260714",
+    "DTEND;VALUE=DATE:20260717",
+    "SUMMARY:Three days",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:weekly@pr-flow.test",
+    "DTSTART;VALUE=DATE:20260720",
+    "DTEND;VALUE=DATE:20260721",
+    "RRULE:FREQ=WEEKLY;COUNT=3",
+    "EXDATE;VALUE=DATE:20260727",
+    "SUMMARY:Weekly",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:weekly-two-days@pr-flow.test",
+    "DTSTART;VALUE=DATE:20260801",
+    "DTEND;VALUE=DATE:20260803",
+    "RRULE:FREQ=WEEKLY;COUNT=2",
+    "SUMMARY:Weekend",
+    "END:VEVENT",
+    "END:VCALENDAR"
+  ].join("\r\n");
+
+  // Zones on both sides of whatever zone the test process runs in.
+  const TIME_ZONES = ["America/Sao_Paulo", "UTC", "Asia/Tokyo", "Pacific/Honolulu"];
+
+  function titlesOn(dayKey: string, timeZone: string): string[] {
+    return listDayEventsFromIcs(ALL_DAY_ICS, dayKey, timeZone).map((event) => event.title);
+  }
+
+  it.each(TIME_ZONES)("lists a one-day event only on its own day in %s", (timeZone) => {
+    expect(titlesOn("2026-07-09", timeZone)).toEqual([]);
+    expect(titlesOn("2026-07-10", timeZone)).toEqual(["No end", "Single day"]);
+    expect(titlesOn("2026-07-11", timeZone)).toEqual([]);
+  });
+
+  it.each(TIME_ZONES)("lists a multi-day event on every day before DTEND in %s", (timeZone) => {
+    expect(titlesOn("2026-07-13", timeZone)).toEqual([]);
+    expect(titlesOn("2026-07-14", timeZone)).toEqual(["Three days"]);
+    expect(titlesOn("2026-07-15", timeZone)).toEqual(["Three days"]);
+    expect(titlesOn("2026-07-16", timeZone)).toEqual(["Three days"]);
+    expect(titlesOn("2026-07-17", timeZone)).toEqual([]);
+  });
+
+  it.each(TIME_ZONES)("lists recurring all-day instances only on their days in %s", (timeZone) => {
+    expect(titlesOn("2026-07-19", timeZone)).toEqual([]);
+    expect(titlesOn("2026-07-20", timeZone)).toEqual(["Weekly"]);
+    expect(titlesOn("2026-07-21", timeZone)).toEqual([]);
+    // EXDATE drops the second instance.
+    expect(titlesOn("2026-07-27", timeZone)).toEqual([]);
+    expect(titlesOn("2026-08-02", timeZone)).toEqual(["Weekend"]);
+    expect(titlesOn("2026-08-03", timeZone)).toEqual(["Weekly"]);
+    expect(titlesOn("2026-08-04", timeZone)).toEqual([]);
+    expect(titlesOn("2026-08-07", timeZone)).toEqual([]);
+    expect(titlesOn("2026-08-08", timeZone)).toEqual(["Weekend"]);
+    expect(titlesOn("2026-08-09", timeZone)).toEqual(["Weekend"]);
+    expect(titlesOn("2026-08-10", timeZone)).toEqual([]);
+  });
+
+  it("marks the listed events as all-day", () => {
+    const events = listDayEventsFromIcs(ALL_DAY_ICS, "2026-07-10", "America/Sao_Paulo");
+    expect(events.every((event) => event.allDay)).toBe(true);
+  });
+});
+
+describe("day-calendar timed events at midnight", () => {
+  const ICS = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "BEGIN:VEVENT",
+    "UID:late@pr-flow.test",
+    "DTSTART;TZID=America/Sao_Paulo:20260710T220000",
+    "DTEND;TZID=America/Sao_Paulo:20260711T000000",
+    "SUMMARY:Ends at midnight",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:instant@pr-flow.test",
+    "DTSTART;TZID=America/Sao_Paulo:20260711T000000",
+    "DTEND;TZID=America/Sao_Paulo:20260711T000000",
+    "SUMMARY:Midnight reminder",
+    "END:VEVENT",
+    "BEGIN:VEVENT",
+    "UID:overnight@pr-flow.test",
+    "DTSTART;TZID=America/Sao_Paulo:20260712T230000",
+    "DTEND;TZID=America/Sao_Paulo:20260713T010000",
+    "SUMMARY:Overnight",
+    "END:VEVENT",
+    "END:VCALENDAR"
+  ].join("\r\n");
+
+  function titlesOn(dayKey: string): string[] {
+    return listDayEventsFromIcs(ICS, dayKey, "America/Sao_Paulo").map((event) => event.title);
+  }
+
+  it("does not carry an event that ends at midnight into the next day", () => {
+    expect(titlesOn("2026-07-10")).toEqual(["Ends at midnight"]);
+    expect(titlesOn("2026-07-11")).toEqual(["Midnight reminder"]);
+  });
+
+  it("keeps an event that crosses midnight on both days", () => {
+    expect(titlesOn("2026-07-12")).toEqual(["Overnight"]);
+    expect(titlesOn("2026-07-13")).toEqual(["Overnight"]);
+    expect(titlesOn("2026-07-14")).toEqual([]);
+  });
+});
+
 describe("day-calendar labels", () => {
   it("formats timed ranges and all-day label in pt-BR", () => {
     expect(
