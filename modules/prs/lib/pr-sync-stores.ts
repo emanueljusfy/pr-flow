@@ -24,6 +24,12 @@ import {
 /** How often a mounted PR page re-reads its dataset from the local API while visible. */
 export const PR_PAGE_POLL_INTERVAL_MS = 5000;
 
+/**
+ * Data confirmed this recently (a server-seeded page, a request that just ended) is not read
+ * again by a page mount or by the app-wide sync starting next to it.
+ */
+export const PR_DATA_JUST_CONFIRMED_MS = 5000;
+
 const MONITOR_REQUESTS: Record<SyncRequestKind, { url: string; method: "GET" | "POST" }> = {
   get: { url: "/api/prs", method: "GET" },
   background: { url: "/api/prs?mode=background", method: "POST" },
@@ -140,8 +146,8 @@ async function runBackgroundSync(): Promise<void> {
   }
 
   await Promise.all([
-    prMonitorStore.run("get", { silent: true }),
-    prReviewerQueueStore.run("get", { silent: true })
+    prMonitorStore.ensureFresh(PR_DATA_JUST_CONFIRMED_MS),
+    prReviewerQueueStore.ensureFresh(PR_DATA_JUST_CONFIRMED_MS)
   ]);
 }
 

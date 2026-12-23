@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { ReviewerQueueApiResponse } from "@/modules/prs/lib/domain";
 import {
+  PR_DATA_JUST_CONFIRMED_MS,
   prReviewerQueueStore,
   refreshPrReviewerQueue,
   watchPrDataset
@@ -27,8 +28,13 @@ export function usePrReviewerQueueSync(initialResponse: ReviewerQueueApiResponse
   const reload = useCallback(() => prReviewerQueueStore.run("get", { silent: true }), []);
 
   useEffect(() => {
-    // Server data is already on screen: only revalidate in the background.
-    void prReviewerQueueStore.run("get", { silent: seeded !== null });
+    if (seeded === null) {
+      void prReviewerQueueStore.run("get");
+    } else {
+      // Server data is already on screen: a seed the store took is fresh, so no request here.
+      // One the store refused (it held something newer or unconfirmed) is revalidated quietly.
+      void prReviewerQueueStore.ensureFresh(PR_DATA_JUST_CONFIRMED_MS);
+    }
     return watchPrDataset("reviewerQueue");
   }, [seeded]);
 

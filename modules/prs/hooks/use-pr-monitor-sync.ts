@@ -2,7 +2,12 @@
 
 import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
 import type { PrApiResponse } from "@/modules/prs/lib/domain";
-import { prMonitorStore, refreshPrMonitor, watchPrDataset } from "@/modules/prs/lib/pr-sync-stores";
+import {
+  PR_DATA_JUST_CONFIRMED_MS,
+  prMonitorStore,
+  refreshPrMonitor,
+  watchPrDataset
+} from "@/modules/prs/lib/pr-sync-stores";
 
 /** `initialResponse`: snapshot read on the server, so the first paint already has data. */
 export function usePrMonitorSync(initialResponse: PrApiResponse | null = null) {
@@ -21,8 +26,13 @@ export function usePrMonitorSync(initialResponse: PrApiResponse | null = null) {
   const reload = useCallback(() => prMonitorStore.run("get", { silent: true }), []);
 
   useEffect(() => {
-    // Server data is already on screen: only revalidate in the background.
-    void prMonitorStore.run("get", { silent: seeded !== null });
+    if (seeded === null) {
+      void prMonitorStore.run("get");
+    } else {
+      // Server data is already on screen: a seed the store took is fresh, so no request here.
+      // One the store refused (it held something newer or unconfirmed) is revalidated quietly.
+      void prMonitorStore.ensureFresh(PR_DATA_JUST_CONFIRMED_MS);
+    }
     return watchPrDataset("monitor");
   }, [seeded]);
 

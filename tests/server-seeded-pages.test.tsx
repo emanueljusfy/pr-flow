@@ -242,7 +242,7 @@ describe("server-seeded pages", () => {
       expect(html).toContain("pr-monitor-skeleton");
     });
 
-    it("keeps the seed over an older localStorage copy and revalidates silently", async () => {
+    it("keeps the seed over an older localStorage copy, without a request on mount", async () => {
       savePrMonitorLastSync({ ...monitorSeed, fetchedAt: "2026-05-27T08:00:00Z", data: [] });
       const fresher: PrApiSuccess = { ...monitorSeed, fetchedAt: "2026-05-28T12:05:00Z" };
       vi.mocked(fetch).mockResolvedValue({ ok: true, json: async () => fresher } as Response);
@@ -252,8 +252,14 @@ describe("server-seeded pages", () => {
       expect(result.current.loading).toBe(false);
       expect(result.current.isFetching).toBe(false);
       expect(result.current.response).toBe(monitorSeed);
+      await act(async () => {});
+      expect(fetch).not.toHaveBeenCalled();
 
-      await waitFor(() => expect(result.current.response).toEqual(fresher));
+      // The next silent read (what the periodic refresh does) brings the newer data in.
+      await act(async () => {
+        await result.current.reload();
+      });
+      expect(result.current.response).toEqual(fresher);
       expect(fetch).toHaveBeenCalledWith("/api/prs", { method: "GET", cache: "no-store" });
       expect(result.current.isFetching).toBe(false);
       expect(loadPrMonitorLastSync()?.fetchedAt).toBe(fresher.fetchedAt);
@@ -262,7 +268,10 @@ describe("server-seeded pages", () => {
     it("keeps showing the seed when the background revalidation fails", async () => {
       const { result } = renderHook(() => usePrMonitorSync(monitorSeed));
 
-      await waitFor(() => expect(fetch).toHaveBeenCalled());
+      await act(async () => {
+        await result.current.reload();
+      });
+      expect(fetch).toHaveBeenCalledTimes(1);
       expect(result.current.response).toBe(monitorSeed);
       expect(result.current.loading).toBe(false);
     });
@@ -280,18 +289,14 @@ describe("server-seeded pages", () => {
       expectNoHydrationErrors(recoverableErrors);
     });
 
-    it("starts from the seed without a loading state", async () => {
+    it("starts from the seed without a loading state or a request", async () => {
       const { result } = renderHook(() => usePrReviewerQueueSync(queueSeed));
 
       expect(result.current.loading).toBe(false);
       expect(result.current.isFetching).toBe(false);
       expect(result.current.response).toBe(queueSeed);
-      await waitFor(() =>
-        expect(fetch).toHaveBeenCalledWith("/api/prs/reviewer-queue", {
-          method: "GET",
-          cache: "no-store"
-        })
-      );
+      await act(async () => {});
+      expect(fetch).not.toHaveBeenCalled();
       expect(result.current.response).toBe(queueSeed);
     });
   });
