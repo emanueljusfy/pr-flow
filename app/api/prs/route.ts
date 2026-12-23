@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { writeSystemLogFireAndForget } from "@/modules/observability/lib/system-logger";
+import { jsonWithEtag } from "@/modules/prs/lib/pr-api-etag";
 import { getMonitorFromCache } from "@/modules/prs/lib/pr-read-service";
 import { enrichPrApiResponse } from "@/modules/prs/lib/pr-slack-share-enrichment";
 import { prErrorResponse } from "@/modules/prs/lib/pr-route-errors";
@@ -13,10 +14,10 @@ const BACKGROUND_SYNC_MIN_INTERVAL_MS = 30_000;
 
 const syncModeSchema = z.enum(["manual", "background"]).catch("manual");
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const result = await getMonitorFromCache();
-    return NextResponse.json(result);
+    return jsonWithEtag(request, result);
   } catch (error) {
     return prErrorResponse(error, "Nao foi possivel carregar o monitor de PRs.");
   }

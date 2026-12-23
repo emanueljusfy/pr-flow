@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { fetchDashboardHubStats } from "@/modules/dashboard/lib/dashboard-hub-stats";
+import { resetPrSyncStores } from "@/modules/prs/lib/pr-sync-stores";
 
 describe("fetchDashboardHubStats", () => {
   afterEach(() => {
+    resetPrSyncStores();
+    localStorage.clear();
     vi.unstubAllGlobals();
   });
 

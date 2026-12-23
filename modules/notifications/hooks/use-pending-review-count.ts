@@ -1,26 +1,18 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { PR_MONITOR_SYNC_UPDATED_EVENT } from "@/modules/prs/lib/pr-monitor-cache";
-import { countPendingReviews } from "@/modules/notifications/hooks/use-pr-notification-sync";
+import { useSyncExternalStore } from "react";
+import { prReviewerQueueStore } from "@/modules/prs/lib/pr-sync-stores";
 
+function countPendingReviews(): number {
+  const queue = prReviewerQueueStore.getSnapshot().lastOk;
+  return queue ? queue.data.filter((pr) => pr.myReviewStatus === "pending").length : 0;
+}
+
+function serverPendingReviews(): number {
+  return 0;
+}
+
+/** Pending reviews in the shared reviewer queue; re-renders only when the number changes. */
 export function usePendingReviewCount(): number {
-  const [count, setCount] = useState(0);
-
-  const syncFromCache = useCallback(() => {
-    setCount(countPendingReviews());
-  }, []);
-
-  useEffect(() => {
-    syncFromCache();
-
-    const onSyncUpdated = () => {
-      syncFromCache();
-    };
-
-    window.addEventListener(PR_MONITOR_SYNC_UPDATED_EVENT, onSyncUpdated);
-    return () => window.removeEventListener(PR_MONITOR_SYNC_UPDATED_EVENT, onSyncUpdated);
-  }, [syncFromCache]);
-
-  return count;
+  return useSyncExternalStore(prReviewerQueueStore.subscribe, countPendingReviews, serverPendingReviews);
 }

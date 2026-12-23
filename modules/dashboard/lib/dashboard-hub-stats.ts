@@ -1,6 +1,6 @@
 import type { JiraIssuesResponse, JiraSprintsResponse } from "@/modules/jira/lib/domain";
 import { resolveDefaultSprintFilter } from "@/modules/jira/lib/jira-sprint-filter";
-import type { ReviewerQueueApiResponse } from "@/modules/prs/lib/domain";
+import { prMonitorStore, prReviewerQueueStore } from "@/modules/prs/lib/pr-sync-stores";
 
 export type DashboardHubStats = {
   openPrs: number | null;
@@ -49,28 +49,26 @@ async function fetchJiraSprintStats(
   };
 }
 
+/** PR numbers come from the shared stores, so the hub reuses what the app-wide sync holds. */
+const PR_DATA_MAX_AGE_MS = 30_000;
+
 export async function fetchDashboardHubStats(
   signal?: AbortSignal
 ): Promise<DashboardHubStats> {
-  const [prsRes, reviewerQueueRes, jiraStats] = await Promise.all([
-    fetch("/api/prs", { signal, cache: "no-store" }),
-    fetch("/api/prs/reviewer-queue", { signal, cache: "no-store" }),
+  const [prs, reviewerQueue, jiraStats] = await Promise.all([
+    prMonitorStore.ensureFresh(PR_DATA_MAX_AGE_MS),
+    prReviewerQueueStore.ensureFresh(PR_DATA_MAX_AGE_MS),
     fetchJiraSprintStats(signal)
   ]);
 
   const next: DashboardHubStats = { ...emptyDashboardHubStats, ...jiraStats };
 
-  if (prsRes.ok) {
-    const prsBody = (await prsRes.json()) as { status: string; data?: unknown[] };
-    next.openPrs =
-      prsBody.status === "ok" && Array.isArray(prsBody.data) ? prsBody.data.length : 0;
+  if (prs) {
+    next.openPrs = prs.status === "ok" ? prs.data.length : 0;
   }
 
-  if (reviewerQueueRes.ok) {
-    const queueBody = (await reviewerQueueRes.json()) as ReviewerQueueApiResponse;
-    if (queueBody.status === "ok") {
-      next.pendingReviews = queueBody.data.filter((pr) => pr.myReviewStatus === "pending").length;
-    }
+  if (reviewerQueue?.status === "ok") {
+    next.pendingReviews = reviewerQueue.data.filter((pr) => pr.myReviewStatus === "pending").length;
   }
 
   return next;

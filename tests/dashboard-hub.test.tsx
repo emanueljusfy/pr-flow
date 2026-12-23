@@ -2,10 +2,13 @@ import { render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DashboardHub } from "@/modules/dashboard/components/dashboard-hub";
 import { clearDashboardHubStatsCache } from "@/modules/dashboard/lib/dashboard-widget-cache";
+import { resetPrSyncStores } from "@/modules/prs/lib/pr-sync-stores";
 
 describe("DashboardHub", () => {
   afterEach(() => {
     clearDashboardHubStatsCache();
+    resetPrSyncStores();
+    localStorage.clear();
     vi.unstubAllGlobals();
   });
 
