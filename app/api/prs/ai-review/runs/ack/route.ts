@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import { ackAiReviewRuns } from "@/modules/pr-ai-review/lib/repository";
 
 const bodySchema = z.object({ runIds: z.array(z.string().min(1)).max(200) });

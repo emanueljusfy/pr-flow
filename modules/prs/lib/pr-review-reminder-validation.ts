@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { isPrReviewReminderScheduleInterval } from "@/modules/prs/lib/core/pr-review-reminder";
 
 export const prReviewReminderScheduleIntervalSchema = z

@@ -14,5 +14,25 @@ export default defineConfig([
       "react-hooks/refs": "warn"
     }
   },
+  {
+    // `import { z } from "zod"` (and the default import, which is the same
+    // object) pulls the whole zod namespace into every client bundle that
+    // reaches the module: about 40 kB gzip of first-load JS. The namespace
+    // import is tree-shakeable. Type-only imports are erased and stay allowed.
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        {
+          selector:
+            'ImportDeclaration[source.value="zod"][importKind!="type"] > ImportSpecifier[imported.name="z"][importKind!="type"]',
+          message: 'Use `import * as z from "zod"`: the named `z` import defeats tree-shaking (~40 kB gzip).'
+        },
+        {
+          selector: 'ImportDeclaration[source.value="zod"][importKind!="type"] > ImportDefaultSpecifier',
+          message: 'Use `import * as z from "zod"`: the default import defeats tree-shaking (~40 kB gzip).'
+        }
+      ]
+    }
+  },
   globalIgnores([".next/**", "out/**", "build/**", "data/**", "coverage/**", "next-env.d.ts"])
 ]);

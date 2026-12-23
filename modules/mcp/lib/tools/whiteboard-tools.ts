@@ -1,7 +1,7 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import type { TLStore } from "tldraw";
-import { z } from "zod";
+import * as z from "zod";
 import { errorToolResult, jsonToolResult } from "@/modules/mcp/lib/mcp-tool-result";
 import { sanitizeErrorForLog } from "@/modules/observability/lib/log-sanitize";
 import { writeSystemLogFireAndForget } from "@/modules/observability/lib/system-logger";

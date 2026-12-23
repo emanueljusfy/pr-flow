@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /** `gh pr view --json state,author,url` payload. */
 export const pullRequestOverviewResponseSchema = z.object({

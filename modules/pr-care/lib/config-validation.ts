@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { careAgentArgs } from "@/modules/pr-care/lib/agent";
 import { CARE_AGENT_CONCURRENCY_PRESETS, CARE_INTERVAL_PRESETS, CARE_ROUNDS_PAGE_SIZE } from "@/modules/pr-care/lib/domain";

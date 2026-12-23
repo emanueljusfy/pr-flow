@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import { writeSystemLogFireAndForget } from "@/modules/observability/lib/system-logger";
 import { jsonWithEtag } from "@/modules/prs/lib/pr-api-etag";
 import { getMonitorFromCache } from "@/modules/prs/lib/pr-read-service";

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { isJiraConfigured } from "@/modules/jira/lib/jira-config";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { CARE_ORG, type CareOpenedCard } from "@/modules/pr-care/lib/domain";

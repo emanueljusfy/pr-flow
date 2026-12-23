@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 export const slackPostMessageResponseSchema = z.object({
   ok: z.boolean(),

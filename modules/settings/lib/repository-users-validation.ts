@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { monitoredRepositorySlugSchema } from "@/modules/prs/lib/monitored-repository-validation";
 
 /** Query string of `GET /api/settings/repositories/authors`. */

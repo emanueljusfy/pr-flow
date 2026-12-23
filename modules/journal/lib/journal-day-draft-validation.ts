@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { isValidNotebookDay } from "@/modules/journal/lib/notebook-day";
 
 export const journalDayDraftRequestSchema = z.object({

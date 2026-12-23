@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { jiraFetch } from "@/modules/jira/lib/jira-client";
 import { getJiraBrowseUrl } from "@/modules/jira-issue-key";
 import { careStamp } from "@/modules/pr-care/lib/care-time";

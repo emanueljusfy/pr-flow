@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 const prSlackShareRecordSchema = z.object({
   url: z.string().url("URL da PR inválida."),

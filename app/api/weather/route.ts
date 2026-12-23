@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { z } from "zod";
+import * as z from "zod";
 import { fetchWeatherForecast, type WeatherReading } from "@/modules/prs/lib/core/open-meteo-weather";
 import { createServerCache } from "@/modules/server-cache/lib/server-cache";
 

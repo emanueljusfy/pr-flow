@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /** `gh pr view --json headRefOid,mergeStateStatus,mergeable` payload. */
 export const pullRequestMergeStateResponseSchema = z.object({

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 export const KANBAN_MAX_TITLE = 200;
 export const KANBAN_MAX_DESCRIPTION = 2000;

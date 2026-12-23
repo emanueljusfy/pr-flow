@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { PR_DECISIONS_OWNER } from "@/modules/pr-decisions/lib/pr-decisions-validation";
 import {
   defaultRunner,

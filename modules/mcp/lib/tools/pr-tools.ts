@@ -1,5 +1,5 @@
 import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
-import { z } from "zod";
+import * as z from "zod";
 import { errorToolResult, jsonToolResult } from "@/modules/mcp/lib/mcp-tool-result";
 import { writeSystemLogFireAndForget } from "@/modules/observability/lib/system-logger";
 import { sanitizeErrorForLog } from "@/modules/observability/lib/log-sanitize";

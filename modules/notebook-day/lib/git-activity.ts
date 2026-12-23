@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { getGithubLogin } from "@/modules/app/lib/github-login-repository";
 import type { AuthoredCommit } from "@/modules/notebook-day/lib/types";
 import { defaultRunner, type CommandRunner } from "@/modules/prs/lib/gh-client";

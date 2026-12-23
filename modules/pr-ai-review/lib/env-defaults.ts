@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import type { AiReviewFieldDefaults, PrAiReviewConfigDto } from "@/modules/pr-ai-review/lib/domain";
 
 const loginListSchema = z

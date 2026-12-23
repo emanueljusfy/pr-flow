@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /** `gh pr view --json comments`: only the fields PR Flow reads. */
 export const pullRequestCommentsResponseSchema = z.object({

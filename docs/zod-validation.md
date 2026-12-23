@@ -47,7 +47,7 @@ Helpers HTTP compartilhados (se surgirem): `lib/validation/` — ex. formatar `Z
 ### 1. Schema + tipo inferido
 
 ```ts
-import { z } from "zod";
+import * as z from "zod";
 
 export const resumosListQuerySchema = z.object({
   type: z.enum(["daily", "weekly"]).optional(),
@@ -58,6 +58,8 @@ export type ResumosListQuery = z.infer<typeof resumosListQuerySchema>;
 ```
 
 Prefira `z.infer<typeof schema>` a duplicar interfaces à mão.
+
+**Importe sempre como `import * as z from "zod"`.** As formas `import { z } from "zod"` e `import z from "zod"` impedem o tree-shaking e custam cerca de 40 kB gzip de JS inicial em toda rota cujo bundle de cliente alcança o módulo. O ESLint barra as duas no repo inteiro (`no-restricted-syntax` em `eslint.config.mjs`); `import type { z } from "zod"` continua permitido, porque some na compilação.
 
 ### 2. `safeParse` nas bordas (rotas, fetch)
 

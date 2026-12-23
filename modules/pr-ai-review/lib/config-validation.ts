@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { isKnownAgentId } from "@/modules/pr-ai-review/lib/agent-registry";
 import { isUsableCwd } from "@/modules/pr-ai-review/lib/agent-runner";
 import { AI_REVIEW_INTERVAL_PRESETS } from "@/modules/pr-ai-review/lib/domain";

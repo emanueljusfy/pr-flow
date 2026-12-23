@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { JIRA_BRANCH_SLUG_MAX_LENGTH } from "@/modules/jira-branch/lib/jira-branch-slug";
 
 const repositorySchema = z

@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /** Block Kit limits: an `actions` block holds up to 25 elements; button text up to 75 chars; url up to 3000. */
 export const SLACK_LINK_BUTTONS_MAX = 25;

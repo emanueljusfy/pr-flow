@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { getSlackBotTokenOrThrow } from "@/modules/slack/lib/slack-config";
 import { SlackApiError } from "@/modules/slack/lib/slack-client";
 
