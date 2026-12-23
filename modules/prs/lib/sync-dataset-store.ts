@@ -63,6 +63,7 @@ export class SyncDatasetStore<TResponse extends SyncResponse, TOk extends TRespo
   private serialized: string | null = null;
   private etag: string | null = null;
   private flight: Flight<TResponse> | null = null;
+  private revalidation: Promise<TResponse | null> | null = null;
   private loudRuns = 0;
   private lastSuccessAt = 0;
   private generation = 0;
@@ -104,6 +105,7 @@ export class SyncDatasetStore<TResponse extends SyncResponse, TOk extends TRespo
     this.serialized = null;
     this.etag = null;
     this.flight = null;
+    this.revalidation = null;
     this.loudRuns = 0;
     this.lastSuccessAt = 0;
   }
@@ -168,6 +170,41 @@ export class SyncDatasetStore<TResponse extends SyncResponse, TOk extends TRespo
       return this.state.response;
     }
     return this.run("get", { silent: true });
+  }
+
+  /** Resolves once no request is in flight (right away when the store is idle). */
+  async whenIdle(): Promise<void> {
+    const generation = this.generation;
+    while (this.flight && generation === this.generation) {
+      await this.flight.promise;
+    }
+  }
+
+  /**
+   * Silent conditional GET that is guaranteed to start after this call. Used when the server
+   * says the data changed: a request already in flight may have read the old data, so it is
+   * waited out instead of joined. Calls made while one is waiting share it.
+   */
+  revalidate(): Promise<TResponse | null> {
+    if (this.revalidation) {
+      return this.revalidation;
+    }
+    if (!this.flight) {
+      return this.run("get", { silent: true });
+    }
+
+    const generation = this.generation;
+    const waitAndRun = async (): Promise<TResponse | null> => {
+      await this.whenIdle();
+      if (generation !== this.generation) {
+        return null;
+      }
+      // Cleared before the request starts: a change reported while it runs queues another.
+      this.revalidation = null;
+      return this.run("get", { silent: true });
+    };
+    this.revalidation = waitAndRun();
+    return this.revalidation;
   }
 
   async run(kind: SyncRequestKind, options: SyncRunOptions = {}): Promise<TResponse | null> {

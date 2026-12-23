@@ -10,6 +10,7 @@ import {
 } from "@/modules/prs/lib/schema";
 import { prReviewContextSchema } from "@/modules/prs/lib/pr-review-context-validation";
 import { getDb } from "@/modules/db/lib/db";
+import { notifyPrDatasetChanged } from "@/modules/prs/lib/pr-dataset-events";
 
 const SINGLETON_ID = "default";
 
@@ -38,7 +39,12 @@ type PrSyncMetaInput = {
 
 type PrCacheTable = typeof prMonitorCache | typeof prReviewerQueueCache | typeof prReviewContextCache;
 
-function writePrSyncMeta(db: PrDb, input: PrSyncMetaInput, now: Date): void {
+/**
+ * Writes the sync meta and tells whether something the API answers changed (status, error
+ * or login). `last_synced_at` moving alone does not count.
+ */
+function writePrSyncMeta(db: PrDb, input: PrSyncMetaInput, now: Date): boolean {
+  const previous = db.select().from(prSyncMeta).where(eq(prSyncMeta.id, SINGLETON_ID)).get();
   const values = {
     githubLogin: input.githubLogin,
     lastSyncedAt: now,
@@ -50,14 +56,20 @@ function writePrSyncMeta(db: PrDb, input: PrSyncMetaInput, now: Date): void {
     .values({ id: SINGLETON_ID, ...values })
     .onConflictDoUpdate({ target: prSyncMeta.id, set: values })
     .run();
+
+  return (
+    previous?.lastSyncStatus !== values.lastSyncStatus ||
+    (previous.lastSyncError ?? null) !== values.lastSyncError ||
+    (previous.githubLogin ?? null) !== values.githubLogin
+  );
 }
 
 /**
  * Writes one singleton cache row. When the serialized data equals what is
  * stored, only `synced_at` moves: the JSON blob (about 1 MB for the review
- * context) is compared inside SQLite and never rewritten.
+ * context) is compared inside SQLite and never rewritten. Returns whether the data changed.
  */
-function writePrCacheRow(db: PrDb, table: PrCacheTable, data: unknown[], now: Date): void {
+function writePrCacheRow(db: PrDb, table: PrCacheTable, data: unknown[], now: Date): boolean {
   // The three tables share one shape; the cast only erases the `data` item type.
   const cache = table as typeof prMonitorCache;
   const payload = data as MonitoredPr[];
@@ -68,24 +80,36 @@ function writePrCacheRow(db: PrDb, table: PrCacheTable, data: unknown[], now: Da
     .where(and(eq(cache.id, SINGLETON_ID), eq(cache.data, payload)))
     .run();
   if (touched.changes > 0) {
-    return;
+    return false;
   }
 
   db.insert(cache)
     .values({ id: SINGLETON_ID, data: payload, syncedAt: now })
     .onConflictDoUpdate({ target: cache.id, set: { data: payload, syncedAt: now } })
     .run();
+  return true;
+}
+
+/** A failed sync turns the API answers into stale/error (and back): both datasets change. */
+function notifyPrSyncMetaChanged(changedAt: Date): void {
+  notifyPrDatasetChanged("monitor", changedAt);
+  notifyPrDatasetChanged("reviewerQueue", changedAt);
 }
 
 export async function savePrSyncMeta(input: PrSyncMetaInput): Promise<void> {
-  writePrSyncMeta(getDb(), input, new Date());
+  const now = new Date();
+  if (writePrSyncMeta(getDb(), input, now)) {
+    notifyPrSyncMetaChanged(now);
+  }
 }
 
 /**
  * Saves the three caches and the sync meta in one transaction: readers never
  * see a new monitor next to an old queue, and a failure leaves all four rows
  * as they were. `synced_at` always advances, so it keeps meaning "when GitHub
- * last confirmed this data" even when the data itself did not change.
+ * last confirmed this data" even when the data itself did not change. Open
+ * `/api/prs/events` streams hear about it only after the commit, and only for
+ * the datasets whose data (or the sync status) really changed.
  */
 export async function savePrCaches(input: {
   monitor: MonitoredPr[];
@@ -95,16 +119,28 @@ export async function savePrCaches(input: {
 }): Promise<void> {
   const now = new Date();
 
-  getDb().transaction(
+  const changed = getDb().transaction(
     (tx) => {
       const db = tx as unknown as PrDb;
-      writePrCacheRow(db, prMonitorCache, input.monitor, now);
-      writePrCacheRow(db, prReviewerQueueCache, input.reviewerQueue, now);
+      const monitor = writePrCacheRow(db, prMonitorCache, input.monitor, now);
+      const reviewerQueue = writePrCacheRow(db, prReviewerQueueCache, input.reviewerQueue, now);
       writePrCacheRow(db, prReviewContextCache, input.reviewContext, now);
-      writePrSyncMeta(db, { githubLogin: input.githubLogin, status: "ok", error: null }, now);
+      const meta = writePrSyncMeta(db, { githubLogin: input.githubLogin, status: "ok", error: null }, now);
+      return { monitor, reviewerQueue, meta };
     },
     { behavior: "immediate" }
   );
+
+  if (changed.meta) {
+    notifyPrSyncMetaChanged(now);
+    return;
+  }
+  if (changed.monitor) {
+    notifyPrDatasetChanged("monitor", now);
+  }
+  if (changed.reviewerQueue) {
+    notifyPrDatasetChanged("reviewerQueue", now);
+  }
 }
 
 async function resolvePrGithubLogin(metaGithubLogin: string | null | undefined): Promise<string | null> {

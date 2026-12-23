@@ -151,7 +151,8 @@ export const PROCESS_FLOWS: readonly ProcessFlow[] = [
       msg(app, github, "GraphQL das PRs abertas (suas e para revisar)"),
       msg(github, app, "PRs, reviews, checks e revisores", true),
       msg(app, app, "Monta a timeline comparando com o cache anterior"),
-      msg(app, sqlite, "Salva o cache de PRs, a timeline e a meta da sync")
+      msg(app, sqlite, "Salva o cache de PRs, a timeline e a meta da sync"),
+      note("Se os dados mudaram, avisa as telas de PR abertas por SSE e elas buscam de novo")
     ]
   },
   {

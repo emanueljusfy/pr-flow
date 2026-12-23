@@ -2,6 +2,7 @@ import { eq, inArray } from "drizzle-orm";
 import type { PrSlackShareInfo } from "@/modules/prs/lib/domain";
 import { prSlackShares } from "@/modules/prs/lib/schema";
 import { getDb } from "@/modules/db/lib/db";
+import { notifyPrDatasetChanged } from "@/modules/prs/lib/pr-dataset-events";
 
 export async function recordPrSlackShare(input: {
   prUrl: string;
@@ -35,6 +36,9 @@ export async function recordPrSlackShare(input: {
   if (!row) {
     throw new Error("Não foi possível registrar o envio ao Slack.");
   }
+
+  // The monitor answer carries `slackShare`: other open pages must refetch.
+  notifyPrDatasetChanged("monitor");
 
   return {
     sharedAt: row.sharedAt.toISOString(),

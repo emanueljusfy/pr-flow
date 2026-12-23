@@ -2,6 +2,7 @@ import { and, eq, inArray, lte } from "drizzle-orm";
 import type { PrReviewReminderScheduleInfo } from "@/modules/prs/lib/domain";
 import { prReviewReminderSchedules } from "@/modules/prs/lib/schema";
 import { getDb } from "@/modules/db/lib/db";
+import { notifyPrDatasetChanged } from "@/modules/prs/lib/pr-dataset-events";
 
 export type PrReviewReminderScheduleRecord = {
   id: string;
@@ -90,6 +91,9 @@ export async function upsertPrReviewReminderSchedule(input: {
     throw new Error("Não foi possível gravar o agendamento de lembrete.");
   }
 
+  // The monitor answer carries `reviewReminderSchedule`: open pages must refetch.
+  notifyPrDatasetChanged("monitor");
+
   return toInfo(row);
 }
 
@@ -146,6 +150,9 @@ export async function disablePrReviewReminderSchedule(prUrl: string): Promise<bo
     .where(eq(prReviewReminderSchedules.prUrl, trimmed))
     .returning({ id: prReviewReminderSchedules.id });
 
+  if (updated.length > 0) {
+    notifyPrDatasetChanged("monitor");
+  }
   return updated.length > 0;
 }
 
@@ -163,4 +170,6 @@ export async function markPrReviewReminderScheduleSent(input: {
       updatedAt: new Date()
     })
     .where(eq(prReviewReminderSchedules.prUrl, input.prUrl));
+
+  notifyPrDatasetChanged("monitor");
 }
