@@ -1,4 +1,5 @@
-const DEFAULT_TIME_ZONE = "America/Sao_Paulo";
+/** App time zone used when `SUMMARY_CRON_TZ` is not set. */
+export const DEFAULT_TIME_ZONE = "America/Sao_Paulo";
 
 export function getDayCalendarTimeZone(
   env: Record<string, string | undefined> = process.env

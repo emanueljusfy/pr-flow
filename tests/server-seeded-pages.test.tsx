@@ -140,11 +140,36 @@ function dashboardSeed(day: string): DashboardInitialData {
   };
 }
 
+// Sprint boundaries that fall on different calendar days depending on the zone:
+// the start is 17 May in Sao Paulo and 18 May in UTC, the end is 30 May in Tokyo.
+const zoneSensitiveJiraSeed: JiraPageInitialData = {
+  ...jiraSeed,
+  sprints: {
+    ...jiraSeed.sprints,
+    sprints: [
+      {
+        ...jiraSeed.sprints.sprints[0],
+        startDate: "2026-05-18T01:30:00.000Z",
+        endDate: "2026-05-29T23:30:00.000Z"
+      }
+    ]
+  }
+};
+
+/** The Docker image runs in UTC while the browser is in the user's zone. */
+const dockerAndBrowserZones = { server: "UTC", browser: "America/Sao_Paulo" };
+
 const hydratedCleanups: Array<() => void> = [];
 
 /** Server-renders `ui`, then hydrates it and reports any hydration error React raised. */
-async function hydrateServerHtml(ui: ReactElement) {
+async function hydrateServerHtml(ui: ReactElement, zones?: { server: string; browser: string }) {
+  if (zones) {
+    process.env.TZ = zones.server;
+  }
   const html = renderToString(ui);
+  if (zones) {
+    process.env.TZ = zones.browser;
+  }
   const container = document.createElement("div");
   container.innerHTML = html;
   document.body.appendChild(container);
@@ -168,6 +193,8 @@ async function hydrateServerHtml(ui: ReactElement) {
 describe("server-seeded pages", () => {
   let consoleError: { mock: { calls: unknown[][] }; mockRestore: () => void };
 
+  const originalTz = process.env.TZ;
+
   beforeEach(() => {
     localStorage.clear();
     sessionStorage.clear();
@@ -179,6 +206,11 @@ describe("server-seeded pages", () => {
   });
 
   afterEach(() => {
+    if (originalTz === undefined) {
+      delete process.env.TZ;
+    } else {
+      process.env.TZ = originalTz;
+    }
     hydratedCleanups.splice(0).forEach((cleanup) => cleanup());
     consoleError.mockRestore();
     vi.unstubAllGlobals();
@@ -339,6 +371,18 @@ describe("server-seeded pages", () => {
     });
   });
 
+  describe("server in UTC, browser in America/Sao_Paulo", () => {
+    it.each([
+      ["/prs", () => <PrMonitorPage initialResponse={monitorSeed} />],
+      ["/prs/reviews", () => <PrReviewerQueuePage initialResponse={queueSeed} />],
+      ["/dashboard", () => <DashboardPage initialData={dashboardSeed(todayLocalDateString())} />]
+    ])("hydrates %s without mismatch", async (_route, buildUi) => {
+      const { recoverableErrors } = await hydrateServerHtml(buildUi(), dockerAndBrowserZones);
+
+      expectNoHydrationErrors(recoverableErrors);
+    });
+  });
+
   describe("/jira", () => {
     it("puts the tickets in the server HTML and hydrates without mismatch", async () => {
       const ui = <JiraPage initialData={jiraSeed} />;
@@ -349,6 +393,31 @@ describe("server-seeded pages", () => {
       expect(container).toHaveTextContent("Board Board · JOR");
       expectNoHydrationErrors(recoverableErrors);
       expect(fetch).not.toHaveBeenCalled();
+    });
+
+    it("renders the same sprint range in the server HTML whatever zone the process runs in", () => {
+      const ui = <JiraPage initialData={zoneSensitiveJiraSeed} timeZone="America/Sao_Paulo" />;
+      const htmlByZone = ["UTC", "America/Sao_Paulo", "Asia/Tokyo", "Pacific/Kiritimati"].map((zone) => {
+        process.env.TZ = zone;
+        // Guards the test itself: the runtime zone really changed.
+        expect(Intl.DateTimeFormat().resolvedOptions().timeZone).toBe(zone);
+        return renderToString(ui);
+      });
+
+      expect(htmlByZone[0]).toContain("Sprint 24 (17 mai – 29 mai 2026)");
+      expect(new Set(htmlByZone).size).toBe(1);
+    });
+
+    it("hydrates without mismatch when the server and the browser are in different zones", async () => {
+      const ui = <JiraPage initialData={zoneSensitiveJiraSeed} timeZone="America/Sao_Paulo" />;
+      const { html, container, recoverableErrors } = await hydrateServerHtml(ui, dockerAndBrowserZones);
+
+      expect(html).toContain("Sprint 24 (17 mai – 29 mai 2026)");
+      expect(container).toHaveTextContent("Sprint 24 (17 mai – 29 mai 2026)");
+      // Browser-timezone "updated at" label only appears after hydration.
+      expect(html).not.toContain("28 mai 2026");
+      expect(container).toHaveTextContent("Atualizado 28 mai 2026, 08:00");
+      expectNoHydrationErrors(recoverableErrors);
     });
 
     it("skips the fetches on mount when seeded", async () => {

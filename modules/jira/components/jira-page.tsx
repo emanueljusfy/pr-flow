@@ -20,6 +20,8 @@ import { useHydrated } from "@/hooks/use-hydrated";
 import { JiraIssueCard } from "@/modules/jira/components/jira-issue-card";
 import { JiraIssueCardSkeleton } from "@/modules/jira/components/jira-page-skeleton";
 import type { JiraIssuesResponse, JiraSprintDto, JiraSprintsResponse } from "@/modules/jira/lib/domain";
+import { DEFAULT_TIME_ZONE } from "@/modules/day-calendar/lib/day-calendar-timezone";
+import { sprintOptionLabel } from "@/modules/jira/lib/jira-sprint-dates";
 import {
   resolveDefaultSprintFilter,
   type JiraSprintFilterValue
@@ -34,26 +36,6 @@ function formatUpdated(iso: string): string {
   }
 }
 
-function sprintOptionLabel(sprint: JiraSprintDto): string {
-  const dates = formatSprintDates(sprint);
-  return dates ? `${sprint.name} (${dates})` : sprint.name;
-}
-
-function formatSprintDates(sprint: JiraSprintDto): string | null {
-  if (!sprint.startDate && !sprint.endDate) {
-    return null;
-  }
-  try {
-    const start = sprint.startDate
-      ? format(new Date(sprint.startDate), "d MMM", { locale: ptBR })
-      : "?";
-    const end = sprint.endDate ? format(new Date(sprint.endDate), "d MMM yyyy", { locale: ptBR }) : "?";
-    return `${start} – ${end}`;
-  } catch {
-    return null;
-  }
-}
-
 /** Sprints plus the issues of the default sprint filter, read from the Jira cache on the server. */
 export type JiraPageInitialData = {
   sprints: JiraSprintsResponse;
@@ -63,9 +45,14 @@ export type JiraPageInitialData = {
 type JiraPageProps = {
   /** When present the first paint shows the tickets and the fetches on mount are skipped. */
   initialData?: JiraPageInitialData | null;
+  /**
+   * App time zone for sprint dates, resolved on the server (`SUMMARY_CRON_TZ` is not
+   * visible to the browser) so both renders format the same calendar days.
+   */
+  timeZone?: string;
 };
 
-export function JiraPage({ initialData = null }: JiraPageProps) {
+export function JiraPage({ initialData = null, timeZone = DEFAULT_TIME_ZONE }: JiraPageProps) {
   const hydrated = useHydrated();
   const [data, setData] = useState<JiraIssuesResponse | null>(initialData?.issues ?? null);
   const [sprintsMeta, setSprintsMeta] = useState<JiraSprintsResponse | null>(
@@ -190,6 +177,18 @@ export function JiraPage({ initialData = null }: JiraPageProps) {
     return sprint ? sprint.name : "sprint selecionada";
   }, [sprintFilter, sprintsMeta?.sprints]);
 
+  // Shown in the closed trigger, so it is part of the server HTML: must not depend on the runtime zone.
+  const sprintTriggerLabel = useMemo(() => {
+    if (sprintFilter === "all") {
+      return "Todas as sprints";
+    }
+    if (sprintFilter === "open") {
+      return "Sprints abertas";
+    }
+    const sprint = sprintsMeta?.sprints.find((item) => String(item.id) === sprintFilter);
+    return sprint ? sprintOptionLabel(sprint, timeZone) : null;
+  }, [sprintFilter, sprintsMeta?.sprints, timeZone]);
+
   const sprintsByState = useMemo(() => {
     const groups: Record<JiraSprintDto["state"], JiraSprintDto[]> = {
       active: [],
@@ -247,7 +246,7 @@ export function JiraPage({ initialData = null }: JiraPageProps) {
                 aria-labelledby="jira-sprint-filter-label"
                 aria-label="Filtrar tickets por sprint"
               >
-                <SelectValue placeholder="Selecione a sprint" />
+                <SelectValue placeholder="Selecione a sprint">{sprintTriggerLabel}</SelectValue>
               </SelectTrigger>
               <SelectContent>
                 <SelectItem value="all">Todas as sprints</SelectItem>
@@ -257,7 +256,7 @@ export function JiraPage({ initialData = null }: JiraPageProps) {
                     <SelectLabel>Ativas</SelectLabel>
                     {sprintsByState.active.map((sprint) => (
                       <SelectItem key={sprint.id} value={String(sprint.id)}>
-                        {sprintOptionLabel(sprint)}
+                        {sprintOptionLabel(sprint, timeZone)}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -267,7 +266,7 @@ export function JiraPage({ initialData = null }: JiraPageProps) {
                     <SelectLabel>Futuras</SelectLabel>
                     {sprintsByState.future.map((sprint) => (
                       <SelectItem key={sprint.id} value={String(sprint.id)}>
-                        {sprintOptionLabel(sprint)}
+                        {sprintOptionLabel(sprint, timeZone)}
                       </SelectItem>
                     ))}
                   </SelectGroup>
@@ -277,7 +276,7 @@ export function JiraPage({ initialData = null }: JiraPageProps) {
                     <SelectLabel>Encerradas</SelectLabel>
                     {sprintsByState.closed.map((sprint) => (
                       <SelectItem key={sprint.id} value={String(sprint.id)}>
-                        {sprintOptionLabel(sprint)}
+                        {sprintOptionLabel(sprint, timeZone)}
                       </SelectItem>
                     ))}
                   </SelectGroup>
