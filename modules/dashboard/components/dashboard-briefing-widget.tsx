@@ -6,15 +6,20 @@ import rehypeSanitize from "rehype-sanitize";
 import { Button } from "@/components/ui/button";
 import { HelpHint } from "@/components/ui/help-hint";
 import { Surface } from "@/components/ui/surface";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { useDashboardBriefing } from "@/modules/dashboard/hooks/use-dashboard-briefing";
+import type { DashboardBriefingSeed } from "@/modules/dashboard/lib/dashboard-briefing-seed";
 import { GEMINI_RATE_LIMIT_LINK } from "@/modules/llm-generation";
 import { ptBR } from "@/modules/messages/pt-BR";
 
 type DashboardBriefingWidgetProps = {
   day?: string;
+  /** Stored briefing read on the server; when present the widget skips its fetch on mount. */
+  initialBriefing?: DashboardBriefingSeed | null;
 };
 
-export function DashboardBriefingWidget({ day }: DashboardBriefingWidgetProps) {
+export function DashboardBriefingWidget({ day, initialBriefing = null }: DashboardBriefingWidgetProps) {
+  const hydrated = useHydrated();
   const {
     day: briefingDay,
     loadState,
@@ -25,7 +30,7 @@ export function DashboardBriefingWidget({ day }: DashboardBriefingWidgetProps) {
     fetchBriefing,
     isLoading,
     hasSummary
-  } = useDashboardBriefing(day);
+  } = useDashboardBriefing(day, initialBriefing);
 
   return (
     <Surface className="flex min-w-0 flex-col space-y-4 p-4" data-testid="dashboard-briefing-widget">
@@ -122,7 +127,7 @@ export function DashboardBriefingWidget({ day }: DashboardBriefingWidgetProps) {
           data-testid="dashboard-briefing"
         >
           <ReactMarkdown rehypePlugins={[rehypeSanitize]}>{summary}</ReactMarkdown>
-          {generatedAt ? (
+          {generatedAt && hydrated ? (
             <p className="mt-4 text-xs text-[var(--app-text-muted)] not-prose">
               {ptBR.briefing.updatedAt(new Date(generatedAt).toLocaleString("pt-BR"))}
             </p>

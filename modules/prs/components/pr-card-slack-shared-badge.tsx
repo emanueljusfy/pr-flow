@@ -1,3 +1,4 @@
+import { useHydrated } from "@/hooks/use-hydrated";
 import type { PrSlackShareInfo } from "@/modules/prs/lib/domain";
 import { PrCardSlackIcon } from "@/modules/prs/components/pr-card-slack-icon";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -14,7 +15,11 @@ function formatSlackSharedAt(iso: string): string {
 }
 
 export function PrCardSlackSharedBadge({ slackShare }: Props) {
-  const label = `Enviada ao Slack (#${slackShare.channel}) em ${formatSlackSharedAt(slackShare.sharedAt)}`;
+  // The date uses the browser timezone/locale, so it is only added after hydration.
+  const hydrated = useHydrated();
+  const label = hydrated
+    ? `Enviada ao Slack (#${slackShare.channel}) em ${formatSlackSharedAt(slackShare.sharedAt)}`
+    : `Enviada ao Slack (#${slackShare.channel})`;
 
   return (
     <Tooltip>

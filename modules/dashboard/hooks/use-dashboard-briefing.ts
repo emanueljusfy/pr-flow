@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import type { DashboardBriefingSeed } from "@/modules/dashboard/lib/dashboard-briefing-seed";
 import type { DashboardBriefingResponse } from "@/modules/dashboard/lib/dashboard-briefing-types";
 import {
   loadDashboardBriefingCache,
@@ -78,12 +79,32 @@ function applyBriefingResponse(body: DashboardBriefingResponse, setters: Briefin
   setLoadState("error");
 }
 
-export function useDashboardBriefing(dayInput?: string) {
-  const [day] = useState(() => dayInput ?? todayLocalDateString());
-  const [loadState, setLoadState] = useState<DashboardBriefingLoadState>("loading");
-  const [summary, setSummary] = useState<string | null>(null);
-  const [generatedAt, setGeneratedAt] = useState<string | null>(null);
-  const [previousBusinessDay, setPreviousBusinessDay] = useState<string | null>(null);
+const subscribeToNothing = () => () => {};
+const browserToday = () => todayLocalDateString();
+const noBrowserToday = () => null;
+
+export function useDashboardBriefing(dayInput?: string, initialBriefing: DashboardBriefingSeed | null = null) {
+  // A seed for another explicitly requested day is ignored.
+  const [seed] = useState(() =>
+    initialBriefing && (!dayInput || dayInput === initialBriefing.day) ? initialBriefing : null
+  );
+  const [pinnedDay] = useState(() => dayInput ?? null);
+  const [serverDay] = useState(() => seed?.day ?? todayLocalDateString());
+  // Server render and hydration use the server's day (so the HTML matches); right after
+  // hydration the browser's day takes over when the two differ (timezone, midnight).
+  const browserDay = useSyncExternalStore(subscribeToNothing, browserToday, noBrowserToday);
+  const day = pinnedDay ?? browserDay ?? serverDay;
+  const [loadState, setLoadState] = useState<DashboardBriefingLoadState>(
+    seed ? (seed.status === "ok" ? "ready" : "waiting") : "loading"
+  );
+  const [summary, setSummary] = useState<string | null>(seed?.status === "ok" ? seed.summary : null);
+  const [generatedAt, setGeneratedAt] = useState<string | null>(
+    seed?.status === "ok" ? seed.generatedAt : null
+  );
+  const [previousBusinessDay, setPreviousBusinessDay] = useState<string | null>(
+    seed?.previousBusinessDay ?? null
+  );
+  const seedPendingRef = useRef(seed !== null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
   const responseSetters: BriefingSetters = {
@@ -117,11 +138,22 @@ export function useDashboardBriefing(dayInput?: string) {
   }, [day]);
 
   useEffect(() => {
+    if (seedPendingRef.current && seed) {
+      seedPendingRef.current = false;
+      if (day === seed.day) {
+        // Server data is current: keep it and skip the fetch on mount.
+        saveDashboardBriefingCache(seed.day, seed);
+        return;
+      }
+    }
+
     const cached = loadDashboardBriefingCache(day);
     if (cached) {
       applyBriefingResponse(cached, responseSetters);
     }
     void fetchBriefing();
+    // `seed` never changes after mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [day, fetchBriefing]);
 
   const isLoading = loadState === "loading";

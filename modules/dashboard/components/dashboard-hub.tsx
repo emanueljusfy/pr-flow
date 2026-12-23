@@ -183,11 +183,21 @@ function HubCardStat({
   );
 }
 
-export function DashboardHub() {
-  const [stats, setStats] = useState<DashboardHubStats>(emptyDashboardHubStats);
-  const [isLoading, setIsLoading] = useState(true);
+type DashboardHubProps = {
+  /** Stats read on the server; when present the hub skips its own fetch on mount. */
+  initialStats?: DashboardHubStats | null;
+};
+
+export function DashboardHub({ initialStats = null }: DashboardHubProps) {
+  const [stats, setStats] = useState<DashboardHubStats>(initialStats ?? emptyDashboardHubStats);
+  const [isLoading, setIsLoading] = useState(initialStats === null);
 
   useEffect(() => {
+    if (initialStats) {
+      saveDashboardHubStatsCache(initialStats);
+      return;
+    }
+
     const cached = loadDashboardHubStatsCache();
     if (cached) {
       setStats(cached);
@@ -215,6 +225,8 @@ export function DashboardHub() {
     })();
 
     return () => controller.abort();
+    // Seed is only read on mount.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   return (

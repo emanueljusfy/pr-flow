@@ -4,16 +4,19 @@ import { useEffect, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { StaleDataBanner } from "@/components/stale-data-banner";
 import { Button } from "@/components/ui/button";
+import { useNow } from "@/hooks/use-now";
+import { ptBR } from "@/modules/messages/pt-BR";
 import { isPrMonitorWithData } from "@/modules/app/lib/sync-data-helpers";
 import { usePendingReviewCount } from "@/modules/notifications/hooks/use-pending-review-count";
 import { summarizePrMonitorChanges } from "@/modules/notifications/lib/pr-alert-events";
 import { PrCard } from "@/modules/prs/components/pr-card";
 import { PrHistoryPanel } from "@/modules/prs/components/pr-history-panel";
 import { PrInsightsPanel } from "@/modules/prs/components/pr-insights-panel";
+import { PrMonitorSkeleton } from "@/modules/prs/components/pr-monitor-skeleton";
 import { PrSearchBar } from "@/modules/prs/components/pr-search-bar";
 import { PrStackGroup } from "@/modules/prs/components/pr-stack-group";
 import { PrViewModeToggle } from "@/modules/prs/components/pr-view-mode-toggle";
-import type { MonitoredPr } from "@/modules/prs/lib/domain";
+import type { MonitoredPr, PrApiResponse } from "@/modules/prs/lib/domain";
 import { groupPrsIntoStacks } from "@/modules/prs/lib/core/pr-stacks";
 import { filterPrsBySearch } from "@/modules/prs/lib/pr-search";
 import { buildPrInsights } from "@/modules/prs/lib/pr-metrics";
@@ -29,10 +32,18 @@ import { cn } from "@/lib/utils";
 
 interface Props {
   slackConfigured?: boolean;
+  /** Monitor snapshot read on the server; when absent the hook fetches after mount. */
+  initialResponse?: PrApiResponse | null;
 }
 
-export function PrMonitorPage({ slackConfigured = false }: Props) {
-  const { response, loading, isFetching, refresh } = usePrMonitorSync();
+function parseDate(iso: string): Date | undefined {
+  const date = new Date(iso);
+  return Number.isNaN(date.getTime()) ? undefined : date;
+}
+
+export function PrMonitorPage({ slackConfigured = false, initialResponse = null }: Props) {
+  const { response, loading, isFetching, refresh } = usePrMonitorSync(initialResponse);
+  const now = useNow();
   const pendingReviewCount = usePendingReviewCount();
   const [changeAlert, setChangeAlert] = useState<string[] | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
@@ -90,14 +101,17 @@ export function PrMonitorPage({ slackConfigured = false }: Props) {
   );
   const insights = buildPrInsights({
     openPrs: okData,
-    pendingReviewCount
+    pendingReviewCount,
+    // Until the clock is available (server render + hydration), anchor on the snapshot
+    // time so both renders compute the same averages.
+    now: now ?? (hasData ? parseDate(response.fetchedAt) : undefined)
   });
 
   if (loading && response === null) {
     return (
-      <section className="panel">
-        <p className="small muted">Carregando monitor...</p>
-      </section>
+      <div role="status" aria-busy="true" aria-label={ptBR.loadingStates.prMonitor}>
+        <PrMonitorSkeleton />
+      </div>
     );
   }
 

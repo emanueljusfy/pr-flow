@@ -6,7 +6,10 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Surface } from "@/components/ui/surface";
 import { cn } from "@/lib/utils";
 import { useJournalStreak } from "@/modules/journal/hooks/use-journal-streak";
-import type { JournalStreakDayStatus } from "@/modules/journal/lib/journal-streak";
+import type {
+  JournalStreakDayStatus,
+  JournalStreakSnapshot
+} from "@/modules/journal/lib/journal-streak";
 import { ptBR } from "@/modules/messages/pt-BR";
 
 function dayStatusLabel(day: string, status: JournalStreakDayStatus): string {
@@ -19,8 +22,13 @@ function dayStatusLabel(day: string, status: JournalStreakDayStatus): string {
   return ptBR.journalStreak.dayEmpty(day);
 }
 
-export function DashboardJournalStreakWidget() {
-  const { data, isLoading, error, refresh } = useJournalStreak();
+type DashboardJournalStreakWidgetProps = {
+  /** Streak snapshot read on the server; when absent the widget fetches after mount. */
+  initialStreak?: JournalStreakSnapshot | null;
+};
+
+export function DashboardJournalStreakWidget({ initialStreak = null }: DashboardJournalStreakWidgetProps) {
+  const { data, isLoading, error, refresh } = useJournalStreak(initialStreak);
 
   const streak = data?.currentStreak ?? 0;
   const todayPending = data?.todayPending ?? false;

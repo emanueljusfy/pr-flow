@@ -1,17 +1,20 @@
-import { Suspense } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { JiraPage } from "@/modules/jira/components/jira-page";
+import { loadJiraPageInitialData } from "@/modules/jira/lib/jira-initial-data";
 
-export default function JiraRoutePage() {
+// The Jira cache changes on every sync: always render per request.
+export const dynamic = "force-dynamic";
+
+export default async function JiraRoutePage() {
+  const initialData = await loadJiraPageInitialData();
+
   return (
     <div className="app-shell">
       <PageHeader
         title="Jira"
         description="Tickets em aberto atribuídos ao seu usuário no Jira Cloud (JIRA_EMAIL)."
       />
-      <Suspense fallback={null}>
-        <JiraPage />
-      </Suspense>
+      <JiraPage initialData={initialData} />
     </div>
   );
 }

@@ -15,9 +15,10 @@ import {
   SelectValue
 } from "@/components/ui/select";
 import { StaleDataBanner } from "@/components/stale-data-banner";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Surface } from "@/components/ui/surface";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { JiraIssueCard } from "@/modules/jira/components/jira-issue-card";
+import { JiraIssueCardSkeleton } from "@/modules/jira/components/jira-page-skeleton";
 import type { JiraIssuesResponse, JiraSprintDto, JiraSprintsResponse } from "@/modules/jira/lib/domain";
 import {
   resolveDefaultSprintFilter,
@@ -53,28 +54,36 @@ function formatSprintDates(sprint: JiraSprintDto): string | null {
   }
 }
 
-function JiraIssueCardSkeleton() {
-  return (
-    <Surface className="jira-issue-card jira-issue-card--skeleton p-4">
-      <Skeleton className="h-4 w-24 rounded-md" />
-      <Skeleton className="mt-3 h-5 w-full rounded-md" />
-      <Skeleton className="mt-2 h-5 w-[88%] rounded-md" />
-      <Skeleton className="mt-4 h-4 w-2/3 rounded-md" />
-    </Surface>
-  );
-}
+/** Sprints plus the issues of the default sprint filter, read from the Jira cache on the server. */
+export type JiraPageInitialData = {
+  sprints: JiraSprintsResponse;
+  issues: JiraIssuesResponse;
+};
 
-export function JiraPage() {
-  const [data, setData] = useState<JiraIssuesResponse | null>(null);
-  const [sprintsMeta, setSprintsMeta] = useState<JiraSprintsResponse | null>(null);
-  const [sprintFilter, setSprintFilter] = useState<JiraSprintFilterValue>("all");
-  const [sprintFilterReady, setSprintFilterReady] = useState(false);
-  const sprintFilterInitializedRef = useRef(false);
+type JiraPageProps = {
+  /** When present the first paint shows the tickets and the fetches on mount are skipped. */
+  initialData?: JiraPageInitialData | null;
+};
+
+export function JiraPage({ initialData = null }: JiraPageProps) {
+  const hydrated = useHydrated();
+  const [data, setData] = useState<JiraIssuesResponse | null>(initialData?.issues ?? null);
+  const [sprintsMeta, setSprintsMeta] = useState<JiraSprintsResponse | null>(
+    initialData?.sprints ?? null
+  );
+  const [sprintFilter, setSprintFilter] = useState<JiraSprintFilterValue>(() =>
+    initialData ? resolveDefaultSprintFilter(initialData.sprints.sprints) : "all"
+  );
+  const [sprintFilterReady, setSprintFilterReady] = useState(initialData !== null);
+  const sprintFilterInitializedRef = useRef(initialData !== null);
+  // Seeded data already covers the first sprints load and the first issues load.
+  const skipInitialSprintsLoadRef = useRef(initialData !== null);
+  const skipInitialIssuesLoadRef = useRef(initialData !== null);
   const [configError, setConfigError] = useState<string | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [sprintsError, setSprintsError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
-  const [isLoadingSprints, setIsLoadingSprints] = useState(true);
+  const [isLoading, setIsLoading] = useState(initialData === null);
+  const [isLoadingSprints, setIsLoadingSprints] = useState(initialData === null);
   const loadSprints = useCallback(async () => {
     setIsLoadingSprints(true);
     setSprintsError(null);
@@ -148,11 +157,19 @@ export function JiraPage() {
   }, [sprintFilter]);
 
   useEffect(() => {
+    if (skipInitialSprintsLoadRef.current) {
+      skipInitialSprintsLoadRef.current = false;
+      return;
+    }
     void loadSprints();
   }, [loadSprints]);
 
   useEffect(() => {
     if (configError || !sprintFilterReady) {
+      return;
+    }
+    if (skipInitialIssuesLoadRef.current) {
+      skipInitialIssuesLoadRef.current = false;
       return;
     }
     void loadIssues();
@@ -333,7 +350,8 @@ export function JiraPage() {
             <li key={issue.key}>
               <JiraIssueCard
                 issue={issue}
-                updatedLabel={formatUpdated(issue.updated)}
+                // Browser-timezone date: only rendered after hydration.
+                updatedLabel={hydrated ? formatUpdated(issue.updated) : "…"}
               />
             </li>
           ))}

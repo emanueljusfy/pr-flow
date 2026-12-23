@@ -4,6 +4,17 @@ export const ptBR = {
   helpHint: {
     ariaLabel: "Mais informações"
   },
+  loadingStates: {
+    page: "Carregando página…",
+    dashboard: "Carregando dashboard…",
+    prMonitor: "Carregando monitor de PRs…",
+    reviewQueue: "Carregando fila de revisão…",
+    prCare: "Carregando rotina de cuidar dos PRs…",
+    prDecisions: "Carregando itens do PR…",
+    jira: "Carregando tickets do Jira…",
+    journal: "Carregando journal…",
+    settings: "Carregando configurações…"
+  },
   prDecisions: {
     title: "Itens do PR",
     description:

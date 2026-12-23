@@ -1,12 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { JournalStreakSnapshot } from "@/modules/journal/lib/journal-streak";
 import { ptBR } from "@/modules/messages/pt-BR";
 
-export function useJournalStreak() {
-  const [data, setData] = useState<JournalStreakSnapshot | null>(null);
-  const [isLoading, setIsLoading] = useState(true);
+/** `initialData`: snapshot read on the server; when present the fetch on mount is skipped. */
+export function useJournalStreak(initialData: JournalStreakSnapshot | null = null) {
+  const [data, setData] = useState<JournalStreakSnapshot | null>(initialData);
+  const [isLoading, setIsLoading] = useState(initialData === null);
+  const seededRef = useRef(initialData !== null);
   const [error, setError] = useState<string | null>(null);
 
   const refresh = useCallback(async () => {
@@ -28,6 +30,9 @@ export function useJournalStreak() {
   }, []);
 
   useEffect(() => {
+    if (seededRef.current) {
+      return;
+    }
     void refresh();
   }, [refresh]);
 

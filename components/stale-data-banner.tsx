@@ -4,6 +4,7 @@ import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { Loader2, RefreshCw, TriangleAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { useHydrated } from "@/hooks/use-hydrated";
 
 type StaleDataBannerProps = {
   message: string;
@@ -28,7 +29,9 @@ export function StaleDataBanner({
   isRetrying = false,
   retryLabel = "Tentar novamente"
 }: StaleDataBannerProps) {
-  const fetchedLabel = fetchedAt ? formatFetchedAt(fetchedAt) : null;
+  // Formatted in the browser timezone, so it is only rendered after hydration.
+  const hydrated = useHydrated();
+  const fetchedLabel = fetchedAt && hydrated ? formatFetchedAt(fetchedAt) : null;
 
   return (
     <div className="stale-data-banner" role="alert" aria-live="polite">

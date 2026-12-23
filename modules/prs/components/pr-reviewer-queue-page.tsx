@@ -14,15 +14,20 @@ import {
 } from "lucide-react";
 import { StaleDataBanner } from "@/components/stale-data-banner";
 import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Surface } from "@/components/ui/surface";
+import { useHydrated } from "@/hooks/use-hydrated";
 import { isReviewerQueueWithData } from "@/modules/app/lib/sync-data-helpers";
 import { AiReviewPanel } from "@/modules/pr-ai-review/components/ai-review-panel";
 import { useAiReviewRuns } from "@/modules/pr-ai-review/hooks/use-ai-review-runs";
 import { PrReviewerQueueItem } from "@/modules/prs/components/pr-reviewer-queue-item";
+import { PrReviewerQueueSkeleton } from "@/modules/prs/components/pr-reviewer-queue-skeleton";
 import { PrViewModeToggle } from "@/modules/prs/components/pr-view-mode-toggle";
 import { usePrReviewerQueueSync } from "@/modules/prs/hooks/use-pr-reviewer-queue-sync";
-import type { MyReviewStatus, ReviewerQueuePr } from "@/modules/prs/lib/domain";
+import type {
+  MyReviewStatus,
+  ReviewerQueueApiResponse,
+  ReviewerQueuePr
+} from "@/modules/prs/lib/domain";
 import {
   DEFAULT_PR_VIEW_MODE,
   loadPrViewMode,
@@ -63,21 +68,14 @@ function filterQueue(data: ReviewerQueuePr[], filter: ReviewQueueFilter): Review
   return data.filter((pr) => pr.myReviewStatus === filter);
 }
 
-function ReviewQueueCardSkeleton() {
-  return (
-    <Surface className="review-queue-card review-queue-card--skeleton p-0">
-      <div className="review-queue-card__main">
-        <Skeleton className="h-4 w-28 rounded-md" />
-        <Skeleton className="mt-3 h-5 w-full rounded-md" />
-        <Skeleton className="mt-2 h-5 w-[84%] rounded-md" />
-        <Skeleton className="mt-4 h-4 w-32 rounded-md" />
-      </div>
-    </Surface>
-  );
+interface Props {
+  /** Queue snapshot read on the server; when absent the hook fetches after mount. */
+  initialResponse?: ReviewerQueueApiResponse | null;
 }
 
-export function PrReviewerQueuePage() {
-  const { response, loading, isFetching, refresh } = usePrReviewerQueueSync();
+export function PrReviewerQueuePage({ initialResponse = null }: Props) {
+  const { response, loading, isFetching, refresh } = usePrReviewerQueueSync(initialResponse);
+  const hydrated = useHydrated();
   const [filter, setFilter] = useState<ReviewQueueFilter>("all");
   const [viewMode, setViewMode] = useState<PrViewMode>(DEFAULT_PR_VIEW_MODE);
   useEffect(() => {
@@ -103,33 +101,11 @@ export function PrReviewerQueuePage() {
   const pendingHighlight = counts.pending > 0;
 
   if (loading && response === null) {
-    return (
-      <section className="review-queue-page flex flex-col gap-4" aria-label="Fila de revisão">
-        <Surface className="review-queue-page__toolbar panel overflow-hidden p-0">
-          <div className="review-queue-page__toolbar-head">
-            <Skeleton className="h-4 w-40 rounded-md" />
-            <Skeleton className="mt-2 h-4 w-64 max-w-full rounded-md" />
-          </div>
-          <div className="review-queue-page__toolbar-body">
-            <div className="flex flex-wrap gap-2">
-              <Skeleton className="h-8 w-24 rounded-full" />
-              <Skeleton className="h-8 w-28 rounded-full" />
-              <Skeleton className="h-8 w-24 rounded-full" />
-            </div>
-          </div>
-        </Surface>
-        <ul className="review-queue-page__grid" aria-hidden>
-          {Array.from({ length: 4 }).map((_, index) => (
-            <li key={index}>
-              <ReviewQueueCardSkeleton />
-            </li>
-          ))}
-        </ul>
-      </section>
-    );
+    return <PrReviewerQueueSkeleton />;
   }
 
-  const syncedAt = hasData ? formatSyncedAt(response.fetchedAt) : null;
+  // Formatted in the browser timezone, so it is only rendered after hydration.
+  const syncedAt = hasData && hydrated ? formatSyncedAt(response.fetchedAt) : null;
   const githubLogin = hasData ? response.githubLogin : null;
 
   return (

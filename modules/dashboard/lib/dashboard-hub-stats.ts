@@ -1,5 +1,6 @@
 import type { JiraIssuesResponse, JiraSprintsResponse } from "@/modules/jira/lib/domain";
 import { resolveDefaultSprintFilter } from "@/modules/jira/lib/jira-sprint-filter";
+import type { PrApiResponse, ReviewerQueueApiResponse } from "@/modules/prs/lib/domain";
 import { prMonitorStore, prReviewerQueueStore } from "@/modules/prs/lib/pr-sync-stores";
 
 export type DashboardHubStats = {
@@ -15,6 +16,23 @@ export const emptyDashboardHubStats: DashboardHubStats = {
   jiraSprintTickets: null,
   jiraSprintLabel: null
 };
+
+/** Open PR count shown on the hub; only a fresh ("ok") monitor snapshot counts. */
+export function openPrCountFromMonitor(body: Pick<PrApiResponse, "status"> & { data?: unknown }): number {
+  return body.status === "ok" && Array.isArray(body.data) ? body.data.length : 0;
+}
+
+/** Reviews still pending for the user, or `null` when the queue snapshot is not fresh. */
+export function pendingReviewCountFromQueue(body: ReviewerQueueApiResponse): number | null {
+  if (body.status !== "ok") {
+    return null;
+  }
+  return body.data.filter((pr) => pr.myReviewStatus === "pending").length;
+}
+
+export function activeSprintLabel(sprints: JiraSprintsResponse["sprints"]): string | null {
+  return sprints.find((sprint) => sprint.state === "active")?.name ?? null;
+}
 
 async function fetchJiraSprintStats(
   signal?: AbortSignal
@@ -33,8 +51,7 @@ async function fetchJiraSprintStats(
     return { jiraSprintTickets: 0, jiraSprintLabel: null };
   }
 
-  const activeSprint = sprintsBody.sprints.find((sprint) => sprint.state === "active");
-  const sprintLabel = activeSprint?.name ?? null;
+  const sprintLabel = activeSprintLabel(sprintsBody.sprints);
 
   const params = new URLSearchParams({ sprint: sprintFilter });
   const issuesRes = await fetch(`/api/jira/issues?${params}`, { signal, cache: "no-store" });
@@ -64,11 +81,11 @@ export async function fetchDashboardHubStats(
   const next: DashboardHubStats = { ...emptyDashboardHubStats, ...jiraStats };
 
   if (prs) {
-    next.openPrs = prs.status === "ok" ? prs.data.length : 0;
+    next.openPrs = openPrCountFromMonitor(prs);
   }
 
-  if (reviewerQueue?.status === "ok") {
-    next.pendingReviews = reviewerQueue.data.filter((pr) => pr.myReviewStatus === "pending").length;
+  if (reviewerQueue) {
+    next.pendingReviews = pendingReviewCountFromQueue(reviewerQueue);
   }
 
   return next;

@@ -108,6 +108,59 @@ export class SyncDatasetStore<TResponse extends SyncResponse, TOk extends TRespo
     this.lastSuccessAt = 0;
   }
 
+  /**
+   * Starts from a snapshot read on the server (page props). Returns the stable snapshot to use
+   * as the server/hydration value. On the client it replaces what the store holds unless the
+   * store already has something newer (e.g. a page restored from the router cache). Nothing is
+   * persisted here: the next successful request writes localStorage and fires the event.
+   */
+  seed(initial: TResponse): SyncDatasetSnapshot<TResponse, TOk> {
+    const seededOk = initial.status === "ok" ? (initial as unknown as TOk) : null;
+    const snapshot: SyncDatasetSnapshot<TResponse, TOk> = {
+      response: initial,
+      lastOk: seededOk,
+      loading: false,
+      isFetching: false
+    };
+    if (typeof window === "undefined") {
+      return snapshot;
+    }
+
+    this.hydrate();
+    const held = this.state.response;
+    if (held !== null) {
+      const heldAt = "fetchedAt" in held ? Date.parse(held.fetchedAt) : Number.NaN;
+      const seedAt = "fetchedAt" in initial ? Date.parse(initial.fetchedAt) : Number.NaN;
+      if (Number.isNaN(seedAt) || (!Number.isNaN(heldAt) && heldAt > seedAt)) {
+        return snapshot;
+      }
+      if (JSON.stringify(held) === JSON.stringify(initial)) {
+        return snapshot;
+      }
+    }
+
+    this.etag = null;
+    this.state = {
+      ...this.state,
+      response: initial,
+      lastOk: seededOk ?? this.state.lastOk,
+      loading: false
+    };
+    if (seededOk) {
+      this.lastSuccessAt = Date.now();
+    }
+    if (this.listeners.size > 0) {
+      // Called while a page renders: tell the other subscribers after the render finishes.
+      const generation = this.generation;
+      queueMicrotask(() => {
+        if (generation === this.generation) {
+          this.emit();
+        }
+      });
+    }
+    return snapshot;
+  }
+
   /** Returns the held response when it was confirmed within `maxAgeMs`, else fetches silently. */
   async ensureFresh(maxAgeMs: number): Promise<TResponse | null> {
     this.hydrate();
