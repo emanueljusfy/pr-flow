@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /** Datasets the PR pages read from the local API; each one has its own client store. */
 export const PR_SYNC_DATASETS = ["monitor", "reviewerQueue"] as const;

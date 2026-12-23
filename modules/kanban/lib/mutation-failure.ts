@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ptBR } from "@/modules/messages/pt-BR";
 
 const kanbanErrorBodySchema = z.object({ error: z.string() });

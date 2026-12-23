@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /**
  * Shape of one row item in `pr_review_context_cache`. Unknown keys are dropped,
