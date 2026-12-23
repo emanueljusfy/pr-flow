@@ -8,6 +8,7 @@ import {
   prSyncMeta,
   type PrSyncMetaRow
 } from "@/modules/prs/lib/schema";
+import { prReviewContextSchema } from "@/modules/prs/lib/pr-review-context-validation";
 import { getDb } from "@/modules/db/lib/db";
 
 const SINGLETON_ID = "default";
@@ -233,8 +234,14 @@ export async function loadPrReviewContextCache(knownMeta?: PrSyncMetaRow | null)
     return null;
   }
 
+  // Stored JSON is untrusted: a row with another shape counts as no snapshot.
+  const parsed = prReviewContextSchema.safeParse(row.data);
+  if (!parsed.success) {
+    return null;
+  }
+
   return {
-    data: row.data,
+    data: parsed.data,
     fetchedAt: toIso(row.syncedAt) ?? meta.lastSyncedAt.toISOString(),
     githubLogin: meta.githubLogin
   };

@@ -7,6 +7,7 @@ import type {
   ReviewerQueuePr
 } from "@/modules/prs/lib/domain";
 import { collectOpenPrsFromRepos, GhCommandError, GhUnauthenticatedError } from "@/modules/prs/lib/gh-client";
+import { buildPrReviewContext } from "@/modules/prs/lib/pr-review-context";
 import { aggregateReviewerStatus } from "@/modules/prs/lib/reviewer-aggregation";
 import {
   buildReviewerQueue,
@@ -59,15 +60,7 @@ export async function getPrSyncData(
       .map(aggregateReviewerStatus)
       .sort((a, b) => Number(Boolean(b.readyToMerge)) - Number(Boolean(a.readyToMerge)));
     const reviewerQueue = buildReviewerQueue(raw, githubLogin, filter);
-    const reviewContext: PrReviewContextRecord[] = raw.map((pr) => ({
-      id: pr.id,
-      number: pr.number,
-      title: pr.title,
-      url: pr.url,
-      repository: pr.repository,
-      authorLogin: pr.authorLogin ?? "",
-      reviews: pr.reviews
-    }));
+    const reviewContext = buildPrReviewContext(raw);
     const fetchedAt = new Date().toISOString();
 
     try {

@@ -110,6 +110,9 @@ export interface ReviewerQueuePr {
   headSha?: string;
 }
 
+/** A review as kept in the review snapshot: no `body`, which no reader of the snapshot uses. */
+export type PrReviewContextReview = Pick<PrReview, "login" | "state" | "submittedAt">;
+
 /** Minimal review snapshot persisted during sync for daily summaries. */
 export interface PrReviewContextRecord {
   id: string;
@@ -118,7 +121,7 @@ export interface PrReviewContextRecord {
   url: string;
   repository: string;
   authorLogin: string;
-  reviews: PrReview[];
+  reviews: PrReviewContextReview[];
 }
 
 export type PrTimelineEventType =
