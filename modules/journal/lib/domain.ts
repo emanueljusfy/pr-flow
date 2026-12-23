@@ -1,11 +1,1 @@
-export type NoteDto = {
-  id: string;
-  notebookDay: string;
-  body: string;
-  createdAt: string;
-  updatedAt: string;
-};
-
-export type NoteResponse = {
-  note: NoteDto | null;
-};
+export type { NoteDto, NoteResponse } from "@/modules/journal/lib/note-response-validation";

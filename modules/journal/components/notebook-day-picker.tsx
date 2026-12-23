@@ -13,6 +13,7 @@ import {
   notebookDayToDate,
   shiftNotebookDay
 } from "@/modules/journal/lib/notebook-day";
+import { parseNoteDays } from "@/modules/journal/lib/note-response-validation";
 import { ptBR as messages } from "@/modules/messages/pt-BR";
 
 type NotebookDayPickerProps = {
@@ -54,8 +55,11 @@ export function NotebookDayPicker({ id, value, onChange, disabled }: NotebookDay
         if (!response.ok) {
           return;
         }
-        const payload = (await response.json()) as { notebookDays: string[] };
-        setDaysWithNote(payload.notebookDays.map((day) => notebookDayToDate(day)));
+        const notebookDays = parseNoteDays(await response.json());
+        if (!notebookDays) {
+          return;
+        }
+        setDaysWithNote(notebookDays.map((day) => notebookDayToDate(day)));
       })
       .catch(() => {
         /* ignore abort / network — markers are optional */

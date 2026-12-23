@@ -25,6 +25,12 @@ import { NotebookDayPicker } from "@/modules/journal/components/notebook-day-pic
 import { mergeJournalDayDraft } from "@/modules/journal/lib/journal-day-draft";
 import { NotePreview } from "@/modules/journal/lib/note-preview";
 import type { NoteDto } from "@/modules/journal/lib/domain";
+import {
+  parseNoteConflictMessage,
+  parseNoteDto,
+  parseNoteFieldErrors,
+  parseNoteResponse
+} from "@/modules/journal/lib/note-response-validation";
 import { ptBR as copy } from "@/modules/messages";
 import {
   isValidNotebookDay,
@@ -35,6 +41,7 @@ import {
 } from "@/modules/journal/lib/notebook-day";
 
 const AUTOSAVE_DEBOUNCE_MS = 500;
+const SAVE_FAILED_MESSAGE = "Não foi possível salvar a Note.";
 
 async function readActiveNote(notebookDay: string): Promise<NoteDto | null> {
   const response = await fetch(
@@ -43,8 +50,7 @@ async function readActiveNote(notebookDay: string): Promise<NoteDto | null> {
   if (!response.ok) {
     return null;
   }
-  const payload = (await response.json()) as { note: NoteDto | null };
-  return payload.note;
+  return parseNoteResponse(await response.json())?.note ?? null;
 }
 
 async function saveBodyOntoActiveNote(
@@ -70,7 +76,7 @@ async function saveBodyOntoActiveNote(
     return null;
   }
 
-  return (await response.json()) as NoteDto;
+  return parseNoteDto(await response.json());
 }
 
 type FieldErrors = Record<string, string>;
@@ -174,9 +180,12 @@ export function JournalPage() {
     if (!response.ok) {
       throw new Error("Falha ao carregar Note.");
     }
-    const payload = (await response.json()) as { note: NoteDto | null };
+    const payload = parseNoteResponse(await response.json());
     if (signal?.aborted) {
       return null;
+    }
+    if (!payload) {
+      throw new Error("Malformed note response.");
     }
     const loadedBody = payload.note?.body ?? "";
     setNote(payload.note);
@@ -249,20 +258,24 @@ export function JournalPage() {
           }
 
           if (response.status === 400) {
-            const payload = (await response.json()) as { errors: FieldErrors };
-            setFieldErrors(payload.errors);
+            const errors = parseNoteFieldErrors(await response.json());
+            if (!errors) {
+              toast.error(SAVE_FAILED_MESSAGE);
+              return;
+            }
+            setFieldErrors(errors);
             return;
           }
 
           if (response.status === 409) {
-            const payload = (await response.json()) as { error: string };
+            const conflictMessage = parseNoteConflictMessage(await response.json());
             const localBody = bodyRef.current;
             const saved = await saveBodyOntoActiveNote(currentNotebookDay, localBody);
             if (generation !== saveGenerationRef.current) {
               return;
             }
             if (!saved) {
-              toast.error(payload.error);
+              toast.error(conflictMessage ?? SAVE_FAILED_MESSAGE);
               return;
             }
             noteRef.current = saved;
@@ -275,11 +288,16 @@ export function JournalPage() {
           }
 
           if (!response.ok) {
-            toast.error("Não foi possível salvar a Note.");
+            toast.error(SAVE_FAILED_MESSAGE);
             return;
           }
 
-          const saved = (await response.json()) as NoteDto;
+          // A 2xx whose payload is not a note is a failed save: keep the typed text.
+          const saved = parseNoteDto(await response.json());
+          if (!saved) {
+            toast.error(SAVE_FAILED_MESSAGE);
+            return;
+          }
 
           noteRef.current = saved;
 
@@ -295,7 +313,7 @@ export function JournalPage() {
           setLastSavedBody(saved.body);
         } catch {
           if (generation === saveGenerationRef.current) {
-            toast.error("Não foi possível salvar a Note.");
+            toast.error(SAVE_FAILED_MESSAGE);
           }
         } finally {
           if (generation === saveGenerationRef.current) {
