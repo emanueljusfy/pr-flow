@@ -29,7 +29,7 @@ export async function getMonitorFromCache(): Promise<PrApiResponse> {
   const meta = await getPrSyncMeta();
 
   if (meta?.lastSyncStatus === "ok") {
-    const cached = await loadPrMonitorCache();
+    const cached = await loadPrMonitorCache(meta);
     if (!cached) {
       throw new PrCacheNotReadyError();
     }
@@ -78,7 +78,7 @@ export async function getReviewerQueueFromCache(): Promise<ReviewerQueueApiRespo
   const meta = await getPrSyncMeta();
 
   if (meta?.lastSyncStatus === "ok") {
-    const cached = await loadPrReviewerQueueCache();
+    const cached = await loadPrReviewerQueueCache(meta);
     if (!cached) {
       throw new PrCacheNotReadyError();
     }

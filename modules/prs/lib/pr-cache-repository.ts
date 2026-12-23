@@ -1,7 +1,13 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import { getGithubLogin } from "@/modules/app/lib/github-login-repository";
 import type { MonitoredPr, PrReviewContextRecord, ReviewerQueuePr } from "@/modules/prs/lib/domain";
-import { prMonitorCache, prReviewContextCache, prReviewerQueueCache, prSyncMeta } from "@/modules/prs/lib/schema";
+import {
+  prMonitorCache,
+  prReviewContextCache,
+  prReviewerQueueCache,
+  prSyncMeta,
+  type PrSyncMetaRow
+} from "@/modules/prs/lib/schema";
 import { getDb } from "@/modules/db/lib/db";
 
 const SINGLETON_ID = "default";
@@ -21,93 +27,83 @@ export async function hasPrCache(): Promise<boolean> {
   return meta?.lastSyncedAt != null && meta.lastSyncStatus === "ok";
 }
 
-export async function savePrSyncMeta(input: {
+type PrDb = ReturnType<typeof getDb>;
+
+type PrSyncMetaInput = {
   githubLogin: string | null;
   status: "ok" | "unauthenticated" | "error";
   error?: string | null;
-}): Promise<void> {
-  const db = getDb();
-  const now = new Date();
+};
 
-  await db
-    .insert(prSyncMeta)
-    .values({
-      id: SINGLETON_ID,
-      githubLogin: input.githubLogin,
-      lastSyncedAt: now,
-      lastSyncStatus: input.status,
-      lastSyncError: input.error ?? null
-    })
-    .onConflictDoUpdate({
-      target: prSyncMeta.id,
-      set: {
-        githubLogin: input.githubLogin,
-        lastSyncedAt: now,
-        lastSyncStatus: input.status,
-        lastSyncError: input.error ?? null
-      }
-    });
+type PrCacheTable = typeof prMonitorCache | typeof prReviewerQueueCache | typeof prReviewContextCache;
+
+function writePrSyncMeta(db: PrDb, input: PrSyncMetaInput, now: Date): void {
+  const values = {
+    githubLogin: input.githubLogin,
+    lastSyncedAt: now,
+    lastSyncStatus: input.status,
+    lastSyncError: input.error ?? null
+  };
+
+  db.insert(prSyncMeta)
+    .values({ id: SINGLETON_ID, ...values })
+    .onConflictDoUpdate({ target: prSyncMeta.id, set: values })
+    .run();
 }
 
+/**
+ * Writes one singleton cache row. When the serialized data equals what is
+ * stored, only `synced_at` moves: the JSON blob (about 1 MB for the review
+ * context) is compared inside SQLite and never rewritten.
+ */
+function writePrCacheRow(db: PrDb, table: PrCacheTable, data: unknown[], now: Date): void {
+  // The three tables share one shape; the cast only erases the `data` item type.
+  const cache = table as typeof prMonitorCache;
+  const payload = data as MonitoredPr[];
+
+  const touched = db
+    .update(cache)
+    .set({ syncedAt: now })
+    .where(and(eq(cache.id, SINGLETON_ID), eq(cache.data, payload)))
+    .run();
+  if (touched.changes > 0) {
+    return;
+  }
+
+  db.insert(cache)
+    .values({ id: SINGLETON_ID, data: payload, syncedAt: now })
+    .onConflictDoUpdate({ target: cache.id, set: { data: payload, syncedAt: now } })
+    .run();
+}
+
+export async function savePrSyncMeta(input: PrSyncMetaInput): Promise<void> {
+  writePrSyncMeta(getDb(), input, new Date());
+}
+
+/**
+ * Saves the three caches and the sync meta in one transaction: readers never
+ * see a new monitor next to an old queue, and a failure leaves all four rows
+ * as they were. `synced_at` always advances, so it keeps meaning "when GitHub
+ * last confirmed this data" even when the data itself did not change.
+ */
 export async function savePrCaches(input: {
   monitor: MonitoredPr[];
   reviewerQueue: ReviewerQueuePr[];
   reviewContext: PrReviewContextRecord[];
   githubLogin: string;
 }): Promise<void> {
-  const db = getDb();
   const now = new Date();
 
-  await db
-    .insert(prMonitorCache)
-    .values({
-      id: SINGLETON_ID,
-      data: input.monitor,
-      syncedAt: now
-    })
-    .onConflictDoUpdate({
-      target: prMonitorCache.id,
-      set: {
-        data: input.monitor,
-        syncedAt: now
-      }
-    });
-
-  await db
-    .insert(prReviewerQueueCache)
-    .values({
-      id: SINGLETON_ID,
-      data: input.reviewerQueue,
-      syncedAt: now
-    })
-    .onConflictDoUpdate({
-      target: prReviewerQueueCache.id,
-      set: {
-        data: input.reviewerQueue,
-        syncedAt: now
-      }
-    });
-
-  await db
-    .insert(prReviewContextCache)
-    .values({
-      id: SINGLETON_ID,
-      data: input.reviewContext,
-      syncedAt: now
-    })
-    .onConflictDoUpdate({
-      target: prReviewContextCache.id,
-      set: {
-        data: input.reviewContext,
-        syncedAt: now
-      }
-    });
-
-  await savePrSyncMeta({
-    githubLogin: input.githubLogin,
-    status: "ok",
-    error: null
-  });
+  getDb().transaction(
+    (tx) => {
+      const db = tx as unknown as PrDb;
+      writePrCacheRow(db, prMonitorCache, input.monitor, now);
+      writePrCacheRow(db, prReviewerQueueCache, input.reviewerQueue, now);
+      writePrCacheRow(db, prReviewContextCache, input.reviewContext, now);
+      writePrSyncMeta(db, { githubLogin: input.githubLogin, status: "ok", error: null }, now);
+    },
+    { behavior: "immediate" }
+  );
 }
 
 async function resolvePrGithubLogin(metaGithubLogin: string | null | undefined): Promise<string | null> {
@@ -118,12 +114,12 @@ async function resolvePrGithubLogin(metaGithubLogin: string | null | undefined):
   return getGithubLogin();
 }
 
-export async function loadPrMonitorCache(): Promise<{
+export async function loadPrMonitorCache(knownMeta?: PrSyncMetaRow | null): Promise<{
   data: MonitoredPr[];
   fetchedAt: string;
   githubLogin: string;
 } | null> {
-  const meta = await getPrSyncMeta();
+  const meta = knownMeta === undefined ? await getPrSyncMeta() : knownMeta;
   if (!meta?.lastSyncedAt || meta.lastSyncStatus !== "ok") {
     return null;
   }
@@ -165,12 +161,12 @@ export async function loadPrMonitorCacheAllowStale(): Promise<{
   };
 }
 
-export async function loadPrReviewerQueueCache(): Promise<{
+export async function loadPrReviewerQueueCache(knownMeta?: PrSyncMetaRow | null): Promise<{
   data: ReviewerQueuePr[];
   fetchedAt: string;
   githubLogin: string;
 } | null> {
-  const meta = await getPrSyncMeta();
+  const meta = knownMeta === undefined ? await getPrSyncMeta() : knownMeta;
   if (!meta?.lastSyncedAt || meta.lastSyncStatus !== "ok") {
     return null;
   }
@@ -218,12 +214,12 @@ export async function loadPrReviewerQueueCacheAllowStale(): Promise<{
   };
 }
 
-export async function loadPrReviewContextCache(): Promise<{
+export async function loadPrReviewContextCache(knownMeta?: PrSyncMetaRow | null): Promise<{
   data: PrReviewContextRecord[];
   fetchedAt: string;
   githubLogin: string;
 } | null> {
-  const meta = await getPrSyncMeta();
+  const meta = knownMeta === undefined ? await getPrSyncMeta() : knownMeta;
   if (!meta?.lastSyncedAt || meta.lastSyncStatus !== "ok") {
     return null;
   }

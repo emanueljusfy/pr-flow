@@ -45,6 +45,10 @@ export function openNodeSqlite(file: string): NodeSqliteClient {
   const DatabaseSync = loadDatabaseSync();
   const db = new DatabaseSync(file);
   db.exec("PRAGMA journal_mode = WAL");
+  // With WAL, NORMAL fsyncs only at checkpoints instead of on every commit. The
+  // database cannot be corrupted by a crash; only the last commits before a
+  // power loss may roll back, and everything written here is re-derivable.
+  db.exec("PRAGMA synchronous = NORMAL");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec("PRAGMA busy_timeout = 5000");
 
@@ -68,8 +72,10 @@ export function openNodeSqlite(file: string): NodeSqliteClient {
       db.exec(sql);
     },
     transaction(fn) {
-      const run = (arg: unknown) => {
-        db.exec("BEGIN");
+      // The driver is synchronous: `fn` must not be async, or COMMIT would run
+      // before its writes. Nesting goes through Drizzle savepoints, not here.
+      const runWith = (begin: string) => (arg: unknown) => {
+        db.exec(begin);
         try {
           const result = fn(arg);
           db.exec("COMMIT");
@@ -79,7 +85,11 @@ export function openNodeSqlite(file: string): NodeSqliteClient {
           throw error;
         }
       };
-      return { deferred: run, immediate: run, exclusive: run };
+      return {
+        deferred: runWith("BEGIN"),
+        immediate: runWith("BEGIN IMMEDIATE"),
+        exclusive: runWith("BEGIN EXCLUSIVE")
+      };
     },
     close() {
       db.close();

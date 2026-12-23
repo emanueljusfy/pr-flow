@@ -132,7 +132,7 @@ export async function syncPrCacheUnlessFresh(
     lastSyncedAt !== undefined &&
     now() - lastSyncedAt < minIntervalMs
   ) {
-    const cached = await loadPrMonitorCache();
+    const cached = await loadPrMonitorCache(meta);
     if (cached) {
       return {
         status: "ok",
