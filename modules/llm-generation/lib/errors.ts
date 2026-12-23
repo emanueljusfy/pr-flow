@@ -3,7 +3,7 @@ import { GEMINI_RATE_LIMIT_USER_MESSAGE, GEMINI_UNAVAILABLE_USER_MESSAGE } from 
 
 export { GEMINI_RATE_LIMIT_USER_MESSAGE, GEMINI_UNAVAILABLE_USER_MESSAGE };
 
-export const GEMINI_RATE_LIMIT_LINK = "https://ai.studio/spend";
+export { GEMINI_RATE_LIMIT_LINK } from "@/modules/llm-generation/lib/rate-limit-link";
 
 export class GeminiRateLimitError extends Error {
   constructor(message: string = GEMINI_RATE_LIMIT_USER_MESSAGE) {

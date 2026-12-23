@@ -57,7 +57,8 @@ describe("AiReviewLogsSheet", () => {
     expect(screen.getByText("Reação adicionada no canal")).toBeInTheDocument();
 
     const preview = screen.getByTestId("ai-review-stdout-preview");
-    expect(preview.querySelector("h2")).toHaveTextContent("Achados");
+    // The markdown renderer is a lazy chunk.
+    await waitFor(() => expect(preview.querySelector("h2")).toHaveTextContent("Achados"));
     expect(preview.querySelector("strong")).toHaveTextContent("F1");
     expect(preview.querySelector("a")?.getAttribute("href") ?? "").not.toMatch(/javascript:/);
     expect(screen.getByRole("link", { name: /Abrir review no GitHub/ })).toHaveAttribute(

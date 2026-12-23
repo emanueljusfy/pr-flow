@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 /** Upper bound of records in one request from a tab. */
 export const WHITEBOARD_MAX_RECORDS_PER_REQUEST = 20_000;

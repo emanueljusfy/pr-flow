@@ -2,8 +2,7 @@
 
 import Link from "next/link";
 import type { Components } from "react-markdown";
-import ReactMarkdown from "react-markdown";
-import rehypeSanitize from "rehype-sanitize";
+import { LazyMarkdown } from "@/components/markdown/lazy-markdown";
 import { linkifyJiraIssueKeysInMarkdown } from "@/modules/jira-issue-key";
 import { cn } from "@/lib/utils";
 
@@ -62,9 +61,7 @@ export function NotePreview({ markdown }: NotePreviewProps) {
 
   return (
     <div className={previewProseClass} data-testid="note-preview">
-      <ReactMarkdown rehypePlugins={[rehypeSanitize]} components={markdownComponents}>
-        {linkedMarkdown}
-      </ReactMarkdown>
+      <LazyMarkdown markdown={linkedMarkdown} components={markdownComponents} />
     </div>
   );
 }

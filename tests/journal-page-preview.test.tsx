@@ -39,11 +39,26 @@ describe("JournalPage preview", () => {
   });
 
   it("shows preview of current note body and preserves textarea content when returning to edit", async () => {
+    // Autosave (500 ms debounce) can fire while the lazy markdown chunk loads, so the POST
+    // needs a realistic saved note instead of the lookup payload.
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockResolvedValue({
-        ok: true,
-        json: async () => ({ note: null })
+      vi.fn(async (_input: RequestInfo | URL, init?: RequestInit) => {
+        if (init?.method === "POST") {
+          const { body } = JSON.parse(String(init.body)) as { body: string };
+          return {
+            ok: true,
+            status: 201,
+            json: async () => ({
+              id: "note-new",
+              notebookDay: "2026-05-28",
+              body,
+              createdAt: "2026-05-28T12:00:00.000Z",
+              updatedAt: "2026-05-28T12:00:00.000Z"
+            })
+          };
+        }
+        return { ok: true, status: 200, json: async () => ({ note: null }) };
       })
     );
 
@@ -58,7 +73,7 @@ describe("JournalPage preview", () => {
     fireEvent.click(screen.getByRole("button", { name: /^preview$/i }));
 
     expect(screen.getByTestId("note-preview")).toBeInTheDocument();
-    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Heading");
+    expect(await screen.findByRole("heading", { level: 1 })).toHaveTextContent("Heading");
 
     fireEvent.click(screen.getByRole("button", { name: /^editar$/i }));
     expect(screen.getByLabelText(/corpo da nota/i)).toHaveValue("# Heading\n\n- item");

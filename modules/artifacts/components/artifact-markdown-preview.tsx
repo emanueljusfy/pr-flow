@@ -1,9 +1,7 @@
 "use client";
 
 import type { Components } from "react-markdown";
-import ReactMarkdown from "react-markdown";
-import rehypeSanitize from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
+import { LazyMarkdown } from "@/components/markdown/lazy-markdown";
 import { ArtifactWhiteboardPageCard } from "@/modules/artifacts/components/artifact-whiteboard-page-card";
 import { parseWhiteboardPageHref } from "@/modules/whiteboard/lib/whiteboard-page-link";
 
@@ -27,12 +25,6 @@ function whiteboardPreviewComponents(): Components {
 /** GFM Markdown for version preview; whiteboard page links render as cards. */
 export function ArtifactMarkdownPreview({ markdown }: { markdown: string }) {
   return (
-    <ReactMarkdown
-      remarkPlugins={[remarkGfm]}
-      rehypePlugins={[rehypeSanitize]}
-      components={whiteboardPreviewComponents()}
-    >
-      {markdown}
-    </ReactMarkdown>
+    <LazyMarkdown flavor="gfm" markdown={markdown} components={whiteboardPreviewComponents()} />
   );
 }

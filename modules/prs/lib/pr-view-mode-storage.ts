@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 export const PR_VIEW_MODE_STORAGE_KEY = "pr-flow:prs-view-mode";
 export const REVIEW_QUEUE_VIEW_MODE_STORAGE_KEY = "pr-flow:review-queue-view-mode";

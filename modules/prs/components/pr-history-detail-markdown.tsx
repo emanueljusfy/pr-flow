@@ -1,10 +1,7 @@
 "use client";
 
 import type { Components } from "react-markdown";
-import ReactMarkdown from "react-markdown";
-import rehypeRaw from "rehype-raw";
-import rehypeSanitize from "rehype-sanitize";
-import remarkGfm from "remark-gfm";
+import { LazyMarkdown } from "@/components/markdown/lazy-markdown";
 import { cn } from "@/lib/utils";
 
 type Props = {
@@ -22,19 +19,13 @@ const markdownComponents: Components = {
 
 /**
  * Renders a GitHub comment body (markdown + inline HTML such as <details>).
- * rehype-raw parses the HTML, rehype-sanitize (GitHub schema) runs after it and
- * strips HTML comments, scripts and unsafe attributes.
+ * The `github` flavor parses the HTML with rehype-raw and sanitizes it afterwards
+ * (GitHub schema), stripping HTML comments, scripts and unsafe attributes.
  */
 export function PrHistoryDetailMarkdown({ markdown, className }: Props) {
   return (
     <div className={cn("pr-history-markdown", className)} data-testid="pr-history-detail-markdown">
-      <ReactMarkdown
-        remarkPlugins={[remarkGfm]}
-        rehypePlugins={[rehypeRaw, rehypeSanitize]}
-        components={markdownComponents}
-      >
-        {markdown}
-      </ReactMarkdown>
+      <LazyMarkdown flavor="github" markdown={markdown} components={markdownComponents} />
     </div>
   );
 }

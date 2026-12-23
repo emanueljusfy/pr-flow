@@ -47,7 +47,7 @@ describe("JournalPage notebook navigation", () => {
       )
     );
     await waitFor(() => expect(screen.getByTestId("note-preview")).toBeInTheDocument());
-    expect(screen.getByText("Yesterday")).toBeInTheDocument();
+    expect(await screen.findByText("Yesterday")).toBeInTheDocument();
     expect(screen.queryByLabelText(/corpo da nota/i)).not.toBeInTheDocument();
     expect(noteFetchCalls(fetchMock).at(-1)?.[0]).toBe("/api/journal/notes?notebookDay=2026-05-27");
   });

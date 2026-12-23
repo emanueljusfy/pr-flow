@@ -1,6 +1,6 @@
 import { PageHeader } from "@/components/layout/page-header";
 import { ptBR } from "@/modules/messages/pt-BR";
-import { PrCareAgentFlow } from "@/modules/pr-care/components/pr-care-agent-flow";
+import { PrCareAgentFlowLoader } from "@/modules/pr-care/components/pr-care-agent-flow-loader";
 import { PrCarePanel } from "@/modules/pr-care/components/pr-care-panel";
 
 export default function PrCareRoutePage() {
@@ -12,7 +12,7 @@ export default function PrCareRoutePage() {
         description={ptBR.prCare.description}
       />
       <PrCarePanel />
-      <PrCareAgentFlow />
+      <PrCareAgentFlowLoader />
     </div>
   );
 }

@@ -487,7 +487,9 @@ describe("artifacts page: document", () => {
 
     fireEvent.click(entries[2]!);
     expect(await within(dialog).findByText("Somente leitura")).toBeInTheDocument();
-    expect(within(dialog).getByText("# Resumo v1".replace("# ", ""), { selector: "h1" })).toBeInTheDocument();
+    expect(
+      await within(dialog).findByText("# Resumo v1".replace("# ", ""), { selector: "h1" })
+    ).toBeInTheDocument();
     expect(within(dialog).queryByRole("textbox")).not.toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Só na v1" }));
     expect(within(dialog).getByTestId("version-preview")).toHaveTextContent("texto da v1");

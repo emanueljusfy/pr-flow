@@ -15,6 +15,7 @@ import {
   Sparkles
 } from "lucide-react";
 import { toast } from "sonner";
+import { preloadMarkdown } from "@/components/markdown/lazy-markdown";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Surface } from "@/components/ui/surface";
@@ -497,6 +498,8 @@ export function JournalPage() {
                 size="sm"
                 className="gap-1.5 rounded-md"
                 onClick={() => setEditorMode("preview")}
+                onPointerEnter={() => preloadMarkdown("basic")}
+                onFocus={() => preloadMarkdown("basic")}
                 disabled={isLoading}
               >
                 <Eye className="size-3.5" aria-hidden />

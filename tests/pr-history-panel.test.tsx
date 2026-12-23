@@ -87,7 +87,8 @@ describe("PrHistoryPanel", () => {
 
     await waitFor(() => expect(screen.getByText("coelho comentou")).toBeInTheDocument());
     expect(screen.getByText("rigon abriu a PR")).toBeInTheDocument();
-    expect(screen.getByText("parece bom")).toBeInTheDocument();
+    // Event bodies go through the lazy markdown renderer.
+    expect(await screen.findByText("parece bom")).toBeInTheDocument();
     expect(screen.getByText("ana aprovou")).toBeInTheDocument();
     expect(screen.getByText("bruno pediu alterações")).toBeInTheDocument();
 
@@ -141,7 +142,7 @@ describe("PrHistoryPanel", () => {
 
     fireEvent.click(screen.getByText("Ver mais"));
     expect(screen.getByText("Ver menos")).toBeInTheDocument();
-    expect(screen.getByText(longDetail)).toBeInTheDocument();
+    expect(await screen.findByText(longDetail)).toBeInTheDocument();
 
     fireEvent.click(screen.getByText("Ver menos"));
     expect(screen.getByText("Ver mais")).toBeInTheDocument();

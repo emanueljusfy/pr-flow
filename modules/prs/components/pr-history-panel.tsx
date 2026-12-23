@@ -24,6 +24,7 @@ import {
   AccordionItem,
   AccordionTrigger
 } from "@/components/ui/accordion";
+import { preloadMarkdown } from "@/components/markdown/lazy-markdown";
 import { Button } from "@/components/ui/button";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { PrHistoryDetailMarkdown } from "@/modules/prs/components/pr-history-detail-markdown";
@@ -174,6 +175,9 @@ export function PrHistoryPanel({ pr, onClose }: Props) {
       setIsFetching(false);
       return;
     }
+
+    // Event bodies render as markdown: fetch the parser chunk alongside the history request.
+    preloadMarkdown("github");
 
     const controller = new AbortController();
     const requestId = ++requestIdRef.current;

@@ -1,15 +1,15 @@
 "use client";
 
+import { useEffect } from "react";
 import { Loader2, RefreshCw, Sparkles } from "lucide-react";
-import ReactMarkdown from "react-markdown";
-import rehypeSanitize from "rehype-sanitize";
+import { LazyMarkdown, preloadMarkdown } from "@/components/markdown/lazy-markdown";
 import { Button } from "@/components/ui/button";
 import { HelpHint } from "@/components/ui/help-hint";
 import { Surface } from "@/components/ui/surface";
 import { useHydrated } from "@/hooks/use-hydrated";
 import { useDashboardBriefing } from "@/modules/dashboard/hooks/use-dashboard-briefing";
 import type { DashboardBriefingSeed } from "@/modules/dashboard/lib/dashboard-briefing-seed";
-import { GEMINI_RATE_LIMIT_LINK } from "@/modules/llm-generation";
+import { GEMINI_RATE_LIMIT_LINK } from "@/modules/llm-generation/lib/rate-limit-link";
 import { ptBR } from "@/modules/messages/pt-BR";
 
 type DashboardBriefingWidgetProps = {
@@ -31,6 +31,11 @@ export function DashboardBriefingWidget({ day, initialBriefing = null }: Dashboa
     isLoading,
     hasSummary
   } = useDashboardBriefing(day, initialBriefing);
+
+  // The markdown parser is a separate chunk: fetch it while the briefing request is in flight.
+  useEffect(() => {
+    preloadMarkdown("basic");
+  }, []);
 
   return (
     <Surface className="flex min-w-0 flex-col space-y-4 p-4" data-testid="dashboard-briefing-widget">
@@ -126,7 +131,7 @@ export function DashboardBriefingWidget({ day, initialBriefing = null }: Dashboa
           className="prose prose-sm dark:prose-invert max-w-[75ch] text-[var(--app-text)] prose-headings:text-[var(--app-text)] prose-p:text-[var(--app-text)]/90 prose-strong:text-[var(--app-text)] prose-code:text-[var(--app-text)] prose-a:text-[var(--app-link)] prose-a:underline-offset-2 hover:prose-a:text-[var(--brand-bright)] prose-blockquote:border-[var(--app-border)] prose-blockquote:text-[var(--app-text-muted)] prose-hr:border-[var(--app-border)] prose-li:text-[var(--app-text)]/90"
           data-testid="dashboard-briefing"
         >
-          <ReactMarkdown rehypePlugins={[rehypeSanitize]}>{summary}</ReactMarkdown>
+          <LazyMarkdown markdown={summary} />
           {generatedAt && hydrated ? (
             <p className="mt-4 text-xs text-[var(--app-text-muted)] not-prose">
               {ptBR.briefing.updatedAt(new Date(generatedAt).toLocaleString("pt-BR"))}

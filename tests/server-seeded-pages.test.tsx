@@ -17,6 +17,16 @@ import { usePrReviewerQueueSync } from "@/modules/prs/hooks/use-pr-reviewer-queu
 import type { PrApiSuccess, ReviewerQueueApiResponse } from "@/modules/prs/lib/domain";
 import { loadPrMonitorLastSync, savePrMonitorLastSync } from "@/modules/prs/lib/pr-monitor-cache";
 
+// renderToString does not wait for lazy chunks, so the on-demand markdown renderer would show
+// its skeleton here. Next's own server render resolves it; this keeps the briefing assertions
+// about the seeded content itself.
+vi.mock("@/components/markdown/lazy-markdown", async () => {
+  const { default: MarkdownBasic } = await import("@/components/markdown/markdown-basic");
+  return {
+    LazyMarkdown: ({ markdown }: { markdown: string }) => <MarkdownBasic markdown={markdown} />,
+    preloadMarkdown: () => {}
+  };
+});
 vi.mock("@/modules/prs/hooks/use-weather-forecast", () => ({
   useWeatherForecast: () => ({ status: "error", forecast: null })
 }));

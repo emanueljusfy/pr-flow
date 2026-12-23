@@ -5,7 +5,7 @@ import { endOfMonth, format, startOfMonth } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { ChevronDownIcon } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Calendar } from "@/components/ui/calendar";
+import { LazyCalendar } from "@/components/ui/lazy-calendar";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import {
@@ -84,7 +84,7 @@ export function NotebookDayPicker({ id, value, onChange, disabled }: NotebookDay
         <ChevronDownIcon className="size-4 opacity-50" />
       </PopoverTrigger>
       <PopoverContent className="w-auto p-0" align="start">
-        <Calendar
+        <LazyCalendar
           mode="single"
           selected={selected}
           month={month}

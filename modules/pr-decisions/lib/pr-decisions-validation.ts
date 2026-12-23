@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 import { ptBR } from "@/modules/messages/pt-BR";
 
 const copy = ptBR.prDecisions.validation;

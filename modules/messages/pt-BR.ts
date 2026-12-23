@@ -15,6 +15,12 @@ export const ptBR = {
     journal: "Carregando journal…",
     settings: "Carregando configurações…"
   },
+  markdown: {
+    loading: "Carregando conteúdo…"
+  },
+  calendar: {
+    loading: "Carregando calendário…"
+  },
   prDecisions: {
     title: "Itens do PR",
     description:
@@ -756,6 +762,7 @@ export const ptBR = {
       live: "Ao vivo",
       frozen: "Última rodada",
       loadError: "Não deu pra carregar o grafo.",
+      loading: "Carregando o grafo…",
       fullscreenEnter: "Tela cheia",
       fullscreenExit: "Sair da tela cheia",
       phase: (phase: string) =>

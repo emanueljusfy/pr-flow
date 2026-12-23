@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 export const SHORTCUT_DECK_MAX = 16;
 

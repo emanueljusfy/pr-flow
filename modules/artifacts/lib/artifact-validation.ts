@@ -1,4 +1,4 @@
-import { z } from "zod";
+import * as z from "zod";
 
 export const ARTIFACT_MAX_TITLE = 200;
 export const ARTIFACT_MAX_CONTENT = 500_000;

@@ -1,8 +1,6 @@
 "use client";
 
-import ReactMarkdown from "react-markdown";
-import remarkGfm from "remark-gfm";
-import rehypeSanitize from "rehype-sanitize";
+import { LazyMarkdown } from "@/components/markdown/lazy-markdown";
 import { cn } from "@/lib/utils";
 
 type AiReviewStdoutPreviewProps = {
@@ -40,9 +38,7 @@ export function AiReviewStdoutPreview({ markdown, emptyLabel }: AiReviewStdoutPr
 
   return (
     <div className={previewProseClass} data-testid="ai-review-stdout-preview">
-      <ReactMarkdown remarkPlugins={[remarkGfm]} rehypePlugins={[rehypeSanitize]}>
-        {markdown}
-      </ReactMarkdown>
+      <LazyMarkdown flavor="gfm" markdown={markdown} />
     </div>
   );
 }
