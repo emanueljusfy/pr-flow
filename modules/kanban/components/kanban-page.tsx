@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Surface } from "@/components/ui/surface";
 import { Textarea } from "@/components/ui/textarea";
 import { ptBR } from "@/modules/messages/pt-BR";
+import { moveCardInBoard } from "@/modules/kanban/lib/card-move";
 import { moveColumnIdToTargetIndex } from "@/modules/kanban/lib/column-order";
 import type { KanbanBoard, KanbanCard, KanbanColumn } from "@/modules/kanban/lib/kanban-service";
 
@@ -53,6 +54,10 @@ async function readJson(response: Response): Promise<unknown> {
 export function KanbanPage() {
   const clientIdRef = useRef(newClientId());
   const cardDraggedRef = useRef(false);
+  /** Card moves sent and not answered yet; while > 0 the optimistic board wins over refetches. */
+  const pendingCardMovesRef = useRef(0);
+  /** Latest-wins guard for quiet board refetches. */
+  const boardRefetchSeqRef = useRef(0);
   const [state, setState] = useState<LoadState>("loading");
   const [board, setBoard] = useState<KanbanBoard | null>(null);
   const [draftColumnName, setDraftColumnName] = useState("");
@@ -94,22 +99,39 @@ export function KanbanPage() {
     void loadBoard();
   }, [loadBoard]);
 
+  /**
+   * Refetches the board without touching the loading state. The answer is dropped when a newer
+   * refetch started meanwhile or a card move is still in flight: such a snapshot may predate the
+   * move and would make the card jump back. The last move to settle refetches again.
+   */
+  const loadBoardQuiet = useCallback(async () => {
+    boardRefetchSeqRef.current += 1;
+    const seq = boardRefetchSeqRef.current;
+    try {
+      const response = await fetch("/api/kanban");
+      if (!response.ok) {
+        return;
+      }
+      const body = (await response.json()) as { board: KanbanBoard };
+      if (seq !== boardRefetchSeqRef.current || pendingCardMovesRef.current > 0) {
+        return;
+      }
+      setBoard(body.board);
+      setState("ready");
+    } catch {
+      // keep current view
+    }
+  }, []);
+
   useEffect(() => {
     const clientId = clientIdRef.current;
+    // The server does not echo this client's own changes; `board` means someone else changed it.
     const source = new EventSource(`/api/kanban/events?clientId=${encodeURIComponent(clientId)}`);
     source.addEventListener("board", () => {
-      void fetch("/api/kanban")
-        .then((response) => (response.ok ? response.json() : null))
-        .then((body: { board: KanbanBoard } | null) => {
-          if (body?.board) {
-            setBoard(body.board);
-            setState("ready");
-          }
-        })
-        .catch(() => {});
+      void loadBoardQuiet();
     });
     return () => source.close();
-  }, []);
+  }, [loadBoardQuiet]);
 
   async function mutate(path: string, init: RequestInit): Promise<boolean> {
     const response = await fetch(path, {
@@ -132,20 +154,6 @@ export function KanbanPage() {
       await loadBoardQuiet();
     }
     return true;
-  }
-
-  async function loadBoardQuiet() {
-    try {
-      const response = await fetch("/api/kanban");
-      if (!response.ok) {
-        return;
-      }
-      const body = (await response.json()) as { board: KanbanBoard };
-      setBoard(body.board);
-      setState("ready");
-    } catch {
-      // keep current view
-    }
   }
 
   async function handleAddColumn() {
@@ -235,10 +243,37 @@ export function KanbanPage() {
   }
 
   async function handleDropCard(cardId: string, columnId: string, position: number) {
-    await mutate(`/api/kanban/cards/${cardId}/move`, {
-      method: "POST",
-      body: JSON.stringify({ clientId: clientIdRef.current, columnId, position })
-    });
+    if (!board) {
+      return;
+    }
+    const optimistic = moveCardInBoard(board, cardId, columnId, position);
+    if (!optimistic) {
+      return;
+    }
+    const previous = board;
+    setBoard(optimistic);
+    pendingCardMovesRef.current += 1;
+    let ok = false;
+    try {
+      const response = await fetch(`/api/kanban/cards/${cardId}/move`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId: clientIdRef.current, columnId, position })
+      });
+      ok = response.ok;
+    } catch {
+      ok = false;
+    } finally {
+      pendingCardMovesRef.current -= 1;
+    }
+    if (!ok) {
+      // Roll back right away unless a later move was already stacked on top of this one.
+      setBoard((current) => (current === optimistic ? previous : current));
+    }
+    if (pendingCardMovesRef.current === 0) {
+      // The move route answers with the card only; reconcile with the server's board.
+      await loadBoardQuiet();
+    }
   }
 
   async function handleDropColumn(draggedId: string, targetId: string) {
