@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { Columns3, MoreHorizontal, Plus } from "lucide-react";
+import { toast } from "sonner";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -32,6 +33,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { moveCardInBoard } from "@/modules/kanban/lib/card-move";
 import { moveColumnIdToTargetIndex } from "@/modules/kanban/lib/column-order";
+import { readKanbanFailureReason } from "@/modules/kanban/lib/mutation-failure";
 import type { KanbanBoard, KanbanCard, KanbanColumn } from "@/modules/kanban/lib/kanban-service";
 
 const COLUMN_MIME = "text/kanban-column";
@@ -49,6 +51,15 @@ async function readJson(response: Response): Promise<unknown> {
   } catch {
     return undefined;
   }
+}
+
+/**
+ * Tells the user a board change did not go through. `response` is the rejected answer, when
+ * there is one; a request that never got an answer shows the message alone.
+ */
+async function notifyFailure(message: string, response?: Response): Promise<void> {
+  const description = response ? await readKanbanFailureReason(response) : undefined;
+  toast.error(message, description ? { description } : undefined);
 }
 
 export function KanbanPage() {
@@ -133,12 +144,20 @@ export function KanbanPage() {
     return () => source.close();
   }, [loadBoardQuiet]);
 
-  async function mutate(path: string, init: RequestInit): Promise<boolean> {
-    const response = await fetch(path, {
-      ...init,
-      headers: { "Content-Type": "application/json", ...(init.headers ?? {}) }
-    });
+  /** Sends a board change; on rejection or network failure shows `failureMessage` and returns false. */
+  async function mutate(path: string, init: RequestInit, failureMessage: string): Promise<boolean> {
+    let response: Response;
+    try {
+      response = await fetch(path, {
+        ...init,
+        headers: { "Content-Type": "application/json", ...(init.headers ?? {}) }
+      });
+    } catch {
+      await notifyFailure(failureMessage);
+      return false;
+    }
     if (!response.ok) {
+      await notifyFailure(failureMessage, response);
       return false;
     }
     if (response.status !== 204) {
@@ -158,10 +177,11 @@ export function KanbanPage() {
 
   async function handleAddColumn() {
     const name = draftColumnName.trim() || ptBR.kanban.addColumn;
-    const ok = await mutate("/api/kanban/columns", {
-      method: "POST",
-      body: JSON.stringify({ clientId: clientIdRef.current, name })
-    });
+    const ok = await mutate(
+      "/api/kanban/columns",
+      { method: "POST", body: JSON.stringify({ clientId: clientIdRef.current, name }) },
+      ptBR.kanban.toasts.addColumnFailed
+    );
     if (ok) {
       setDraftColumnName("");
     }
@@ -172,10 +192,11 @@ export function KanbanPage() {
     if (!name) {
       return;
     }
-    const ok = await mutate(`/api/kanban/columns/${columnId}`, {
-      method: "PATCH",
-      body: JSON.stringify({ clientId: clientIdRef.current, name })
-    });
+    const ok = await mutate(
+      `/api/kanban/columns/${columnId}`,
+      { method: "PATCH", body: JSON.stringify({ clientId: clientIdRef.current, name }) },
+      ptBR.kanban.toasts.renameColumnFailed
+    );
     if (ok) {
       setRenamingColumnId(null);
     }
@@ -185,9 +206,11 @@ export function KanbanPage() {
     if (!pendingDeleteColumn) {
       return;
     }
-    await mutate(`/api/kanban/columns/${pendingDeleteColumn.id}?clientId=${encodeURIComponent(clientIdRef.current)}`, {
-      method: "DELETE"
-    });
+    await mutate(
+      `/api/kanban/columns/${pendingDeleteColumn.id}?clientId=${encodeURIComponent(clientIdRef.current)}`,
+      { method: "DELETE" },
+      ptBR.kanban.toasts.deleteColumnFailed
+    );
     setPendingDeleteColumn(null);
   }
 
@@ -197,15 +220,19 @@ export function KanbanPage() {
     if (!title) {
       return;
     }
-    const ok = await mutate("/api/kanban/cards", {
-      method: "POST",
-      body: JSON.stringify({
-        clientId: clientIdRef.current,
-        columnId,
-        title,
-        description: draft.description.trim() || undefined
-      })
-    });
+    const ok = await mutate(
+      "/api/kanban/cards",
+      {
+        method: "POST",
+        body: JSON.stringify({
+          clientId: clientIdRef.current,
+          columnId,
+          title,
+          description: draft.description.trim() || undefined
+        })
+      },
+      ptBR.kanban.toasts.addCardFailed
+    );
     if (ok) {
       setCardDrafts((prev) => ({ ...prev, [columnId]: { title: "", description: "" } }));
     }
@@ -219,14 +246,18 @@ export function KanbanPage() {
     if (!title) {
       return;
     }
-    const ok = await mutate(`/api/kanban/cards/${editingCard.id}`, {
-      method: "PATCH",
-      body: JSON.stringify({
-        clientId: clientIdRef.current,
-        title,
-        description: editDescription
-      })
-    });
+    const ok = await mutate(
+      `/api/kanban/cards/${editingCard.id}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          clientId: clientIdRef.current,
+          title,
+          description: editDescription
+        })
+      },
+      ptBR.kanban.toasts.saveCardFailed
+    );
     if (ok) {
       setEditingCard(null);
     }
@@ -236,9 +267,11 @@ export function KanbanPage() {
     if (!pendingDeleteCard) {
       return;
     }
-    await mutate(`/api/kanban/cards/${pendingDeleteCard.id}?clientId=${encodeURIComponent(clientIdRef.current)}`, {
-      method: "DELETE"
-    });
+    await mutate(
+      `/api/kanban/cards/${pendingDeleteCard.id}?clientId=${encodeURIComponent(clientIdRef.current)}`,
+      { method: "DELETE" },
+      ptBR.kanban.toasts.deleteCardFailed
+    );
     setPendingDeleteCard(null);
   }
 
@@ -253,22 +286,22 @@ export function KanbanPage() {
     const previous = board;
     setBoard(optimistic);
     pendingCardMovesRef.current += 1;
-    let ok = false;
+    let response: Response | undefined;
     try {
-      const response = await fetch(`/api/kanban/cards/${cardId}/move`, {
+      response = await fetch(`/api/kanban/cards/${cardId}/move`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ clientId: clientIdRef.current, columnId, position })
       });
-      ok = response.ok;
     } catch {
-      ok = false;
+      response = undefined;
     } finally {
       pendingCardMovesRef.current -= 1;
     }
-    if (!ok) {
+    if (!response?.ok) {
       // Roll back right away unless a later move was already stacked on top of this one.
       setBoard((current) => (current === optimistic ? previous : current));
+      void notifyFailure(ptBR.kanban.toasts.moveCardFailed, response);
     }
     if (pendingCardMovesRef.current === 0) {
       // The move route answers with the card only; reconcile with the server's board.
@@ -292,13 +325,22 @@ export function KanbanPage() {
         return { ...column, position };
       })
     };
+    const previous = board;
     setBoard(optimistic);
-    const response = await fetch("/api/kanban/column-order", {
-      method: "PUT",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ clientId: clientIdRef.current, columnIds: nextIds })
-    });
-    if (!response.ok) {
+    let response: Response | undefined;
+    try {
+      response = await fetch("/api/kanban/column-order", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ clientId: clientIdRef.current, columnIds: nextIds })
+      });
+    } catch {
+      response = undefined;
+    }
+    if (!response?.ok) {
+      // Roll back right away (the reload below may fail too) unless the board changed meanwhile.
+      setBoard((current) => (current === optimistic ? previous : current));
+      void notifyFailure(ptBR.kanban.toasts.reorderColumnsFailed, response);
       await loadBoardQuiet();
       return;
     }

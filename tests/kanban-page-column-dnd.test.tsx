@@ -1,9 +1,15 @@
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { describe, expect, it, vi } from "vitest";
+import { toast } from "sonner";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { KanbanPage } from "@/modules/kanban/components/kanban-page";
 import { ptBR } from "@/modules/messages/pt-BR";
 
 vi.mock("@/modules/kanban/lib/kanban-service", () => ({}));
+vi.mock("sonner", () => ({ toast: Object.assign(vi.fn(), { success: vi.fn(), error: vi.fn() }) }));
+
+beforeEach(() => {
+  vi.mocked(toast.error).mockClear();
+});
 
 type ColumnSeed = {
   id: string;
@@ -130,6 +136,7 @@ describe("KanbanPage column drag-and-drop", () => {
     });
 
     await waitFor(() => expect(columnHeadersLeftToRight()).toEqual(["B", "C", "A"]));
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("cancel column drag keeps order without PUT", async () => {
@@ -262,6 +269,35 @@ describe("KanbanPage column drag-and-drop", () => {
 
     await waitFor(() => expect(getCount).toBeGreaterThanOrEqual(2));
     await waitFor(() => expect(columnHeadersLeftToRight()).toEqual(["A", "B", "C"]));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(ptBR.kanban.toasts.reorderColumnsFailed, undefined);
+  });
+
+  it("restores the column order and warns when the PUT and the reload both fail", async () => {
+    let boardGets = 0;
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (url.endsWith("/api/kanban") && (!init || !init.method || init.method === "GET")) {
+        boardGets += 1;
+        if (boardGets > 1) {
+          throw new Error("offline");
+        }
+        return { ok: true, status: 200, json: async () => boardPayload(seedColumns) };
+      }
+      throw new Error("offline");
+    });
+
+    await renderBoard(fetchMock);
+
+    const store: Record<string, string> = {};
+    fireEvent.dragStart(screen.getByLabelText(ptBR.kanban.columnHeaderAriaLabel("A")), dataTransferWith(store));
+    fireEvent.drop(screen.getByLabelText(ptBR.kanban.columnAriaLabel("C")), dataTransferWith(store));
+    expect(columnHeadersLeftToRight()).toEqual(["B", "C", "A"]);
+
+    await waitFor(() => expect(boardGets).toBe(2));
+    await waitFor(() => expect(columnHeadersLeftToRight()).toEqual(["A", "B", "C"]));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(ptBR.kanban.toasts.reorderColumnsFailed, undefined);
   });
 });
 
@@ -362,6 +398,7 @@ describe("KanbanPage optimistic card move", () => {
     );
     expect(cardTitlesIn("A")).toEqual(["Card um"]);
     expect(cardTitlesIn("C")).toEqual(["Card dois"]);
+    expect(toast.error).not.toHaveBeenCalled();
   });
 
   it("reorders inside the same column optimistically", async () => {
@@ -411,6 +448,31 @@ describe("KanbanPage optimistic card move", () => {
     await waitFor(() => expect(cardTitlesIn("A")).toEqual([]));
     expect(cardTitlesIn("C")).toEqual(["Card um", "Card dois"]);
     await waitFor(() => expect(getCount).toBe(2));
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(ptBR.kanban.toasts.moveCardFailed, undefined);
+  });
+
+  it("tells why the move was rejected when the card no longer exists", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (isBoardGet(url, init)) {
+        return okJson(boardPayload(twoCardColumns));
+      }
+      if (isMovePost(url, init)) {
+        return { ok: false, status: 404, json: async () => ({ error: "not_found", message: "gone" }) };
+      }
+      return { ok: false, status: 500, json: async () => ({}) };
+    });
+
+    await renderBoard(fetchMock);
+    dragCard("Card um", screen.getByLabelText(ptBR.kanban.columnAriaLabel("A")));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(ptBR.kanban.toasts.moveCardFailed, {
+        description: ptBR.kanban.toasts.reasonNotFound
+      })
+    );
+    await waitFor(() => expect(cardTitlesIn("C")).toEqual(["Card um", "Card dois"]));
   });
 
   it("rolls the card back when the request fails and the reload fails too", async () => {
@@ -433,6 +495,8 @@ describe("KanbanPage optimistic card move", () => {
     await waitFor(() => expect(boardGets).toBe(2));
     await waitFor(() => expect(cardTitlesIn("C")).toEqual(["Card um", "Card dois"]));
     expect(cardTitlesIn("A")).toEqual([]);
+    expect(toast.error).toHaveBeenCalledTimes(1);
+    expect(toast.error).toHaveBeenCalledWith(ptBR.kanban.toasts.moveCardFailed, undefined);
   });
 
   it("ignores a stale board refetch from SSE while the move is in flight", async () => {
@@ -548,5 +612,72 @@ describe("KanbanPage optimistic card move", () => {
 
     expect(fetchMock.mock.calls.length).toBe(before);
     expect(cardTitlesIn("C")).toEqual(["Card um", "Card dois"]);
+  });
+});
+
+describe("KanbanPage mutation failures", () => {
+  it("explains why a column could not be deleted", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (isBoardGet(url, init)) {
+        return okJson(boardPayload(twoCardColumns));
+      }
+      if (url.includes("/api/kanban/columns/C") && init?.method === "DELETE") {
+        return { ok: false, status: 409, json: async () => ({ error: "column_not_empty", message: "x" }) };
+      }
+      return { ok: false, status: 500, json: async () => ({}) };
+    });
+
+    await renderBoard(fetchMock);
+    fireEvent.click(screen.getByRole("button", { name: `${ptBR.kanban.renameColumn} C` }));
+    fireEvent.click(await screen.findByRole("menuitem", { name: ptBR.kanban.deleteColumn }));
+    fireEvent.click(await screen.findByRole("button", { name: ptBR.kanban.confirmDelete }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(ptBR.kanban.toasts.deleteColumnFailed, {
+        description: ptBR.kanban.errors.columnNotEmpty
+      })
+    );
+    expect(screen.getByLabelText(ptBR.kanban.columnAriaLabel("C"))).toBeInTheDocument();
+  });
+
+  it("warns and keeps the draft when creating a card fails on the network", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (isBoardGet(url, init)) {
+        return okJson(boardPayload(twoCardColumns));
+      }
+      throw new Error("offline");
+    });
+
+    await renderBoard(fetchMock);
+    const columnA = within(screen.getByLabelText(ptBR.kanban.columnAriaLabel("A")));
+    const titleInput = columnA.getByLabelText(ptBR.kanban.cardTitleLabel);
+    fireEvent.change(titleInput, { target: { value: "Card novo" } });
+    fireEvent.click(columnA.getByRole("button", { name: ptBR.kanban.addCard }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(ptBR.kanban.toasts.addCardFailed, undefined)
+    );
+    expect(titleInput).toHaveValue("Card novo");
+  });
+
+  it("warns and keeps the dialog open when saving a card is rejected", async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (isBoardGet(url, init)) {
+        return okJson(boardPayload(twoCardColumns));
+      }
+      return { ok: false, status: 400, json: async () => ({ error: "invalid_body", message: "zod dump" }) };
+    });
+
+    await renderBoard(fetchMock);
+    fireEvent.click(screen.getByLabelText(ptBR.kanban.openCardAriaLabel("Card um")));
+    fireEvent.click(await screen.findByRole("button", { name: ptBR.kanban.save }));
+
+    await waitFor(() =>
+      expect(toast.error).toHaveBeenCalledWith(ptBR.kanban.toasts.saveCardFailed, undefined)
+    );
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
   });
 });

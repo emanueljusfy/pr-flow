@@ -1191,6 +1191,17 @@ export const ptBR = {
     boardAriaLabel: "Board kanban",
     columnAriaLabel: (name: string) => `Coluna ${name}`,
     columnHeaderAriaLabel: (name: string) => `Mover coluna ${name}`,
+    toasts: {
+      moveCardFailed: "Não foi possível mover o card. Ele voltou para onde estava.",
+      reorderColumnsFailed: "Não foi possível reordenar as colunas. A ordem anterior foi mantida.",
+      addColumnFailed: "Não foi possível criar a coluna.",
+      renameColumnFailed: "Não foi possível renomear a coluna.",
+      deleteColumnFailed: "Não foi possível excluir a coluna.",
+      addCardFailed: "Não foi possível criar o card.",
+      saveCardFailed: "Não foi possível salvar o card.",
+      deleteCardFailed: "Não foi possível excluir o card.",
+      reasonNotFound: "Esse item não existe mais no board."
+    },
     errors: {
       columnNotFound: (id: string) => `Coluna não encontrada: ${id}.`,
       cardNotFound: (id: string) => `Card não encontrado: ${id}.`,
