@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import ical from "node-ical";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { listDayEventsFromIcs } from "@/modules/day-calendar/lib/day-calendar-parse";
 import {
@@ -155,6 +156,117 @@ describe("day-calendar service", () => {
     });
 
     expect(result.status).toBe("ok");
+  });
+
+  it("parses the feed once across repeated calls and days", async () => {
+    const parseSpy = vi.spyOn(ical.sync, "parseICS");
+    const env = {
+      GOOGLE_CALENDAR_ICAL_URL:
+        "https://calendar.google.com/calendar/ical/user%40example.com/private-abc/basic.ics",
+      SUMMARY_CRON_TZ: "America/Sao_Paulo"
+    };
+    const fetchIcs = async () => FIXTURE;
+
+    try {
+      const first = await getDayCalendar("2026-07-30", { env, fetchIcs });
+      const second = await getDayCalendar("2026-07-30", { env, fetchIcs });
+      const nextDay = await getDayCalendar("2026-07-31", { env, fetchIcs });
+
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+      expect(second).toEqual(first);
+      const nextDayTitles =
+        nextDay.status === "ok" ? nextDay.events.map((event) => event.title) : [];
+      expect(nextDayTitles).toContain("Amanhã");
+      expect(nextDayTitles).not.toContain("Daily Jornada");
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it("follows the local day across midnight without re-parsing", async () => {
+    const parseSpy = vi.spyOn(ical.sync, "parseICS");
+    const env = {
+      GOOGLE_CALENDAR_ICAL_URL:
+        "https://calendar.google.com/calendar/ical/user%40example.com/private-abc/basic.ics",
+      SUMMARY_CRON_TZ: "America/Sao_Paulo"
+    };
+    const fetchIcs = async () => FIXTURE;
+
+    try {
+      const before = await getDayCalendar(undefined, {
+        env,
+        fetchIcs,
+        now: new Date("2026-07-31T02:59:00.000Z")
+      });
+      const after = await getDayCalendar(undefined, {
+        env,
+        fetchIcs,
+        now: new Date("2026-07-31T03:01:00.000Z")
+      });
+
+      expect(before.status === "ok" && before.day).toBe("2026-07-30");
+      expect(after.status === "ok" && after.day).toBe("2026-07-31");
+      const titles = (result: typeof before) =>
+        result.status === "ok" ? result.events.map((event) => event.title) : [];
+      expect(titles(before)).toContain("Daily Jornada");
+      expect(titles(after)).toContain("Amanhã");
+      expect(titles(after)).not.toContain("Daily Jornada");
+      expect(parseSpy).toHaveBeenCalledTimes(1);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it("re-parses and drops the memoized day once the feed is refreshed", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const parseSpy = vi.spyOn(ical.sync, "parseICS");
+    const env = {
+      GOOGLE_CALENDAR_ICAL_URL:
+        "https://calendar.google.com/calendar/ical/user%40example.com/private-abc/basic.ics",
+      SUMMARY_CRON_TZ: "America/Sao_Paulo"
+    };
+    const updated = FIXTURE.replace("SUMMARY:Daily Jornada", "SUMMARY:Daily renomeada");
+    const titles = (result: Awaited<ReturnType<typeof getDayCalendar>>) =>
+      result.status === "ok" ? result.events.map((event) => event.title) : null;
+
+    try {
+      await getDayCalendar("2026-07-30", { env, fetchIcs: async () => FIXTURE });
+      vi.setSystemTime(Date.now() + 6 * 60 * 1000);
+
+      // Stale: answers from the old feed and refreshes in the background.
+      const stale = await getDayCalendar("2026-07-30", { env, fetchIcs: async () => updated });
+      expect(titles(stale)).toContain("Daily Jornada");
+
+      await vi.waitFor(() => expect(parseSpy).toHaveBeenCalledTimes(2));
+      const refreshed = await getDayCalendar("2026-07-30", {
+        env,
+        fetchIcs: async () => updated
+      });
+
+      expect(titles(refreshed)).toContain("Daily renomeada");
+      expect(titles(refreshed)).not.toContain("Daily Jornada");
+      expect(parseSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      parseSpy.mockRestore();
+    }
+  });
+
+  it("parses again after clearDayCalendarIcsCache", async () => {
+    const parseSpy = vi.spyOn(ical.sync, "parseICS");
+    const env = {
+      GOOGLE_CALENDAR_ICAL_URL:
+        "https://calendar.google.com/calendar/ical/user%40example.com/private-abc/basic.ics"
+    };
+    const fetchIcs = async () => FIXTURE;
+
+    try {
+      await getDayCalendar("2026-07-30", { env, fetchIcs });
+      clearDayCalendarIcsCache();
+      await getDayCalendar("2026-07-30", { env, fetchIcs });
+      expect(parseSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      parseSpy.mockRestore();
+    }
   });
 
   it("downloads ICS over IPv4 https and follows a redirect", async () => {

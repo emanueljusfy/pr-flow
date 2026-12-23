@@ -1,14 +1,20 @@
 import { get as httpGet } from "node:http";
 import { get as httpsGet } from "node:https";
 import type { IncomingMessage } from "node:http";
-import ical from "node-ical";
+import type { CalendarResponse } from "node-ical";
 import { getGoogleCalendarIcalUrl } from "@/modules/day-calendar/lib/day-calendar-config";
-import { listDayEventsFromIcs } from "@/modules/day-calendar/lib/day-calendar-parse";
+import {
+  listDayEventsFromCalendar,
+  parseIcsCalendar
+} from "@/modules/day-calendar/lib/day-calendar-parse";
 import {
   calendarDayKeyInTimeZone,
   getDayCalendarTimeZone
 } from "@/modules/day-calendar/lib/day-calendar-timezone";
-import type { DayCalendarResponse } from "@/modules/day-calendar/lib/day-calendar-validation";
+import type {
+  DayCalendarEvent,
+  DayCalendarResponse
+} from "@/modules/day-calendar/lib/day-calendar-validation";
 import { parseOptionalDayKey } from "@/modules/day-calendar/lib/day-calendar-validation";
 import { ptBR } from "@/modules/messages/pt-BR";
 import { createServerCache } from "@/modules/server-cache/lib/server-cache";
@@ -19,8 +25,22 @@ const ICS_CACHE_TTL_MS = 5 * 60 * 1000;
 const ICS_STALE_TTL_MS = 24 * 60 * 60 * 1000;
 const ICS_MAX_REDIRECTS = 3;
 
-const icsCache = createServerCache<string>({
-  name: "day-calendar:ics",
+/** Day lists kept per feed; "today" plus the odd explicit `?day=` lookup. */
+const DAY_EVENTS_MAX_ENTRIES = 8;
+
+/**
+ * The feed is parsed once per download and the day lists are memoized on the
+ * same entry, so a refresh (new entry) or a clear drops both together.
+ */
+type ParsedFeed = {
+  calendar: CalendarResponse;
+  /** Keyed by `${day}|${timeZone}`. */
+  eventsByDay: Map<string, DayCalendarEvent[]>;
+};
+
+const icsCache = createServerCache<ParsedFeed>({
+  // Not "day-calendar:ics": that store may still hold raw text across dev HMR.
+  name: "day-calendar:parsed-feed",
   ttlMs: ICS_CACHE_TTL_MS,
   staleTtlMs: ICS_STALE_TTL_MS,
   maxEntries: 4
@@ -109,13 +129,31 @@ export function clearDayCalendarIcsCache(): void {
   icsCache.clear();
 }
 
-function loadIcsText(url: string, fetchIcs: DayCalendarFetchIcs): Promise<string> {
+function loadFeed(url: string, fetchIcs: DayCalendarFetchIcs): Promise<ParsedFeed> {
   return icsCache.get(url, async () => {
     const text = await fetchIcs(url);
-    // Cheap sanity check before caching: a bad payload keeps the previous feed.
-    ical.sync.parseICS(text);
-    return text;
+    // Parsing before caching: a bad payload throws and keeps the previous feed.
+    return { calendar: parseIcsCalendar(text), eventsByDay: new Map() };
   });
+}
+
+function dayEvents(feed: ParsedFeed, day: string, timeZone: string): DayCalendarEvent[] {
+  const key = `${day}|${timeZone}`;
+  const cached = feed.eventsByDay.get(key);
+  if (cached) {
+    return cached;
+  }
+
+  const events = listDayEventsFromCalendar(feed.calendar, day, timeZone);
+  feed.eventsByDay.set(key, events);
+  while (feed.eventsByDay.size > DAY_EVENTS_MAX_ENTRIES) {
+    const oldest = feed.eventsByDay.keys().next().value;
+    if (oldest === undefined) {
+      break;
+    }
+    feed.eventsByDay.delete(oldest);
+  }
+  return events;
 }
 
 export async function getDayCalendar(
@@ -149,8 +187,8 @@ export async function getDayCalendar(
   }
 
   try {
-    const icsText = await loadIcsText(url, options?.fetchIcs ?? fetchIcsOverHttps);
-    const events = listDayEventsFromIcs(icsText, day, timeZone);
+    const feed = await loadFeed(url, options?.fetchIcs ?? fetchIcsOverHttps);
+    const events = dayEvents(feed, day, timeZone);
     return {
       status: "ok",
       day,

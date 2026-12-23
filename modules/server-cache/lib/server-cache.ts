@@ -58,7 +58,8 @@ export function createServerCache<T>(options: ServerCacheOptions<T>): ServerCach
   const staleTtlMs = Math.max(options.staleTtlMs ?? ttlMs, ttlMs);
   const maxEntries = options.maxEntries ?? 200;
   const shouldCache = options.shouldCache ?? (() => true);
-  const now = options.now ?? Date.now;
+  // Looked up per call (not captured) so a test's fake clock is honoured.
+  const now = options.now ?? (() => Date.now());
   const store = storeFor<T>(options.name);
 
   function usable(key: string): Entry<T> | undefined {

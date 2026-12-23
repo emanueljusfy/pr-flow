@@ -1,4 +1,4 @@
-import ical, { type VEvent } from "node-ical";
+import ical, { type CalendarResponse, type VEvent } from "node-ical";
 import type { DayCalendarEvent } from "@/modules/day-calendar/lib/day-calendar-validation";
 import { zonedDayUtcRange } from "@/modules/day-calendar/lib/day-calendar-timezone";
 
@@ -70,17 +70,30 @@ function toEventDto(input: {
   };
 }
 
-/**
- * Parse ICS text and return events that overlap the local calendar day.
- * Recurring masters are expanded via node-ical; RECURRENCE-ID overrides apply.
- */
+/** Parse the whole feed. Expensive on a real calendar: callers should keep the result. */
+export function parseIcsCalendar(icsText: string): CalendarResponse {
+  return ical.sync.parseICS(icsText);
+}
+
+/** Parse ICS text and return events that overlap the local calendar day. */
 export function listDayEventsFromIcs(
   icsText: string,
   dayKey: string,
   timeZone: string
 ): DayCalendarEvent[] {
+  return listDayEventsFromCalendar(parseIcsCalendar(icsText), dayKey, timeZone);
+}
+
+/**
+ * Events of an already parsed feed that overlap the local calendar day.
+ * Recurring masters are expanded via node-ical; RECURRENCE-ID overrides apply.
+ */
+export function listDayEventsFromCalendar(
+  parsed: CalendarResponse,
+  dayKey: string,
+  timeZone: string
+): DayCalendarEvent[] {
   const { from, to } = zonedDayUtcRange(dayKey, timeZone);
-  const parsed = ical.sync.parseICS(icsText);
   const events = Object.values(parsed).filter(
     (entry): entry is VEvent =>
       entry !== undefined &&
