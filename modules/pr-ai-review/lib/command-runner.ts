@@ -1,5 +1,6 @@
 import { execFile, spawn } from "node:child_process";
 import { promisify } from "node:util";
+import { agentProcessEnv } from "@/modules/pr-ai-review/lib/agent-env";
 
 const execFileAsync = promisify(execFile);
 const MAX_OUTPUT_BYTES = 20 * 1024 * 1024;
@@ -26,7 +27,7 @@ function runStreaming(
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
       cwd: options.cwd,
-      env: options.env as NodeJS.ProcessEnv | undefined,
+      env: (options.env as NodeJS.ProcessEnv | undefined) ?? agentProcessEnv(),
       stdio: ["ignore", "pipe", "pipe"]
     });
 
@@ -113,7 +114,7 @@ export async function defaultCommandRunner(
     const result = await execFileAsync(command, args, {
       cwd: options?.cwd,
       timeout: options?.timeoutMs,
-      env: options?.env as NodeJS.ProcessEnv | undefined,
+      env: (options?.env as NodeJS.ProcessEnv | undefined) ?? agentProcessEnv(),
       maxBuffer: MAX_OUTPUT_BYTES
     });
     return { stdout: result.stdout, stderr: result.stderr, code: 0 };

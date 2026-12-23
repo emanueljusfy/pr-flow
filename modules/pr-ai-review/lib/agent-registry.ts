@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { agentProcessEnv } from "@/modules/pr-ai-review/lib/agent-env";
 import type { AiReviewAgentInfo } from "@/modules/pr-ai-review/lib/domain";
 import { createServerCache } from "@/modules/server-cache/lib/server-cache";
 
@@ -75,7 +76,7 @@ export type BinaryProbe = (binary: string) => Promise<boolean>;
 
 export async function defaultBinaryProbe(binary: string): Promise<boolean> {
   try {
-    await execFileAsync("which", [binary]);
+    await execFileAsync("which", [binary], { env: agentProcessEnv() });
     return true;
   } catch {
     return false;

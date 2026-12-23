@@ -10,7 +10,7 @@ HOST_GID="${HOST_GID:-1000}"
 
 if [ "$(id -u)" = "0" ]; then
   chown -R "${HOST_UID}:${HOST_GID}" /app/data /app/node_modules /app/.next
-  exec su-exec "${HOST_UID}:${HOST_GID}" "$0" "$@"
+  exec gosu "${HOST_UID}:${HOST_GID}" "$0" "$@"
 fi
 
 if [ ! -f node_modules/next/package.json ]; then

@@ -6,9 +6,12 @@ root="$(cd "$(dirname "$0")/.." && pwd)"
 env_file="$root/.env"
 example_file="$root/.env.example"
 
+# shellcheck source=scripts/ensure-docker-access.sh
+source "$root/scripts/ensure-docker-access.sh"
+
 declare -A ENV_VALUES=()
 STEP=0
-STEP_TOTAL=5
+STEP_TOTAL=6
 
 # Links oficiais para obter credenciais (mostrados no wizard)
 readonly URL_GH_TOKEN="https://github.com/settings/tokens"
@@ -17,6 +20,8 @@ readonly URL_GEMINI="https://aistudio.google.com/apikey"
 readonly URL_JIRA_TOKEN="https://id.atlassian.com/manage-profile/security/api-tokens"
 readonly URL_SLACK_APPS="https://api.slack.com/apps"
 readonly URL_GCAL_HELP="https://support.google.com/calendar/answer/37648"
+readonly URL_CLAUDE_INSTALL="https://code.claude.com/docs/en/setup"
+readonly URL_CURSOR_INSTALL="https://cursor.com/docs/cli/installation"
 
 if [[ -t 1 ]]; then
   RESET=$'\033[0m'
@@ -470,10 +475,171 @@ collect_preferences() {
 }
 
 collect_local_docker_note() {
-  section "Ambiente local Jusfy ${DIM}(Devtools — só no host / npm run dev)${RESET}"
-  tip "LOCAL_DOCKER_ROOT e JUSFY_ROOT não são injetados no container Docker do PR Flow."
-  tip "Configure no .env depois se for usar Devtools → Ambiente local com \`npm run dev\`."
-  tip "Variáveis: LOCAL_DOCKER_ROOT, JUSFY_ROOT, LOCAL_DOCKER_PORTAINER_URL"
+  section "Ambiente local Jusfy ${DIM}(Devtools + cwd do Revisor IA)${RESET}"
+  tip "JUSFY_ROOT é montado no container no mesmo caminho do host (cwd do Revisor IA)."
+  tip "LOCAL_DOCKER_ROOT aponta o stack Jusfy em Configurações → Ambiente local."
+  echo
+  if [[ -z "${ENV_VALUES[JUSFY_ROOT]:-}" ]]; then
+    ENV_VALUES[JUSFY_ROOT]="${HOME}/jusfy"
+  fi
+  prompt_value JUSFY_ROOT "JUSFY_ROOT" required
+  if [[ -z "${ENV_VALUES[PR_AI_REVIEW_CWD]:-}" ]]; then
+    ENV_VALUES[PR_AI_REVIEW_CWD]="${ENV_VALUES[JUSFY_ROOT]}"
+  fi
+  prompt_value PR_AI_REVIEW_CWD "PR_AI_REVIEW_CWD" required
+  prompt_value LOCAL_DOCKER_ROOT "LOCAL_DOCKER_ROOT" optional
+}
+
+ensure_dir_for_user() {
+  local dir="$1"
+  if [[ -d "$dir" ]]; then
+    if [[ ! -w "$dir" ]]; then
+      warn "Sem permissão de escrita em ${dir}. Ajuste o dono e rode de novo."
+    fi
+    return 0
+  fi
+  mkdir -p "$dir"
+  success "Criei ${dir}"
+}
+
+upsert_env_key() {
+  local key="$1"
+  local value="$2"
+  [[ -f "$env_file" ]] || return 0
+  if grep -qE "^${key}=" "$env_file"; then
+    sed -i "s|^${key}=.*|${key}=${value}|" "$env_file"
+  elif grep -qE "^#[[:space:]]*${key}=" "$env_file"; then
+    sed -i "s|^#[[:space:]]*${key}=.*|${key}=${value}|" "$env_file"
+  else
+    printf '%s=%s\n' "$key" "$value" >>"$env_file"
+  fi
+  ENV_VALUES["$key"]="$value"
+}
+
+host_claude_bin() {
+  if command -v claude >/dev/null 2>&1; then
+    command -v claude
+    return 0
+  fi
+  if [[ -x "${HOME}/.local/bin/claude" ]]; then
+    printf '%s\n' "${HOME}/.local/bin/claude"
+    return 0
+  fi
+  return 1
+}
+
+host_cursor_bin() {
+  local candidate="" latest=""
+  if candidate="$(command -v cursor-agent 2>/dev/null)" && "$candidate" --version 2>/dev/null | grep -qE '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}'; then
+    if ! "$candidate" --help 2>/dev/null | grep -q "Grok Build"; then
+      printf '%s\n' "$candidate"
+      return 0
+    fi
+  fi
+  latest="$(find "${HOME}/.local/share/cursor-agent/versions" -mindepth 1 -maxdepth 1 -type d -printf '%f\n' 2>/dev/null | sort -V | tail -n 1)"
+  if [[ -n "$latest" && -x "${HOME}/.local/share/cursor-agent/versions/${latest}/cursor-agent" ]]; then
+    printf '%s\n' "${HOME}/.local/share/cursor-agent/versions/${latest}/cursor-agent"
+    return 0
+  fi
+  return 1
+}
+
+install_claude_cli() {
+  info "Instalando Claude Code pelo instalador oficial…"
+  curl -fsSL https://claude.ai/install.sh | bash
+  export PATH="${HOME}/.local/bin:${PATH}"
+}
+
+install_cursor_cli() {
+  info "Instalando Cursor Agent pelo instalador oficial…"
+  warn "O instalador do Cursor recria ~/.local/bin/agent e ~/.local/bin/cursor-agent."
+  curl https://cursor.com/install -fsSL | bash
+  export PATH="${HOME}/.local/bin:${PATH}"
+}
+
+configure_ai_agents() {
+  step_header "Agentes de IA locais ${DIM}(Revisor IA)${RESET}"
+
+  help_block "Por que isso existe" \
+    "O app no Docker precisa enxergar o Claude Code / Cursor Agent do host." \
+    "Este passo instala o que faltar, pede login e monta os binários no container."
+  link_hint "Claude Code" "$URL_CLAUDE_INSTALL"
+  link_hint "Cursor CLI" "$URL_CURSOR_INSTALL"
+  echo
+
+  local claude_bin="" cursor_bin=""
+
+  if claude_bin="$(host_claude_bin)"; then
+    success "Claude Code encontrado ${DIM}(${claude_bin})${RESET}"
+  else
+    warn "Claude Code não está no PATH."
+    if prompt_yn "Instalar Claude Code agora?" "y"; then
+      install_claude_cli
+      claude_bin="$(host_claude_bin || true)"
+    fi
+  fi
+
+  if [[ -n "$claude_bin" ]]; then
+    if "$claude_bin" auth status >/dev/null 2>&1; then
+      success "Claude Code autenticado"
+    else
+      warn "Claude Code instalado, mas sem login."
+      if prompt_yn "Rodar claude auth login agora?" "y"; then
+        "$claude_bin" auth login || warn "Login do Claude Code não concluiu."
+      fi
+    fi
+  fi
+
+  echo
+  if cursor_bin="$(host_cursor_bin)"; then
+    success "Cursor Agent encontrado ${DIM}(${cursor_bin})${RESET}"
+    if command -v cursor-agent >/dev/null 2>&1 && cursor-agent --help 2>/dev/null | grep -q "Grok Build"; then
+      tip "No PATH do host, cursor-agent aponta para outro CLI. O container usa o Cursor real em ${cursor_bin}."
+    fi
+  else
+    warn "Cursor Agent não encontrado."
+    if prompt_yn "Instalar Cursor Agent agora?" "n"; then
+      install_cursor_cli
+      cursor_bin="$(host_cursor_bin || true)"
+    fi
+  fi
+
+  if [[ -n "$cursor_bin" ]]; then
+    if "$cursor_bin" status >/dev/null 2>&1; then
+      success "Cursor Agent autenticado"
+    else
+      warn "Cursor Agent instalado, mas sem login."
+      if prompt_yn "Rodar login do Cursor Agent agora?" "y"; then
+        "$cursor_bin" login || warn "Login do Cursor Agent não concluiu."
+      fi
+    fi
+  fi
+
+  echo
+  if [[ -z "$claude_bin" && -z "$cursor_bin" ]]; then
+    warn "Nenhum agente local disponível. O Revisor IA vai falhar com agent_not_found até instalar um CLI."
+  fi
+
+  ENV_VALUES[PR_FLOW_AGENT_HOME]="${HOME}"
+  if [[ -n "${ENV_VALUES[JUSFY_ROOT]:-}" ]]; then
+    ensure_dir_for_user "${ENV_VALUES[JUSFY_ROOT]}"
+  fi
+  if [[ -n "${ENV_VALUES[PR_AI_REVIEW_CWD]:-}" ]]; then
+    ensure_dir_for_user "${ENV_VALUES[PR_AI_REVIEW_CWD]}"
+  fi
+
+  if [[ -f "$env_file" ]]; then
+    upsert_env_key PR_FLOW_AGENT_HOME "${HOME}"
+    if [[ -n "${ENV_VALUES[JUSFY_ROOT]:-}" ]]; then
+      upsert_env_key JUSFY_ROOT "${ENV_VALUES[JUSFY_ROOT]}"
+    fi
+    if [[ -n "${ENV_VALUES[PR_AI_REVIEW_CWD]:-}" ]]; then
+      upsert_env_key PR_AI_REVIEW_CWD "${ENV_VALUES[PR_AI_REVIEW_CWD]}"
+    fi
+  fi
+
+  PR_FLOW_AGENT_HOME="${HOME}" "$root/scripts/prepare-ai-agents.sh"
+  success "Wrappers dos agentes em ${BOLD}${root}/data/ai-agents/bin${RESET}"
 }
 
 print_config_summary() {
@@ -549,7 +715,11 @@ write_env_file() {
     GEMINI_MODEL_FALLBACK \
     JIRA_SPRINT_BOARD_ID \
     GOOGLE_CALENDAR_ICAL_URL \
-    PORT
+    PORT \
+    JUSFY_ROOT \
+    PR_AI_REVIEW_CWD \
+    LOCAL_DOCKER_ROOT \
+    PR_FLOW_AGENT_HOME
   do
     if [[ -n "${ENV_VALUES[$key]:-}" ]] && ! grep -qE "^#?[[:space:]]*${key}=" "$tmp"; then
       printf '%s=%s\n' "$key" "${ENV_VALUES[$key]}" >>"$tmp"
@@ -667,7 +837,21 @@ verify_env_completeness() {
     success "Slack"
   fi
 
-  tip "Compose usa SQLite em ./data. A revisão local de PRs roda no host (npm), onde o Claude Code está instalado."
+  if host_claude_bin >/dev/null || host_cursor_bin >/dev/null; then
+    success "Agente local (Claude Code ou Cursor Agent)"
+  else
+    warn "Nenhum agente local — o Revisor IA no Docker falha com agent_not_found."
+    missing_rec=1
+  fi
+
+  if [[ -z "${ENV_VALUES[PR_FLOW_AGENT_HOME]:-}" ]]; then
+    warn "PR_FLOW_AGENT_HOME ausente — o container não monta as credenciais do host."
+    missing_rec=1
+  else
+    success "PR_FLOW_AGENT_HOME"
+  fi
+
+  tip "Compose usa SQLite em ./data. O Revisor IA executa o CLI do host dentro do container Debian."
 
   if [[ "$missing_core" -eq 1 ]]; then
     echo
@@ -714,6 +898,7 @@ print_finish() {
   echo -e "  ${WHITE}${BOLD}Próximos passos${RESET}"
   echo -e "  ${icon_dot} Subir o stack:  ${CYAN}${BOLD}npm run docker:up -- -d${RESET}"
   echo -e "  ${icon_dot} Dev (hot reload): ${CYAN}${BOLD}npm run docker:dev${RESET}"
+  echo -e "  ${icon_dot} Revisor IA:     ${DIM}precisa de Claude Code ou Cursor Agent logado no host${RESET}"
   echo -e "  ${icon_dot} Ver logs:       ${DIM}docker compose logs -f app${RESET}"
   echo -e "  ${icon_dot} Sync GH token:  ${DIM}npm run gh:sync-env${RESET}  ${GRAY}(se renovar o login gh)${RESET}"
   echo
@@ -730,6 +915,8 @@ print_finish() {
 }
 
 main() {
+  ensure_docker_access "$0" "$@"
+
   if [[ -t 1 ]]; then
     clear 2>/dev/null || true
   fi
@@ -738,6 +925,7 @@ main() {
   check_prerequisites
   load_existing_env
   configure_env
+  configure_ai_agents
   verify_env_completeness
   build_image
   print_finish

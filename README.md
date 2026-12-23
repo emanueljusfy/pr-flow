@@ -76,6 +76,8 @@ npm run dev                  # http://localhost:3847
 
 `npm run dev` aplica as migrations na primeira conexão. GitHub no host: `GH_TOKEN` no `.env` ou `gh auth login`.
 
+O `next dev` limita o heap do Node a **12288 MB** (`PR_FLOW_MAX_OLD_SPACE_SIZE` no `.env` ou no ambiente). Sem isso o Next sobe o teto para cerca de metade da RAM da máquina. No Docker o padrão é **4096 MB**, abaixo do `mem_limit` de 6g.
+
 Se você já tem dados no Postgres deste app:
 
 ```bash
@@ -97,7 +99,7 @@ Pré-requisitos: **Docker** e **Docker Compose**. Token GitHub: [Como obter o GH
 ./scripts/install.sh   # ou: npm run install:docker
 ```
 
-O wizard pede GitHub, Gemini, Jira, Calendar e Slack (com o link de cada credencial), valida o essencial, grava o `.env` e faz `docker compose build`.
+O wizard pede GitHub, Gemini, Jira, Calendar e Slack (com o link de cada credencial), instala/loga o Claude Code ou o Cursor Agent, valida o essencial, grava o `.env` e faz `docker compose build`.
 
 **Manual:**
 
@@ -118,7 +120,9 @@ gh auth status
 ```bash
 npm run docker:up             # recomenda: passa o UID do host para ./data
 # equivalente:
-# DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) docker compose up --build
+# ./scripts/prepare-ai-agents.sh
+# DOCKER_UID=$(id -u) DOCKER_GID=$(id -g) PR_FLOW_AGENT_HOME=$HOME \
+#   docker compose -f docker-compose.yml -f docker-compose.agents.yml up --build
 # ou em segundo plano:
 npm run docker:up -- -d
 ```
@@ -132,8 +136,9 @@ O compose grava `./data` com o **UID do host** (`DOCKER_UID` / `DOCKER_GID`). As
 | **PR Flow** | [http://localhost:3847](http://localhost:3847) |
 
 ```bash
-docker compose logs -f app   # logs do app
-docker compose down           # parar; o SQLite em ./data permanece
+docker compose -f docker-compose.yml -f docker-compose.agents.yml logs -f app
+docker compose -f docker-compose.yml -f docker-compose.agents.yml down
+# o SQLite em ./data permanece
 ```
 
 ### Docker em modo dev (hot reload)
@@ -141,7 +146,7 @@ docker compose down           # parar; o SQLite em ./data permanece
 Para desenvolver **sem rebuild** a cada mudança de código (mesmo `.env` e `./data` do compose de produção):
 
 ```bash
-npm run docker:dev            # next dev no container, source montado
+npm run docker:dev            # next dev no container, source montado; Revisor IA usa os CLIs do host
 npm run docker:dev:down       # parar
 ```
 
@@ -151,9 +156,9 @@ No container de produção os logs saem em JSON Lines (`LOG_FORMAT=json`). Em `n
 
 | Comando | Uso |
 |---------|-----|
-| `npm run install:docker` | Wizard `.env` + `docker compose build` |
-| `npm run docker:up` | Compose de produção com UID do host em `./data` |
-| `npm run docker:dev` | Compose de desenvolvimento (hot reload, sem rebuild) |
+| `npm run install:docker` | Wizard `.env` + agentes locais + `docker compose build` |
+| `npm run docker:up` | Compose de produção com UID do host em `./data` e CLIs de IA do host |
+| `npm run docker:dev` | Compose de desenvolvimento (hot reload, sem rebuild) com os mesmos CLIs |
 | `npm run docker:dev:down` | Para o compose de desenvolvimento |
 | `npm run gh:sync-env` | Copia `gh auth token` para o `.env` |
 | `npm run dev` | Dev server na porta 3847 (host) |
@@ -229,6 +234,7 @@ Fuso padrão: `America/Sao_Paulo` (`SUMMARY_CRON_TZ`).
 | `JIRA_SITE_URL` | Não | Padrão `https://jusfy.atlassian.net` |
 | `PR_REVIEW_REMINDER_MESSAGE` | Não | Texto do lembrete na thread do Slack (sino em `/prs`). Use `{reviewers}` para os pendentes |
 | `PR_AI_REVIEW_AUTHORS` / `PR_AI_REVIEW_REPO_PATTERN` / `PR_AI_REVIEW_CWD` | Não | Padrões do Revisor IA (autores separados por vírgula, glob de repo, diretório absoluto). Mostrados como placeholder; valor editado na tela tem prioridade |
+| `PR_FLOW_AGENT_HOME` | Não | Home do host montado no container para Claude Code / Cursor Agent. O instalador grava `$HOME` |
 | `SLACK_JUSTRACKER_USERGROUP_ID` | Não | ID do user group `@justracker` se a mensagem custom ainda marcar o time |
 | `SLACK_BOT_OAUTH_TOKEN` | Não | Bot com escopos `chat:write` e `im:write` (DM via `send_private_message`; reinstale o app se faltar `im:write`); `find_pr_in_slack` também precisa de `channels:read` e `channels:history` (`groups:*` se o canal for privado); a reação :rocket: em PR mergeada precisa de `reactions:write`; `read_slack_channel` / `reply_in_slack_thread` / `add_slack_reaction` usam `channels:history`, `chat:write` e `reactions:write` |
 | `SLACK_PR_CHANNEL` | Não | Padrão `squad-jornada-pr` |

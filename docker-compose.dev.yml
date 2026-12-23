@@ -19,6 +19,7 @@ services:
       PORT: 3847
       HOSTNAME: 0.0.0.0
       NODE_ENV: development
+      NODE_OPTIONS: --experimental-sqlite --max-old-space-size=${PR_FLOW_MAX_OLD_SPACE_SIZE:-4096}
       LOG_FORMAT: ${LOG_FORMAT:-pretty}
       DATABASE_URL: file:/app/data/pr-flow.sqlite
       PR_FLOW_ROOT: /app
@@ -40,6 +41,10 @@ services:
       DISABLE_DASHBOARD_BRIEFING_CRON: ${DISABLE_DASHBOARD_BRIEFING_CRON:-}
       DISABLE_PR_AI_REVIEW_CRON: ${DISABLE_PR_AI_REVIEW_CRON:-}
       JUSFY_ROOT: ${JUSFY_ROOT:-}
+      PR_AI_REVIEW_AUTHORS: ${PR_AI_REVIEW_AUTHORS:-}
+      PR_AI_REVIEW_REPO_PATTERN: ${PR_AI_REVIEW_REPO_PATTERN:-}
+      PR_AI_REVIEW_CWD: ${PR_AI_REVIEW_CWD:-}
+      PR_FLOW_AGENT_HOME: ${PR_FLOW_AGENT_HOME:-}
       SLACK_BOT_OAUTH_TOKEN: ${SLACK_BOT_OAUTH_TOKEN:-}
       SLACK_PR_CHANNEL: ${SLACK_PR_CHANNEL:-}
       GOOGLE_CALENDAR_ICAL_URL: ${GOOGLE_CALENDAR_ICAL_URL:-}
@@ -52,7 +57,7 @@ services:
       - pr_flow_dev_next:/app/.next
       - ./data:/app/data
       - ${JUSFY_ROOT:-./data}:${JUSFY_ROOT:-/app/data}
-    mem_limit: 768m
+    mem_limit: 6g
 
 volumes:
   pr_flow_dev_node_modules:

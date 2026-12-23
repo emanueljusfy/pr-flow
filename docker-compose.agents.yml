@@ -1,0 +1,21 @@
+# Mount host agent CLIs and credentials into the app container.
+# Generated wrappers live in ./data/ai-agents/bin (scripts/prepare-ai-agents.sh).
+#
+#   docker compose -f docker-compose.dev.yml -f docker-compose.agents.yml up
+#   docker compose -f docker-compose.yml -f docker-compose.agents.yml up
+
+services:
+  app:
+    environment:
+      PR_FLOW_AGENT_HOME: ${PR_FLOW_AGENT_HOME:-${HOME}}
+      PR_FLOW_AGENT_BIN: /opt/pr-flow-agents/bin
+      PATH: /opt/pr-flow-agents/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+    volumes:
+      - ${PR_FLOW_AGENT_BIN:-./data/ai-agents/bin}:/opt/pr-flow-agents/bin:ro
+      - ${PR_FLOW_AGENT_HOME:-${HOME}}/.claude:${PR_FLOW_AGENT_HOME:-${HOME}}/.claude
+      - ${PR_FLOW_AGENT_HOME:-${HOME}}/.claude.json:${PR_FLOW_AGENT_HOME:-${HOME}}/.claude.json
+      - ${PR_FLOW_AGENT_HOME:-${HOME}}/.local/share/claude:${PR_FLOW_AGENT_HOME:-${HOME}}/.local/share/claude
+      - ${PR_FLOW_AGENT_HOME:-${HOME}}/.local/state/claude:${PR_FLOW_AGENT_HOME:-${HOME}}/.local/state/claude
+      - ${PR_FLOW_AGENT_HOME:-${HOME}}/.cursor:${PR_FLOW_AGENT_HOME:-${HOME}}/.cursor
+      - ${PR_FLOW_AGENT_HOME:-${HOME}}/.config/cursor:${PR_FLOW_AGENT_HOME:-${HOME}}/.config/cursor
+      - ${PR_FLOW_AGENT_HOME:-${HOME}}/.local/share/cursor-agent:${PR_FLOW_AGENT_HOME:-${HOME}}/.local/share/cursor-agent

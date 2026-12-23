@@ -86,6 +86,41 @@ describe("RepositoriesPage", () => {
     });
   });
 
+  it("authors combobox searches GitHub users by what was typed", async () => {
+    const fetchMock = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.startsWith("/api/settings/repositories/authors")) {
+        return jsonResponse({ users: [{ login: "felipegmotta", name: "Felipe Motta" }] });
+      }
+      if (init && typeof init === "object" && "method" in init && init.method === "PUT") {
+        return jsonResponse({ repository: { ...sampleRepo, reviewAuthors: ["felipegmotta"] } });
+      }
+      return jsonResponse({ repositories: [sampleRepo], cwd: null, authorSuggestions: [] });
+    });
+
+    render(<RepositoriesPage />);
+    fireEvent.click(await screen.findByLabelText(copy.authorsAriaLabel("acme/app")));
+    fireEvent.change(screen.getByLabelText(copy.authorsSearchAriaLabel("acme/app")), {
+      target: { value: "fe" }
+    });
+
+    fireEvent.click(await screen.findByText("felipegmotta"));
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/settings/repositories/authors?repository=acme%2Fapp&q=fe",
+      expect.anything()
+    );
+
+    await waitFor(() => {
+      expect(fetchMock).toHaveBeenCalledWith(
+        "/api/settings/repositories",
+        expect.objectContaining({
+          method: "PUT",
+          body: JSON.stringify({ repository: "acme/app", reviewAuthors: ["felipegmotta"] })
+        })
+      );
+    });
+  });
+
   it("open catalog fetch has no q param", async () => {
     const fetchMock = vi.spyOn(globalThis, "fetch").mockResolvedValue(
       jsonResponse({ repositories: [sampleRepo], cwd: null, authorSuggestions: [] })

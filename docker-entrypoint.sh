@@ -11,7 +11,7 @@ APP_GID="${HOST_GID:-1001}"
 
 if [ "$(id -u)" = "0" ]; then
   chown -R "${APP_UID}:${APP_GID}" /app/data
-  exec su-exec "${APP_UID}:${APP_GID}" "$0" "$@"
+  exec gosu "${APP_UID}:${APP_GID}" "$0" "$@"
 fi
 
 echo "Running database migrations..."

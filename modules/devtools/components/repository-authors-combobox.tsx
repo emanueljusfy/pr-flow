@@ -1,18 +1,32 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { Check, ChevronsUpDown, X } from "lucide-react";
+import { useEffect, useMemo, useState } from "react";
+import { Check, ChevronsUpDown, Loader2, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { ptBR } from "@/modules/messages/pt-BR";
+import {
+  repositoryUsersSearchResponseSchema,
+  type RepositoryUser
+} from "@/modules/settings/lib/repository-users-validation";
 import { cn } from "@/lib/utils";
 
 const copy = ptBR.settings.repositories;
 
+const SEARCH_DEBOUNCE_MS = 250;
+const MAX_OPTIONS = 12;
+
 function normalizeLogin(value: string): string {
   return value.trim().replace(/^@/, "").toLowerCase();
 }
+
+type RemoteSearch = {
+  /** Needle the result belongs to; a stale one is ignored while the next loads. */
+  needle: string;
+  users: RepositoryUser[];
+  failed: boolean;
+};
 
 type RepositoryAuthorsComboboxProps = {
   repository: string;
@@ -36,21 +50,65 @@ export function RepositoryAuthorsCombobox({
   const isAny = value !== null && value.length === 0;
   const isOut = value === null;
 
-  const filteredSuggestions = useMemo(() => {
-    const needle = normalizeLogin(query);
-    const pool = suggestions.filter((login) => !selected.includes(login));
-    if (!needle) {
-      return pool.slice(0, 12);
-    }
-    return pool.filter((login) => login.includes(needle)).slice(0, 12);
-  }, [query, selected, suggestions]);
+  const [remote, setRemote] = useState<RemoteSearch | null>(null);
 
   const typedLogin = normalizeLogin(query);
+  const searchNeedle = open ? query.trim().replace(/^@/, "") : "";
+
+  useEffect(() => {
+    if (!searchNeedle) {
+      return;
+    }
+    const controller = new AbortController();
+    const handle = window.setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ repository, q: searchNeedle });
+        const response = await fetch(`/api/settings/repositories/authors?${params.toString()}`, {
+          signal: controller.signal
+        });
+        const parsed = repositoryUsersSearchResponseSchema.safeParse(await response.json());
+        if (!response.ok || !parsed.success) {
+          setRemote({ needle: searchNeedle, users: [], failed: true });
+          return;
+        }
+        setRemote({ needle: searchNeedle, users: parsed.data.users, failed: false });
+      } catch {
+        if (!controller.signal.aborted) {
+          setRemote({ needle: searchNeedle, users: [], failed: true });
+        }
+      }
+    }, SEARCH_DEBOUNCE_MS);
+    return () => {
+      window.clearTimeout(handle);
+      controller.abort();
+    };
+  }, [repository, searchNeedle]);
+
+  const remoteCurrent = remote !== null && remote.needle === searchNeedle ? remote : null;
+  const searching = searchNeedle.length > 0 && remoteCurrent === null;
+  const searchFailed = remoteCurrent?.failed ?? false;
+
+  // Saved logins first (instant), then whatever GitHub found by login or name.
+  const options = useMemo(() => {
+    const merged = new Map<string, RepositoryUser>();
+    for (const login of suggestions) {
+      if (!typedLogin || login.includes(typedLogin)) {
+        merged.set(login, { login, name: null });
+      }
+    }
+    for (const user of remoteCurrent?.users ?? []) {
+      merged.set(user.login, user);
+    }
+    return [...merged.values()]
+      .filter((user) => !selected.includes(user.login))
+      .slice(0, MAX_OPTIONS);
+  }, [remoteCurrent, selected, suggestions, typedLogin]);
+
   const canAddTyped =
     typedLogin.length > 0 &&
     typedLogin !== "*" &&
     !selected.includes(typedLogin) &&
-    !filteredSuggestions.includes(typedLogin);
+    !options.some((user) => user.login === typedLogin);
 
   function commit(next: string[] | null) {
     onChange(next);
@@ -182,25 +240,34 @@ export function RepositoryAuthorsCombobox({
             <Check className={cn("size-3.5", isOut ? "opacity-100" : "opacity-0")} />
             {copy.authorsOutLabel}
           </button>
-          {filteredSuggestions.length > 0 ? (
+          {options.length > 0 ? (
             <div className="mt-1 border-t border-[var(--app-border)] pt-1">
-              {filteredSuggestions.map((login) => (
+              {options.map((user) => (
                 <button
-                  key={login}
+                  key={user.login}
                   type="button"
-                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left font-mono text-sm hover:bg-muted"
-                  onClick={() => addLogin(login)}
+                  className="flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm hover:bg-muted"
+                  onClick={() => addLogin(user.login)}
                 >
-                  <Check
-                    className={cn(
-                      "size-3.5",
-                      selected.includes(login) ? "opacity-100" : "opacity-0"
-                    )}
-                  />
-                  {login}
+                  <span className="size-3.5 shrink-0" />
+                  <span className="shrink-0 font-mono">{user.login}</span>
+                  {user.name ? (
+                    <span className="truncate text-xs text-[var(--app-text-soft)]">{user.name}</span>
+                  ) : null}
                 </button>
               ))}
             </div>
+          ) : null}
+          {searching ? (
+            <p className="flex items-center gap-2 px-2 py-1.5 text-xs text-[var(--app-text-soft)]">
+              <Loader2 className="size-3 animate-spin" />
+              {copy.authorsSearching}
+            </p>
+          ) : null}
+          {searchFailed ? (
+            <p className="px-2 py-1.5 text-xs text-[var(--app-text-soft)]">
+              {copy.authorsSearchError}
+            </p>
           ) : null}
           {canAddTyped ? (
             <button
@@ -211,7 +278,7 @@ export function RepositoryAuthorsCombobox({
               {copy.authorsAddLogin(typedLogin)}
             </button>
           ) : null}
-          {!canAddTyped && filteredSuggestions.length === 0 && typedLogin ? (
+          {!canAddTyped && !searching && !searchFailed && options.length === 0 && typedLogin ? (
             <p className="px-2 py-1.5 text-xs text-[var(--app-text-soft)]">{copy.authorsSearchEmpty}</p>
           ) : null}
         </div>
